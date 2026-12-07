@@ -149,6 +149,7 @@ describe('Fastify App Integration & Contracts', () => {
     const spec = res.json();
     const paths = Object.keys(spec.paths ?? {});
 
+    expect(paths).toContain('/api/v1/navigation/config');
     expect(paths).toContain('/api/v1/navigation/route');
     expect(paths).toContain('/api/v1/dining/mess-credits/listings');
     expect(paths).toContain('/api/v1/utilities/lost-found');
@@ -160,6 +161,14 @@ describe('Fastify App Integration & Contracts', () => {
 
     expect(paths.some((p) => p.includes('hostel'))).toBe(false);
     expect(paths.some((p) => p.includes('shuttle'))).toBe(false);
+  });
+
+  it('returns canonical vit-map.vercel.app navigation config on GET /api/v1/navigation/config', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/navigation/config' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.mapUrl).toBe('https://vit-map.vercel.app');
+    expect(body.embedMode).toBe('iframe');
   });
 
   it('rejects unauthenticated access to protected endpoints with 401', async () => {

@@ -1,1 +1,73 @@
-# internalhack-management-system
+# VIT Unified Campus Platform (`internalhack-management-system`)
+
+**IEEE CS Internal Hackathon — Track 03: Campus Innovation & Student Solutions**
+**Team:** IEEE Huss Huss Huss
+
+A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** backend centralizing 7 everyday VIT campus services behind one unified authentication layer, VTOP importer, privacy-scoped form autofill, and a 2-tier requirement-first smart notification engine.
+
+---
+
+## Implemented Modules & Architecture
+
+| Module | Capabilities | Key Endpoints |
+| :--- | :--- | :--- |
+| **1. Campus Navigation** | Floor blueprints (PRP, SJT), classroom/lab/cabin search, A* cross-floor shortest path (`accessibleOnly` lift preference) | `GET /api/v1/navigation/buildings`, `GET /api/v1/navigation/search`, `GET /api/v1/navigation/route` |
+| **2. Food & Dining + Mess Credits** | Mess discovery, menus, dish reviews, weighted queue estimation, **notification & chat-based Mess Credit Marketplace** | `GET /api/v1/dining/messes`, `POST /api/v1/dining/mess-credits/listings`, `POST /api/v1/dining/mess-credits/listings/:id/inquire` |
+| **3. Student Utilities** | Lost & Found with automatic cross-matching (`pg_trgm` + weighted scoring) & dual alerts, Campus Marketplace, Collaborator Finder, Storage signed URLs | `POST /api/v1/utilities/lost-found`, `GET /api/v1/utilities/marketplace`, `POST /api/v1/utilities/collaborators` |
+| **4. Academics** | Multi-faculty Shared Notes repository, course Study Groups, Timetable Free-Slot Detector + productive recommendations | `GET /api/v1/academics/notes`, `GET /api/v1/academics/timetable/free-slots` |
+| **5. Transportation** | Multi-provider Cab Fare Comparison (Uber/Ola/Rapido) with direct deep-links + static campus route schedules *(live shuttle tracking excluded)* | `POST /api/v1/transport/cabs/compare`, `GET /api/v1/transport/routes` |
+| **6. Events & Communities** | Clubs, Events with atomic capacity-checked registrations, student Meetups | `GET /api/v1/events`, `POST /api/v1/events/:id/register`, `POST /api/v1/events/meetups` |
+| **8. Campus Services** | Laundry machine status (automated webhook + manual staff/student updates) & Campus Directory | `GET /api/v1/services/laundry`, `POST /api/v1/services/laundry/:id/webhook`, `GET /api/v1/services/directory` |
+| **Cross-Platform Integration** | Supabase Auth (`jose` ES256 JWKS + HS256), VTOP JSON/HTML timetable importer, privacy-scoped Form Autofill | `POST /api/v1/auth/login`, `POST /api/v1/integration/vtop/import`, `POST /api/v1/integration/forms/autofill` |
+| **Cross-Platform Notifications** | **Tier 1** active user requirements ranked first; **Tier 2** user-set module priority tie-breaker; SSE + Supabase Realtime | `GET /api/v1/notifications`, `GET /api/v1/notifications/stream`, `PUT /api/v1/notifications/preferences` |
+
+> **Scope Notes:** Module 7 (Hostel & Accommodation) and live shuttle tracking are intentionally excluded per project review notes.
+
+---
+
+## Tech Stack
+
+- **API Framework:** Fastify `5.12.8`, `fastify-type-provider-zod` `7.0.0`, `zod` `4.6.7`, `@fastify/swagger` + `@fastify/swagger-ui` (`/docs`)
+- **Database & ORM:** Supabase PostgreSQL + `pg_trgm` + Realtime, Prisma `7.10.1` (`@prisma/adapter-pg` + `pg`)
+- **Auth & Storage:** Supabase Auth (`jose` ES256 remote JWKS + HS256 fallback) & Supabase Storage (`campus-media`)
+- **Testing & Tooling:** TypeScript `5.9.3`, Vitest `5.1.2`, ESLint `10.16.0`, GitHub Actions CI
+
+---
+
+## Local Setup & Supabase Connection
+
+1. **Install dependencies & generate Prisma Client:**
+   ```bash
+   npm install
+   npx prisma generate
+   ```
+2. **Configure `.env`:**
+   ```bash
+   cp .env.example .env
+   ```
+   Fill in your Supabase credentials:
+   - `DATABASE_URL`: Supabase **Transaction Pooler** URI (`:6543/postgres?pgbouncer=true`)
+   - `DIRECT_URL`: Supabase **Session Pooler** URI (`:5432/postgres`)
+   - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+3. **Run migrations & seed realistic VIT data:**
+   ```bash
+   npx prisma migrate deploy
+   npx prisma db seed
+   ```
+4. **Start dev server & inspect Swagger docs:**
+   ```bash
+   npm run dev
+   ```
+   Open [http://localhost:3000/docs](http://localhost:3000/docs).
+
+---
+
+## Verification Commands
+
+```bash
+npx prisma validate
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```

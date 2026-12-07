@@ -6,7 +6,7 @@ import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
 
 /**
  * Full-bleed Navigation Dashboard route.
- * Opens https://vit-map.vercel.app directly as the campus navigation workspace
+ * Opens the local self-hosted VIT campus map as the navigation workspace
  * while keeping quick access back to every dashboard module.
  */
 export function NavigationPage() {
@@ -111,7 +111,7 @@ export function NavigationPage() {
         </div>
       )}
 
-      {/* Full-Bleed Embedded vit-map.vercel.app */}
+      {/* Full-Bleed Embedded Local Campus Map */}
       <main id="vit-map-frame" className="min-w-0 flex-1">
         <CampusMapEmbed showMenuTrigger onOpenMobileMenu={() => setDrawerOpen(true)} />
       </main>

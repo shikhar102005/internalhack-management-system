@@ -16,7 +16,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/" element={<LandingPage />} />
 
-      {/* Both /navigation and /dashboard/navigation open vit-map.vercel.app full-bleed */}
+      {/* Both /navigation and /dashboard/navigation open the local campus map full-bleed */}
       <Route path="/navigation" element={<NavigationPage />} />
       <Route path="/dashboard/navigation" element={<NavigationPage />} />
 

@@ -1,9 +1,23 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+function campusMapDirectoryFallback(): Plugin {
+  return {
+    name: 'campus-map-dir-fallback',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url === '/campus-map' || req.url === '/campus-map/') {
+          req.url = '/campus-map/index.html';
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), campusMapDirectoryFallback()],
   server: {
     port: 5173,
     proxy: {

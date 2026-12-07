@@ -1,65 +1,65 @@
-export const CAMPUS_MAP_URL = 'https://vit-map.vercel.app';
+export const CAMPUS_MAP_URL = '/campus-map/index.html';
 
-export interface NavSectionItem {
+export interface NavItem {
   id: string;
   label: string;
   to: string;
   description: string;
 }
 
-export const DASHBOARD_NAV_ITEMS: readonly NavSectionItem[] = [
+export const DASHBOARD_NAV_ITEMS: NavItem[] = [
   {
     id: 'navigation',
     label: 'Navigation',
     to: '/dashboard/navigation',
-    description: 'Interactive 3D campus map & building search',
+    description: 'Interactive 3D VIT campus map, indoor TT/SJT/PRP & search',
   },
   {
     id: 'overview',
     label: 'Overview',
     to: '/dashboard',
-    description: 'Today across VIT Vellore modules',
+    description: 'Live campus modules & status summary',
   },
   {
     id: 'dining',
     label: 'Dining & Credits',
     to: '/dashboard/dining',
-    description: 'Mess queues, menus, and Mess Credit coordination',
+    description: 'Mess credit wallet, QR meal pass & menus',
   },
   {
     id: 'academics',
     label: 'Academics',
     to: '/dashboard/academics',
-    description: 'Shared notes, study groups, and free-slot detector',
+    description: 'CGPA, exam venues & faculty lookup',
   },
   {
     id: 'utilities',
     label: 'Utilities',
     to: '/dashboard/utilities',
-    description: 'Lost & Found matcher, marketplace, and teammates',
+    description: 'Marketplace, lost & found & crowd status',
   },
   {
     id: 'transport',
     label: 'Transport',
     to: '/dashboard/transport',
-    description: 'Cab fare comparison and campus route timetables',
+    description: 'Airport & station cab fare comparison',
   },
   {
     id: 'events',
     label: 'Events & Clubs',
     to: '/dashboard/events',
-    description: 'Campus events, registrations, and student meetups',
+    description: 'Club directory, RSVPs & OD passes',
   },
   {
     id: 'services',
     label: 'Laundry & Directory',
     to: '/dashboard/services',
-    description: 'Machine availability and campus facility directory',
+    description: 'Hostel laundry tokens & emergency directory',
   },
   {
     id: 'notifications',
     label: 'Alerts & Account',
     to: '/dashboard/notifications',
-    description: '2-tier requirement alerts and Supabase session',
+    description: 'Live announcements & account session',
   },
 ];

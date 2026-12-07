@@ -6,7 +6,7 @@ import { Errors } from '../../lib/errors.js';
 import { computeIndoorRoute } from './navigation.service.js';
 import { getNavigationPage, getNavigationServiceWorker } from './navigation-page.js';
 
-export const CAMPUS_MAP_URL = 'https://vit-map.vercel.app';
+export const CAMPUS_MAP_URL = '/campus-map/index.html';
 
 /**
  * Registers Module 1 (Campus Indoor Navigation) routes.
@@ -30,11 +30,11 @@ export async function registerNavigationRoutes(app: FastifyInstance): Promise<vo
     url: '/api/v1/navigation/config',
     schema: {
       tags: ['Navigation'],
-      summary: 'Get canonical interactive campus map URL (vit-map.vercel.app) and embedding metadata',
+      summary: 'Get canonical interactive campus map URL and embedding metadata',
       security: [],
       response: {
         200: z.object({
-          mapUrl: z.string().url(),
+          mapUrl: z.string().min(1),
           embedMode: z.literal('iframe'),
           allowPermissions: z.array(z.string()),
           features: z.array(z.string()),

@@ -28,12 +28,23 @@ export function saveStoredSession(session: StoredSession | null): void {
   try {
     if (!session) {
       localStorage.removeItem(AUTH_STORAGE_KEY);
-      return;
+    } else {
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
     }
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('vit-auth-changed'));
+    }
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function isAllowedCampusEmail(email: string, allowedDomains: readonly string[]): boolean {
+  const parts = email.trim().toLowerCase().split('@');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return false;
+  }
+  return allowedDomains.map((d) => d.trim().toLowerCase().replace(/^@+/, '')).includes(parts[1]);
 }
 
 export async function apiRequest<T>(
@@ -301,4 +312,16 @@ export interface NotificationRecord {
   isFlagged: boolean;
   isRead: boolean;
   createdAt: string;
+}
+
+export interface AuthConfigResponse {
+  googleEnabled: boolean;
+  restrictToVitDomains: boolean;
+  allowedDomains: string[];
+}
+
+export interface GoogleOAuthUrlResponse {
+  url: string;
+  restrictToVitDomains: boolean;
+  allowedDomains: string[];
 }

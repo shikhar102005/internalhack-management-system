@@ -61,7 +61,7 @@ A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** bac
    npm run dev:web
    ```
    - Frontend Landing & Dashboard: [http://localhost:5173](http://localhost:5173)
-   - Navigation Dashboard (`vit-map.vercel.app` embedded full-bleed): [http://localhost:5173/dashboard/navigation](http://localhost:5173/dashboard/navigation)
+   - Navigation Dashboard (self-hosted interactive 3D campus map): [http://localhost:5173/dashboard/navigation](http://localhost:5173/dashboard/navigation)
    - Swagger API Docs: [http://localhost:3000/docs](http://localhost:3000/docs)
 
 ---

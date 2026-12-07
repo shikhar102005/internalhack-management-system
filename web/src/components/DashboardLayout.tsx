@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   Bell,
@@ -46,6 +46,16 @@ export function DashboardLayout({
   const location = useLocation();
   const isNavRoute =
     location.pathname === '/dashboard/navigation' || location.pathname === '/navigation';
+
+  useEffect(() => {
+    const syncAuth = () => setSession(getStoredSession());
+    window.addEventListener('vit-auth-changed', syncAuth);
+    window.addEventListener('storage', syncAuth);
+    return () => {
+      window.removeEventListener('vit-auth-changed', syncAuth);
+      window.removeEventListener('storage', syncAuth);
+    };
+  }, []);
 
   function handleSignOut() {
     saveStoredSession(null);

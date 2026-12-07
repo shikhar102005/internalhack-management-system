@@ -3,7 +3,10 @@ import { Bell, KeyRound, ShieldCheck } from 'lucide-react';
 import {
   apiRequest,
   getStoredSession,
+  isAllowedCampusEmail,
   saveStoredSession,
+  type AuthConfigResponse,
+  type GoogleOAuthUrlResponse,
   type NotificationRecord,
   type StoredSession,
 } from '../lib/api.ts';
@@ -11,6 +14,7 @@ import { StatusBadge } from '../components/StatusBadge.tsx';
 
 export function NotificationsPage() {
   const [session, setSession] = useState<StoredSession | null>(() => getStoredSession());
+  const [authConfig, setAuthConfig] = useState<AuthConfigResponse | null>(null);
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -34,6 +38,70 @@ export function NotificationsPage() {
   }
 
   useEffect(() => {
+    let active = true;
+    apiRequest<AuthConfigResponse>('/api/v1/auth/config')
+      .then((cfg) => {
+        if (active) setAuthConfig(cfg);
+      })
+      .catch(() => {
+        // Non-critical: fall back to default form display
+      });
+
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const queryParams = new URLSearchParams(window.location.search);
+    const oauthError =
+      hashParams.get('error_description') ??
+      hashParams.get('error') ??
+      queryParams.get('error_description') ??
+      queryParams.get('error');
+    const accessToken = hashParams.get('access_token');
+    const refreshToken = hashParams.get('refresh_token') ?? '';
+
+    if (oauthError) {
+      window.history.replaceState(null, '', window.location.pathname);
+      queueMicrotask(() => {
+        if (active) setError(oauthError);
+      });
+    } else if (accessToken) {
+      window.history.replaceState(null, '', window.location.pathname);
+      queueMicrotask(() => {
+        if (active) setBusy(true);
+      });
+      apiRequest<{
+        user: StoredSession['user'];
+        session: { accessToken: string; refreshToken: string };
+      }>('/api/v1/auth/session', {
+        method: 'POST',
+        body: JSON.stringify({ accessToken, refreshToken }),
+      })
+        .then((res) => {
+          if (!active) return;
+          const next: StoredSession = {
+            accessToken: res.session.accessToken,
+            refreshToken: res.session.refreshToken,
+            user: res.user,
+          };
+          saveStoredSession(next);
+          setSession(next);
+          setNotice(`Signed in with Google as ${res.user.fullName}.`);
+        })
+        .catch((err: unknown) => {
+          if (!active) return;
+          saveStoredSession(null);
+          setSession(null);
+          setError(err instanceof Error ? err.message : 'Google sign-in rejected');
+        })
+        .finally(() => {
+          if (active) setBusy(false);
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!session) return;
     let active = true;
     apiRequest<{ notifications: NotificationRecord[] }>('/api/v1/notifications')
@@ -48,11 +116,38 @@ export function NotificationsPage() {
     };
   }, [session]);
 
-  async function handleAuthSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleGoogleSignIn() {
     setBusy(true);
     setError('');
     setNotice('');
+    try {
+      const redirectTo = `${window.location.origin}/dashboard/notifications`;
+      const res = await apiRequest<GoogleOAuthUrlResponse>(
+        `/api/v1/auth/google/url?redirectTo=${encodeURIComponent(redirectTo)}`
+      );
+      window.location.assign(res.url);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to start Google sign-in');
+      setBusy(false);
+    }
+  }
+
+  async function handleAuthSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+
+    if (
+      authConfig?.restrictToVitDomains &&
+      !isAllowedCampusEmail(email, authConfig.allowedDomains)
+    ) {
+      setError(
+        `Only VIT accounts (${authConfig.allowedDomains.map((d) => `@${d}`).join(', ')}) are allowed to sign in.`
+      );
+      return;
+    }
+
+    setBusy(true);
     try {
       if (mode === 'login') {
         const res = await apiRequest<{
@@ -242,6 +337,38 @@ export function NotificationsPage() {
                     ? 'Sign In via Supabase Auth'
                     : 'Register Account'}
               </button>
+
+              <div className="flex items-center gap-2 py-1 text-[11px] text-[#a69888]">
+                <span className="h-px flex-1 bg-[#3d342b]" aria-hidden="true" />
+                <span>or</span>
+                <span className="h-px flex-1 bg-[#3d342b]" aria-hidden="true" />
+              </div>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleGoogleSignIn()}
+                className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded border border-[#5a4d40] bg-[#1a1714] px-3 font-semibold text-[#f3ece3] transition-colors hover:bg-[#322b24] disabled:opacity-50"
+              >
+                <svg
+                  className="h-4 w-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path
+                    fill="#EA4335"
+                    d="M12 10.2v3.9h5.4c-.2 1.2-1.5 3.6-5.4 3.6-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.2 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.6 0 9.4-4 9.4-9.5 0-.6-.1-1.1-.2-1.6H12z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+
+              {authConfig?.restrictToVitDomains && (
+                <p className="rounded border border-[#5a4d40] bg-[#1a1714] px-3 py-2 text-[11px] text-[#f5b47c]">
+                  VIT domain restriction active:{' '}
+                  {authConfig.allowedDomains.map((d) => `@${d}`).join(', ')} only.
+                </p>
+              )}
             </form>
           )}
         </section>

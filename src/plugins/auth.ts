@@ -30,6 +30,45 @@ export interface VerifiedTokenClaims {
 }
 
 /**
+ * Parses comma-separated allowed VIT email domains (normalized lowercase without leading '@').
+ */
+export function getAllowedCampusDomains(): string[] {
+  return env.ALLOWED_VIT_EMAIL_DOMAINS.split(',')
+    .map((domain) => domain.trim().toLowerCase().replace(/^@+/, ''))
+    .filter(Boolean);
+}
+
+/**
+ * Checks whether an email address belongs to one of the configured VIT domains.
+ */
+export function isAllowedCampusEmail(
+  email: string,
+  allowedDomains: readonly string[] = getAllowedCampusDomains()
+): boolean {
+  const normalized = email.trim().toLowerCase();
+  const parts = normalized.split('@');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return false;
+  }
+  return allowedDomains.includes(parts[1]);
+}
+
+/**
+ * Enforces optional VIT-only domain restriction when `RESTRICT_TO_VIT_DOMAINS=true`.
+ */
+export function assertAllowedCampusEmail(email: string | undefined | null): void {
+  if (!env.RESTRICT_TO_VIT_DOMAINS) {
+    return;
+  }
+  const allowedDomains = getAllowedCampusDomains();
+  if (!email || !isAllowedCampusEmail(email, allowedDomains)) {
+    throw Errors.forbidden(
+      `Only VIT accounts (${allowedDomains.map((d) => `@${d}`).join(', ')}) are allowed to sign in.`
+    );
+  }
+}
+
+/**
  * Verifies a Supabase JWT supporting both modern ES256/RS256 JWKS and legacy HS256 secrets.
  */
 export async function verifySupabaseJwt(token: string): Promise<VerifiedTokenClaims> {
@@ -123,6 +162,7 @@ export async function resolveUserFromRequest(
   }
 
   const email = claims.email ?? `${claims.sub}@vitstudent.ac.in`;
+  assertAllowedCampusEmail(claims.email);
   const existing = await prisma.userProfile.findUnique({
     where: { supabaseUserId: claims.sub },
   });

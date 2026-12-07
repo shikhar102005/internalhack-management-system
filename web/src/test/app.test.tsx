@@ -58,6 +58,13 @@ function mockApiFetch() {
     if (url.includes('/api/v1/events')) {
       return okJson({ events: [], meetups: [] });
     }
+    if (url.includes('/api/v1/auth/config')) {
+      return okJson({
+        googleEnabled: true,
+        restrictToVitDomains: true,
+        allowedDomains: ['vitstudent.ac.in', 'vit.ac.in'],
+      });
+    }
     if (url.includes('/api/v1/transport/routes')) {
       return okJson({ routes: [] });
     }
@@ -70,7 +77,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     mockApiFetch();
   });
 
-  it('opens vit-map.vercel.app embedded directly when Navigation is clicked on the landing page', async () => {
+  it('opens local campus map embedded directly when Navigation is clicked on the landing page', async () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <AppRoutes />
@@ -83,11 +90,11 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
 
     const frame = await screen.findByTitle('VIT Map - Vellore campus');
     expect(frame).toBeInTheDocument();
-    expect(frame).toHaveAttribute('src', 'https://vit-map.vercel.app');
+    expect(frame).toHaveAttribute('src', '/campus-map/index.html');
     expect(frame).toHaveAttribute('allow', expect.stringContaining('geolocation'));
   });
 
-  it('opens vit-map.vercel.app when clicking Navigation from inside the dashboard', async () => {
+  it('opens local campus map when clicking Navigation from inside the dashboard', async () => {
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AppRoutes />
@@ -99,10 +106,10 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     fireEvent.click(navLink);
 
     const frame = await screen.findByTitle('VIT Map - Vellore campus');
-    expect(frame).toHaveAttribute('src', 'https://vit-map.vercel.app');
+    expect(frame).toHaveAttribute('src', '/campus-map/index.html');
 
     const newTab = screen.getByRole('link', { name: /open in new tab/i });
-    expect(newTab).toHaveAttribute('href', 'https://vit-map.vercel.app');
+    expect(newTab).toHaveAttribute('href', '/campus-map/index.html');
   });
 
   it('keeps Indoor A* Assist closed by default and loads buildings on demand', async () => {
@@ -120,5 +127,28 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /indoor floor a\* assist/i })).toBeInTheDocument();
     });
+  });
+
+  it('shows Continue with Google button and enforces VIT domain check on auth screen when enabled', async () => {
+    render(
+      <MemoryRouter initialEntries={['/dashboard/notifications']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/vit domain restriction active/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /continue with google/i })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/vit email/i), {
+      target: { value: 'student@gmail.com' },
+    });
+    fireEvent.change(screen.getByLabelText(/password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /sign in via supabase auth/i }));
+
+    expect(
+      await screen.findByText(/only vit accounts \(@vitstudent\.ac\.in, @vit\.ac\.in\)/i)
+    ).toBeInTheDocument();
   });
 });

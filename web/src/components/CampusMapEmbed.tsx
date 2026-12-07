@@ -24,7 +24,7 @@ interface CampusMapEmbedProps {
 }
 
 /**
- * Full-bleed navigation workspace embedding https://vit-map.vercel.app directly,
+ * Full-bleed navigation workspace embedding the local self-hosted VIT campus map,
  * paired with an optional collapsible Indoor A* Assist drawer backed by Fastify APIs.
  */
 export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: CampusMapEmbedProps) {
@@ -33,7 +33,7 @@ export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: Ca
   const [loaded, setLoaded] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
 
-  // Indoor A* Assist state (optional drawer; never blocks the vit-map.vercel.app viewport)
+  // Indoor A* Assist state (optional drawer; never blocks the campus map viewport)
   const [buildings, setBuildings] = useState<BuildingRecord[]>([]);
   const [selectedCode, setSelectedCode] = useState<string>('PRP');
   const [nodes, setNodes] = useState<NavNodeRecord[]>([]);

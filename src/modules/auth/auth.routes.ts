@@ -59,10 +59,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         user: profile,
         session: data.session
           ? {
-              accessToken: data.session.access_token,
-              refreshToken: data.session.refresh_token,
-              expiresAt: data.session.expires_at,
-            }
+            accessToken: data.session.access_token,
+            refreshToken: data.session.refresh_token,
+            expiresAt: data.session.expires_at,
+          }
           : null,
       };
     },

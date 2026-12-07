@@ -1,0 +1,99 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { DashboardLayout } from './components/DashboardLayout.tsx';
+import { AcademicsPage } from './pages/AcademicsPage.tsx';
+import { DiningPage } from './pages/DiningPage.tsx';
+import { EventsPage } from './pages/EventsPage.tsx';
+import { LandingPage } from './pages/LandingPage.tsx';
+import { NavigationPage } from './pages/NavigationPage.tsx';
+import { NotificationsPage } from './pages/NotificationsPage.tsx';
+import { OverviewPage } from './pages/OverviewPage.tsx';
+import { ServicesPage } from './pages/ServicesPage.tsx';
+import { TransportPage } from './pages/TransportPage.tsx';
+import { UtilitiesPage } from './pages/UtilitiesPage.tsx';
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<LandingPage />} />
+
+      {/* Both /navigation and /dashboard/navigation open vit-map.vercel.app full-bleed */}
+      <Route path="/navigation" element={<NavigationPage />} />
+      <Route path="/dashboard/navigation" element={<NavigationPage />} />
+
+      <Route
+        path="/dashboard"
+        element={
+          <DashboardLayout>
+            <OverviewPage />
+          </DashboardLayout>
+        }
+      />
+      <Route
+        path="/dashboard/dining"
+        element={
+          <DashboardLayout>
+            <DiningPage />
+          </DashboardLayout>
+        }
+      />
+      <Route
+        path="/dashboard/academics"
+        element={
+          <DashboardLayout>
+            <AcademicsPage />
+          </DashboardLayout>
+        }
+      />
+      <Route
+        path="/dashboard/utilities"
+        element={
+          <DashboardLayout>
+            <UtilitiesPage />
+          </DashboardLayout>
+        }
+      />
+      <Route
+        path="/dashboard/transport"
+        element={
+          <DashboardLayout>
+            <TransportPage />
+          </DashboardLayout>
+        }
+      />
+      <Route
+        path="/dashboard/events"
+        element={
+          <DashboardLayout>
+            <EventsPage />
+          </DashboardLayout>
+        }
+      />
+      <Route
+        path="/dashboard/services"
+        element={
+          <DashboardLayout>
+            <ServicesPage />
+          </DashboardLayout>
+        }
+      />
+      <Route
+        path="/dashboard/notifications"
+        element={
+          <DashboardLayout>
+            <NotificationsPage />
+          </DashboardLayout>
+        }
+      />
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppRoutes />
+    </BrowserRouter>
+  );
+}

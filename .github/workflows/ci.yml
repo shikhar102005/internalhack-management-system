@@ -37,3 +37,11 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Install & verify frontend (web/)
+        run: |
+          npm --prefix web ci
+          npm run typecheck:web
+          npm run lint:web
+          npm run test:web
+          npm run build:web

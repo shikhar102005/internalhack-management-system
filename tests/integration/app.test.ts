@@ -174,6 +174,7 @@ describe('Fastify App Integration & Contracts', () => {
     const spec = res.json();
     const paths = Object.keys(spec.paths ?? {});
 
+    expect(paths).toContain('/api/v1/navigation/config');
     expect(paths).toContain('/api/v1/navigation/route');
     expect(paths).toContain('/api/v1/dining/mess-credits/listings');
     expect(paths).toContain('/api/v1/utilities/lost-found');
@@ -484,6 +485,14 @@ describe('Fastify App Integration & Contracts', () => {
     ]);
   });
 
+  it('returns canonical local campus map navigation config on GET /api/v1/navigation/config', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/navigation/config' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.mapUrl).toBe('/campus-map/index.html');
+    expect(body.embedMode).toBe('iframe');
+  });
+
   it('rejects unauthenticated access to protected endpoints with 401', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/notifications' });
     expect(res.statusCode).toBe(401);
@@ -703,5 +712,70 @@ describe('Fastify App Integration & Contracts', () => {
       payload: { availableMachines: 3, status: 'AVAILABLE' },
     });
     expect(res.statusCode).toBe(401);
+  });
+
+  it('exposes auth config, blocks untrusted OAuth redirects, and enforces optional VIT domain restriction', async () => {
+    const { env } = await import('../../src/config/env.js');
+    const prevRestrict = env.RESTRICT_TO_VIT_DOMAINS;
+    const prevAnon = env.SUPABASE_ANON_KEY;
+    const prevUrl = env.SUPABASE_URL;
+
+    try {
+      env.RESTRICT_TO_VIT_DOMAINS = true;
+      env.SUPABASE_URL = 'https://demo-project.supabase.co';
+      env.SUPABASE_ANON_KEY = 'demo-anon-key';
+
+      const cfgRes = await app.inject({ method: 'GET', url: '/api/v1/auth/config' });
+      expect(cfgRes.statusCode).toBe(200);
+      expect(cfgRes.json()).toEqual({
+        googleEnabled: true,
+        restrictToVitDomains: true,
+        allowedDomains: ['vitstudent.ac.in', 'vit.ac.in'],
+      });
+
+      const badRedirectRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/auth/google/url?redirectTo=https://phishing.example.com/callback',
+      });
+      expect(badRedirectRes.statusCode).toBe(400);
+
+      const goodUrlRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/auth/google/url?redirectTo=http://localhost:5173/dashboard/notifications',
+      });
+      expect(goodUrlRes.statusCode).toBe(200);
+      expect(goodUrlRes.json().url).toContain('/auth/v1/authorize?provider=google');
+
+      // Restore SUPABASE_URL to match createTestJwt issuer while keeping domain lock on
+      env.SUPABASE_URL = 'https://example.supabase.co';
+      const gmailToken = await createTestJwt('supa-gmail-1', 'outsider@gmail.com');
+      const blockedSessionRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/session',
+        payload: { accessToken: gmailToken },
+      });
+      expect(blockedSessionRes.statusCode).toBe(403);
+      expect(blockedSessionRes.json().error.message).toContain('@vitstudent.ac.in');
+
+      mockPrisma.userProfile.upsert.mockResolvedValue({
+        id: TEST_USER_ID,
+        supabaseUserId: 'supa-student-1',
+        vitEmail: 'aarav@vitstudent.ac.in',
+        fullName: 'Aarav Sharma',
+        role: 'STUDENT',
+        regNo: '23BCE1042',
+      });
+      const vitSessionRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/session',
+        payload: { accessToken: studentToken },
+      });
+      expect(vitSessionRes.statusCode).toBe(200);
+      expect(vitSessionRes.json().user.vitEmail).toBe('aarav@vitstudent.ac.in');
+    } finally {
+      env.RESTRICT_TO_VIT_DOMAINS = prevRestrict;
+      env.SUPABASE_ANON_KEY = prevAnon;
+      env.SUPABASE_URL = prevUrl;
+    }
   });
 });

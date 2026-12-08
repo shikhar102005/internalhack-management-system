@@ -22,6 +22,13 @@ const envSchema = z.object({
     .default('false')
     .transform((value) => value.toLowerCase() === 'true'),
   LAUNDRY_WEBHOOK_SECRET: z.string().default('dev-laundry-secret'),
+  RESTRICT_TO_VIT_DOMAINS: z
+    .string()
+    .default('false')
+    .transform((v) => v.toLowerCase() === 'true'),
+  ALLOWED_VIT_EMAIL_DOMAINS: z
+    .string()
+    .default('vitstudent.ac.in,vit.ac.in'),
   DEV_AUTH_BYPASS: z
     .string()
     .default('false')

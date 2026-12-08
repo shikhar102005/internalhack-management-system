@@ -11,7 +11,7 @@ A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** bac
 
 | Module | Capabilities | Key Endpoints |
 | :--- | :--- | :--- |
-| **1. Campus Navigation** | Floor blueprints (PRP, SJT), classroom/lab/cabin search, A* cross-floor shortest path (`accessibleOnly` lift preference) | `GET /api/v1/navigation/buildings`, `GET /api/v1/navigation/search`, `GET /api/v1/navigation/route` |
+| **1. Campus Navigation** | Building-first interactive map (`/navigation`), floor plans, classroom/lab/cabin search, A* cross-floor shortest path (`accessibleOnly` lift preference), cached map data for offline reopening | `GET /api/v1/navigation/buildings`, `GET /api/v1/navigation/search`, `GET /api/v1/navigation/route` |
 | **2. Food & Dining + Mess Credits** | Mess discovery, menus, dish reviews, weighted queue estimation, **notification & chat-based Mess Credit Marketplace** | `GET /api/v1/dining/messes`, `POST /api/v1/dining/mess-credits/listings`, `POST /api/v1/dining/mess-credits/listings/:id/inquire` |
 | **3. Student Utilities** | Lost & Found with automatic cross-matching (`pg_trgm` + weighted scoring) & dual alerts, Campus Marketplace, Collaborator Finder, Storage signed URLs | `POST /api/v1/utilities/lost-found`, `GET /api/v1/utilities/marketplace`, `POST /api/v1/utilities/collaborators` |
 | **4. Academics** | Multi-faculty Shared Notes repository, course Study Groups, Timetable Free-Slot Detector + productive recommendations | `GET /api/v1/academics/notes`, `GET /api/v1/academics/timetable/free-slots` |
@@ -54,11 +54,15 @@ A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** bac
    npx prisma migrate deploy
    npx prisma db seed
    ```
-4. **Start dev server & inspect Swagger docs:**
+4. **Start backend API & frontend website:**
    ```bash
    npm run dev
+   npm --prefix web install
+   npm run dev:web
    ```
-   Open [http://localhost:3000/docs](http://localhost:3000/docs).
+   - Frontend Landing & Dashboard: [http://localhost:5173](http://localhost:5173)
+   - Navigation Dashboard (self-hosted interactive 3D campus map): [http://localhost:5173/dashboard/navigation](http://localhost:5173/dashboard/navigation)
+   - Swagger API Docs: [http://localhost:3000/docs](http://localhost:3000/docs)
 
 ---
 
@@ -70,4 +74,8 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm run typecheck:web
+npm run lint:web
+npm run test:web
+npm run build:web
 ```

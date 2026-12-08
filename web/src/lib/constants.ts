@@ -1,0 +1,65 @@
+export const CAMPUS_MAP_URL = '/campus-map/index.html';
+
+export interface NavItem {
+  id: string;
+  label: string;
+  to: string;
+  description: string;
+}
+
+export const DASHBOARD_NAV_ITEMS: NavItem[] = [
+  {
+    id: 'navigation',
+    label: 'Navigation',
+    to: '/dashboard/navigation',
+    description: 'Interactive 3D VIT campus map, indoor TT/SJT/PRP & search',
+  },
+  {
+    id: 'overview',
+    label: 'Overview',
+    to: '/dashboard',
+    description: 'Live campus modules & status summary',
+  },
+  {
+    id: 'dining',
+    label: 'Dining & Credits',
+    to: '/dashboard/dining',
+    description: 'Mess credit wallet, QR meal pass & menus',
+  },
+  {
+    id: 'academics',
+    label: 'Academics',
+    to: '/dashboard/academics',
+    description: 'CGPA, exam venues & faculty lookup',
+  },
+  {
+    id: 'utilities',
+    label: 'Utilities',
+    to: '/dashboard/utilities',
+    description: 'Marketplace, lost & found & crowd status',
+  },
+  {
+    id: 'transport',
+    label: 'Transport',
+    to: '/dashboard/transport',
+    description: 'Airport & station cab fare comparison',
+  },
+  {
+    id: 'events',
+    label: 'Events & Clubs',
+    to: '/dashboard/events',
+    description: 'Club directory, RSVPs & OD passes',
+  },
+  {
+    id: 'services',
+    label: 'Laundry & Directory',
+    to: '/dashboard/services',
+    description: 'Hostel laundry tokens & emergency directory',
+  },
+  {
+    id: 'notifications',
+    label: 'Alerts & Account',
+    to: '/dashboard/notifications',
+    description: 'Live announcements & account session',
+  },
+];

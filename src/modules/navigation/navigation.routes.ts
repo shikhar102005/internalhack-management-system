@@ -4,12 +4,50 @@ import { z } from 'zod';
 import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { computeIndoorRoute } from './navigation.service.js';
+import { getNavigationPage, getNavigationServiceWorker } from './navigation-page.js';
+
+export const CAMPUS_MAP_URL = '/campus-map/index.html';
 
 /**
  * Registers Module 1 (Campus Indoor Navigation) routes.
  */
 export async function registerNavigationRoutes(app: FastifyInstance): Promise<void> {
   const typed = app.withTypeProvider<ZodTypeProvider>();
+
+  app.get('/navigation', async (_request, reply) => {
+    return reply.type('text/html; charset=utf-8').send(await getNavigationPage());
+  });
+
+  app.get('/navigation-sw.js', async (_request, reply) => {
+    return reply
+      .type('text/javascript; charset=utf-8')
+      .header('Cache-Control', 'no-cache')
+      .send(await getNavigationServiceWorker());
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/navigation/config',
+    schema: {
+      tags: ['Navigation'],
+      summary: 'Get canonical interactive campus map URL and embedding metadata',
+      security: [],
+      response: {
+        200: z.object({
+          mapUrl: z.string().min(1),
+          embedMode: z.literal('iframe'),
+          allowPermissions: z.array(z.string()),
+          features: z.array(z.string()),
+        }),
+      },
+    },
+    handler: async () => ({
+      mapUrl: CAMPUS_MAP_URL,
+      embedMode: 'iframe' as const,
+      allowPermissions: ['geolocation', 'fullscreen', 'clipboard-write'],
+      features: ['3D Campus Model', 'Satellite Basemap', 'Indoor TT/SJT/PRP', 'Mess & Hostel Search'],
+    }),
+  });
 
   typed.route({
     method: 'GET',
@@ -30,7 +68,7 @@ export async function registerNavigationRoutes(app: FastifyInstance): Promise<vo
           },
         },
       });
-      return { buildings };
+      return { mapUrl: CAMPUS_MAP_URL, buildings };
     },
   });
 
@@ -62,7 +100,7 @@ export async function registerNavigationRoutes(app: FastifyInstance): Promise<vo
       if (!building) {
         throw Errors.notFound('Building');
       }
-      return { building };
+      return { mapUrl: CAMPUS_MAP_URL, building };
     },
   });
 
@@ -117,6 +155,9 @@ export async function registerNavigationRoutes(app: FastifyInstance): Promise<vo
           .transform((v) => v === 'true'),
       }),
     },
-    handler: async (request) => computeIndoorRoute(request.query),
+    handler: async (request) => {
+      const route = await computeIndoorRoute(request.query);
+      return { mapUrl: CAMPUS_MAP_URL, ...route };
+    },
   });
 }

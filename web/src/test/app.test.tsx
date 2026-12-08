@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App.tsx';
@@ -108,12 +108,16 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
 
     const frame = await screen.findByTitle('VIT Map - Vellore campus');
     expect(frame).toHaveAttribute('src', '/campus-map/index.html');
+    expect(screen.queryByRole('link', { name: /open in new tab/i })).not.toBeInTheDocument();
 
-    const newTab = screen.getByRole('link', { name: /open in new tab/i });
-    expect(newTab).toHaveAttribute('href', '/campus-map/index.html');
+    const sidebarLinks = screen.getAllByRole('link').map((l) => l.textContent?.trim());
+    const overviewIdx = sidebarLinks.findIndex((t) => t === 'Overview');
+    const navIdx = sidebarLinks.findIndex((t) => t === 'Navigation');
+    expect(overviewIdx).toBeGreaterThan(-1);
+    expect(navIdx).toBe(overviewIdx + 1);
   });
 
-  it('keeps Indoor A* Assist closed by default and loads buildings on demand', async () => {
+  it('keeps Navigation top bar clean without Indoor A* Assist or extra action buttons', async () => {
     render(
       <MemoryRouter initialEntries={['/dashboard/navigation']}>
         <AppRoutes />
@@ -121,13 +125,8 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     );
 
     expect(screen.queryByRole('heading', { name: /indoor floor a\* assist/i })).not.toBeInTheDocument();
-
-    const assistBtn = screen.getByRole('button', { name: /indoor a\* assist/i });
-    fireEvent.click(assistBtn);
-
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /indoor floor a\* assist/i })).toBeInTheDocument();
-    });
+    expect(screen.queryByRole('button', { name: /indoor a\* assist/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /open in new tab/i })).not.toBeInTheDocument();
   });
 
   it('redirects unauthenticated Alerts & Account visits directly to /login and shows Sign in button in sidebar', async () => {

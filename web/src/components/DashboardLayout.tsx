@@ -108,41 +108,25 @@ export function DashboardLayout({
                 if (active) {
                   return 'vitsy-btn flex cursor-pointer items-center justify-between rounded border-2 border-white bg-white px-3 py-2 text-sm font-bold text-black';
                 }
-                if (isNavigationItem) {
-                  return 'vitsy-btn flex cursor-pointer items-center justify-between rounded border border-[#2b6be0] bg-[#0d1f3a] px-3 py-2 text-sm font-semibold text-white hover:bg-[#142d54]';
-                }
                 return 'vitsy-btn flex cursor-pointer items-center justify-between rounded border border-transparent px-3 py-2 text-sm font-medium text-[#d4d4dc] hover:border-[#272730] hover:bg-[#121218] hover:text-white';
               }}
             >
               {({ isActive }) => {
                 const active = isActive || (isNavigationItem && isNavRoute);
                 return (
-                  <>
-                    <span className="flex items-center gap-2.5">
-                      <Icon
-                        className={`h-4 w-4 shrink-0 ${
-                          active
-                            ? 'text-[#2b6be0]'
-                            : isNavigationItem
-                              ? 'text-[#4ca1fe]'
-                              : isHostelItem
-                                ? 'text-[#55d89a]'
-                                : ''
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span>{item.label}</span>
-                    </span>
-                    {isNavigationItem && (
-                      <span
-                        className={`rounded px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold ${
-                          active ? 'bg-[#2b6be0] text-white' : 'bg-[#2b6be0]/25 text-[#90c7ff]'
-                        }`}
-                      >
-                        3D
-                      </span>
-                    )}
-                  </>
+                  <span className="flex items-center gap-2.5">
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        active
+                          ? 'text-[#2b6be0]'
+                          : isHostelItem
+                            ? 'text-[#55d89a]'
+                            : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{item.label}</span>
+                  </span>
                 );
               }}
             </NavLink>

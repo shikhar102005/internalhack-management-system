@@ -22,9 +22,12 @@ import { registerAcademicsRoutes } from './modules/academics/academics.routes.js
 import { registerTransportRoutes } from './modules/transport/transport.routes.js';
 import { registerEventsRoutes } from './modules/events/events.routes.js';
 import { registerServicesRoutes } from './modules/services/services.routes.js';
+import { registerHostelRoutes } from './modules/hostel/hostel.routes.js';
+import { registerHostelOutboxWorker } from './modules/hostel/outbox.worker.js';
 
 export interface BuildAppOptions {
   logger?: boolean;
+  startHostelWorker?: boolean;
 }
 
 /**
@@ -93,7 +96,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     registerTransportRoutes(app),
     registerEventsRoutes(app),
     registerServicesRoutes(app),
+    registerHostelRoutes(app),
   ]);
+
+  if (options.startHostelWorker ?? env.NODE_ENV !== 'test') {
+    registerHostelOutboxWorker(app);
+  }
 
   return app;
 }

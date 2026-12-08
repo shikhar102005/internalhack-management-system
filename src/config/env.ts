@@ -15,11 +15,34 @@ const envSchema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z.string().default(''),
   SUPABASE_JWT_SECRET: z.string().default(''),
   SUPABASE_STORAGE_BUCKET: z.string().default('campus-media'),
+  WHATSAPP_SENDER_URL: z.string().url().optional(),
+  WHATSAPP_SENDER_SECRET: z.string().min(1).optional(),
+  HOSTEL_TEST_UI_ENABLED: z
+    .string()
+    .default('false')
+    .transform((value) => value.toLowerCase() === 'true'),
   LAUNDRY_WEBHOOK_SECRET: z.string().default('dev-laundry-secret'),
   DEV_AUTH_BYPASS: z
     .string()
     .default('false')
     .transform((v) => v.toLowerCase() === 'true'),
+}).superRefine((config, context) => {
+  if (config.NODE_ENV !== 'production') return;
+
+  if (!config.WHATSAPP_SENDER_URL) {
+    context.addIssue({
+      code: 'custom',
+      path: ['WHATSAPP_SENDER_URL'],
+      message: 'Required in production',
+    });
+  }
+  if (!config.WHATSAPP_SENDER_SECRET) {
+    context.addIssue({
+      code: 'custom',
+      path: ['WHATSAPP_SENDER_SECRET'],
+      message: 'Required in production',
+    });
+  }
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

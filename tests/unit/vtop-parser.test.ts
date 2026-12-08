@@ -30,6 +30,15 @@ describe('VTOP Parser & Privacy-Scoped Autofill', () => {
     expect(parsed.slots[0]?.facultyName).toBe('Dr. Kavitha Nair');
   });
 
+  it('extracts hostel room number from VTOP profile attributes', () => {
+    const parsed = parseVtopHtml(
+      '<span data-vtop-hostel>Block A</span><span data-vtop-room-number>312</span>'
+    );
+
+    expect(parsed.hostelBlock).toBe('Block A');
+    expect(parsed.roomNumber).toBe('312');
+  });
+
   it('parses HH:MM into minutes and rejects malformed times', () => {
     expect(parseTimeToMinutes('08:50')).toBe(530);
     expect(() => parseTimeToMinutes('25:99')).toThrow();

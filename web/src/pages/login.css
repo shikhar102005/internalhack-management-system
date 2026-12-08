@@ -1,0 +1,66 @@
+.login-stage {
+  position: relative; container-type: inline-size; width: min(100%, 170svh);
+  min-height: 100svh; aspect-ratio: 1440 / 900; margin-inline: auto;
+}
+.login-back {
+  position: absolute; top: 1.22%; left: 2.5%; display: grid; justify-items: center;
+  color: white; font: 400 2.778cqw/1 'Delicious Handrawn', cursive;
+}
+.login-back img { width: 3.96cqw; height: 3.96cqw; object-fit: contain; }
+.login-back:hover { text-decoration: underline; }
+.login-panel {
+  position: absolute; left: 22.43%; top: 14.22%; width: 55.07%; height: 71.46%;
+  background: url('/login/login-panel.svg') center / 100% 100% no-repeat;
+}
+.login-avatar { position: absolute; left: 38.02%; top: 17.72%; width: 23.96%; aspect-ratio: 1; object-fit: contain; }
+.google-login {
+  position: absolute; top: 47.27%; left: 26.36%; width: 47.29%; height: 10.73%;
+  display: flex; align-items: center; justify-content: center; gap: .65cqw;
+  background: white; color: black; font: 400 2.222cqw/1.2 Anton, sans-serif; cursor: pointer;
+}
+.google-login img { width: 3.056cqw; aspect-ratio: 1; }
+.google-login:hover { background: #f1f5ff; }
+.google-login:disabled { cursor: wait; }
+.login-error { position: absolute; top: 61%; left: 13%; width: 74%; text-align: center; font: 600 max(13px, 1.15cqw)/1.4 var(--font-sans); }
+.login-stage .domino-run.vertical-run {
+  position: absolute; margin: 0; left: 14.72%; right: auto; top: 2.889%; width: 6.528%; aspect-ratio: 94 / 340.5;
+  --tile-edge: #fb6600; --tile-face: #ffcaa6;
+}
+.login-stage .vertical-run .domino { left: 0; right: auto; top: calc(var(--i) * 19.59%); width: 100%; height: 9.9%; }
+.domino-run.ring { width: 16.5%; aspect-ratio: 1; }
+.ring-pink { top: 7.2%; right: 3.44%; --edge: #fd8df1; --face: #ffc0f8; }
+.ring-green { bottom: 8.6%; left: 4.1%; --edge: #55d89a; --face: #67f5ae; }
+.ring .domino {
+  left: 50%; top: 50%; width: 30%; height: 9.4%; transform-origin: left center;
+  transform: translateY(-50%) rotate(calc(var(--i) * 30deg)) translateX(66%);
+}
+.ring-tile {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none;
+  background: var(--edge);
+  clip-path: polygon(0 0,100% 0,100% 85%,100% 100%,0 100%,0 85%);
+  transition: height var(--fall), clip-path var(--fall);
+}
+.ring-tile::before {
+  content: ''; position: absolute; inset: 0; background: linear-gradient(4deg, var(--face) 0 85%, var(--edge) 85% 100%);
+  clip-path: polygon(0 0,100% 0,100% 0,0 0); transition: clip-path var(--fall);
+}
+.ring .domino[data-fallen=true] .ring-tile {
+  height: 320%; clip-path: polygon(0 0,100% 0,85% 86%,73% 100%,0 53%,0 41%);
+}
+.ring .domino[data-fallen=true] .ring-tile::before { clip-path: polygon(0 0,100% 0,85% 86%,0 41%); }
+@media (max-width: 720px) {
+  .login-stage { width: 100%; min-height: max(100svh, 38rem); }
+  .login-back { left: 5%; top: 3%; font-size: 1.6rem; }
+  .login-back img { width: 2.4rem; height: 2.4rem; }
+  .login-panel { left: 50%; top: 52%; transform: translate(-50%, -50%); width: min(92%, 72svh); height: auto; aspect-ratio: 793 / 643; }
+  .google-login { left: 15%; width: 70%; min-height: 2.75rem; gap: .5rem; font-size: clamp(1.1rem, 4.3cqw, 1.6rem); }
+  .google-login img { width: 1.9rem; }
+  .login-error { top: 66%; }
+  .login-stage .domino-run.vertical-run { left: 29%; top: 4%; width: min(13%, 6.5svh); }
+  .domino-run.ring { width: min(28%, 16svh); }
+  .ring-pink { top: 8%; right: 5%; }
+  .ring-green { bottom: 3%; left: 6%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vitsy .ring-tile::before { transition: none; }
+}

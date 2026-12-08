@@ -3,6 +3,7 @@ import { DashboardLayout } from './components/DashboardLayout.tsx';
 import { AcademicsPage } from './pages/AcademicsPage.tsx';
 import { DiningPage } from './pages/DiningPage.tsx';
 import { EventsPage } from './pages/EventsPage.tsx';
+import { LoginPage } from './pages/LoginPage.tsx';
 import { LandingPage } from './pages/LandingPage.tsx';
 import { NavigationPage } from './pages/NavigationPage.tsx';
 import { NotificationsPage } from './pages/NotificationsPage.tsx';
@@ -15,6 +16,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
+      <Route path="/login" element={<LoginPage />} />
 
       {/* Both /navigation and /dashboard/navigation open the local campus map full-bleed */}
       <Route path="/navigation" element={<NavigationPage />} />

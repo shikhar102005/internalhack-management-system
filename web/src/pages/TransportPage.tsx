@@ -71,24 +71,24 @@ export function TransportPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#f3ece3]">
+        <h1 className="font-display text-3xl text-white">
           Cab Fare Comparison &amp; Campus Routes
         </h1>
-        <p className="mt-1 text-sm text-[#c4b6a6]">
+        <p className="mt-1 text-sm text-[#d4d4dc]">
           Compare Uber, Ola, and Rapido fare estimates from VIT Main Gate with direct deep-links.
         </p>
       </div>
 
       {error && (
-        <div role="alert" className="rounded border border-[#9d433a] bg-[#381d1b] px-4 py-2.5 text-xs text-[#f49f96]">
+        <div role="alert" className="rounded border vitsy-slide-down border-[#ff4d5a]/60 bg-[#2a0c10] px-4 py-2.5 text-xs text-[#ff9aa2]">
           {error}
         </div>
       )}
 
-      <section className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-5">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#3d342b] pb-4">
+      <section className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-5">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#272730] pb-4">
           <div className="space-y-1">
-            <label htmlFor="cab-dest" className="block text-xs font-medium text-[#c4b6a6]">
+            <label htmlFor="cab-dest" className="block text-xs font-medium text-[#d4d4dc]">
               Destination from VIT Main Gate
             </label>
             <select
@@ -99,7 +99,7 @@ export function TransportPage() {
                 setSelectedPreset(idx);
                 void runComparison(idx);
               }}
-              className="h-9 rounded border border-[#3d342b] bg-[#1a1714] px-3 text-xs text-[#f3ece3]"
+              className="h-9 rounded border border-[#272730] bg-black px-3 text-xs text-white"
             >
               {PRESET_DESTINATIONS.map((d, idx) => (
                 <option key={d.label} value={idx}>
@@ -110,7 +110,7 @@ export function TransportPage() {
           </div>
 
           {comparison && (
-            <div className="flex items-center gap-3 font-mono-tabular text-xs text-[#c4b6a6]">
+            <div className="flex items-center gap-3 font-mono-tabular text-xs text-[#d4d4dc]">
               <span>{comparison.distanceKm} km</span>
               <span>~{comparison.estimatedDurationMinutes} mins</span>
             </div>
@@ -119,7 +119,7 @@ export function TransportPage() {
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {busy ? (
-            <div className="h-28 animate-pulse rounded border border-[#3d342b] bg-[#1a1714]" />
+            <div className="h-28 animate-pulse rounded border border-[#272730] bg-black" />
           ) : (
             comparison?.quotes.map((q) => (
               <div
@@ -127,18 +127,18 @@ export function TransportPage() {
                 className={`flex flex-col justify-between rounded-md border p-4 text-xs ${
                   q.isLowest
                     ? 'border-[#3fa66b] bg-[#1d3326]/50'
-                    : 'border-[#3d342b] bg-[#1a1714]'
+                    : 'border-[#272730] bg-black'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5">
-                      <Car className="h-3.5 w-3.5 text-[#d9772c]" aria-hidden="true" />
-                      <span className="font-bold text-[#f3ece3]">
+                      <Car className="h-3.5 w-3.5 text-[#fdd633]" aria-hidden="true" />
+                      <span className="font-bold text-white">
                         {q.provider} · {q.rideTier}
                       </span>
                     </div>
-                    <p className="mt-1 font-mono-tabular text-[#a69888]">
+                    <p className="mt-1 font-mono-tabular text-[#9e9eae]">
                       ETA {q.etaMinutes}m · Surge {q.surgeMultiplier}x
                     </p>
                   </div>
@@ -146,7 +146,7 @@ export function TransportPage() {
                 </div>
 
                 <div className="mt-4 flex items-center justify-between">
-                  <span className="font-mono-tabular text-lg font-bold text-[#f3ece3]">
+                  <span className="font-mono-tabular text-lg font-bold text-white">
                     ₹{q.estimatedFareInr}
                   </span>
                   <a
@@ -166,15 +166,15 @@ export function TransportPage() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-base font-bold text-[#f3ece3]">Static Campus Route Timetables</h2>
+        <h2 className="font-anton text-lg tracking-wide text-white">Static Campus Route Timetables</h2>
         <div className="grid gap-4 md:grid-cols-2">
           {routes.map((route) => (
             <div
               key={route.id}
-              className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-4 text-xs"
+              className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
             >
-              <h3 className="text-sm font-bold text-[#f3ece3]">{route.name}</h3>
-              <p className="mt-1 text-[#a69888]">
+              <h3 className="text-sm font-bold text-white">{route.name}</h3>
+              <p className="mt-1 text-[#9e9eae]">
                 {route.origin} → {route.destination}
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">

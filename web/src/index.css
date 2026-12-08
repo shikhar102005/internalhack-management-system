@@ -1,23 +1,47 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: 'Anton SC';
+  src: url('/landing/fonts/antonsc.ttf') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Anton';
+  src: url('/landing/fonts/anton.ttf') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Delicious Handrawn';
+  src: url('/landing/fonts/delicioushandrawn.ttf') format('truetype');
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
-  --bg: #1a1714;
-  --bg-1: #241f1a;
-  --bg-2: #322b24;
-  --line: #3d342b;
-  --line-2: #5a4d40;
-  --fg: #f3ece3;
-  --fg-2: #c4b6a6;
-  --fg-3: #a69888;
+  --bg: #000000;
+  --bg-1: #0c0c0f;
+  --bg-2: #16161c;
+  --line: #272730;
+  --line-2: #3f3f4d;
+  --fg: #ffffff;
+  --fg-2: #d4d4dc;
+  --fg-3: #9e9eae;
   --accent: #2b6be0;
-  --accent-hover: #2258bf;
-  --gold: #d9772c;
-  --gold-soft: rgba(217, 119, 44, 0.14);
-  --green: #3fa66b;
-  --danger: #e36a5d;
+  --accent-hover: #235ac2;
+  --sky: #4ca1fe;
+  --yellow: #fdd633;
+  --yellow-soft: rgba(253, 214, 51, 0.14);
+  --green: #55d89a;
+  --orange: #fb6600;
+  --pink: #fd8df1;
+  --danger: #ff4d5a;
   --font-sans: "Overpass", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "Overpass Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Anton SC", "Anton", sans-serif;
+  --font-anton: "Anton", sans-serif;
+  --font-hand: "Delicious Handrawn", cursive;
 }
 
 * {
@@ -34,14 +58,14 @@ body {
   font-feature-settings: "kern" 1;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  caret-color: var(--gold);
+  caret-color: var(--sky);
   scrollbar-color: var(--line-2) var(--bg);
   scrollbar-width: thin;
 }
 
 ::selection {
-  background: var(--gold);
-  color: #1a1714;
+  background: var(--yellow);
+  color: #000000;
 }
 
 ::-webkit-scrollbar {
@@ -63,7 +87,7 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--gold);
+  outline: 2px solid var(--sky);
   outline-offset: 2px;
 }
 
@@ -72,8 +96,174 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+}
+
+.font-anton {
+  font-family: var(--font-anton);
+  letter-spacing: 0.02em;
+}
+
+.font-hand {
+  font-family: var(--font-hand);
+}
+
 .heading-balance {
   text-wrap: balance;
+}
+
+/* Landing-inspired subtle pixel dot canvas */
+.vitsy-dot-grid {
+  background-color: #000000;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Purposeful Motion System */
+@keyframes vitsy-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes vitsy-stagger-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vitsy-slide-down {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vitsy-pulse-ring {
+  0%, 22% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  28% {
+    opacity: 0.85;
+    transform: scale(0.98);
+  }
+  75%, 100% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+
+@keyframes vitsy-pulse-dot {
+  0%, 14%, 100% {
+    opacity: 0.35;
+    transform: scale(0.84);
+  }
+  30%, 60% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes vitsy-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.vitsy-enter {
+  animation: vitsy-enter 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vitsy-stagger {
+  animation: vitsy-stagger-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--stagger, 0) * 45ms);
+}
+
+.vitsy-slide-down {
+  animation: vitsy-slide-down 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vitsy-card {
+  transition:
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vitsy-card:hover {
+  border-color: #4a4a5a;
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.vitsy-btn {
+  transition:
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vitsy-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.vitsy-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.vitsy-live-dot {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+}
+
+.vitsy-live-dot::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 9999px;
+  border: 1.5px solid #ff1729;
+  animation: vitsy-pulse-ring 2.1s ease-out infinite;
+}
+
+.vitsy-live-dot::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #ff1729;
+  animation: vitsy-pulse-dot 2.1s ease-in-out infinite;
+}
+
+.vitsy-skeleton {
+  background: linear-gradient(90deg, #0c0c0f 25%, #191922 50%, #0c0c0f 75%);
+  background-size: 200% 100%;
+  animation: vitsy-shimmer 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

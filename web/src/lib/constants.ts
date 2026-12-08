@@ -57,9 +57,15 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
     description: 'Hostel laundry tokens & emergency directory',
   },
   {
+    id: 'hostel',
+    label: 'Hostel',
+    to: '/dashboard/hostel',
+    description: 'Hostel room cleaning & maintenance dispatch',
+  },
+  {
     id: 'notifications',
     label: 'Alerts & Account',
     to: '/dashboard/notifications',
-    description: 'Live announcements & account session',
+    description: 'Live announcements, VTOP sync & account session',
   },
 ];

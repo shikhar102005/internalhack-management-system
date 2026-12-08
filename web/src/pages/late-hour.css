@@ -15,15 +15,16 @@
   background: url('/late-hour/sidebar.svg') center / 100% 100% no-repeat;
 }
 .late-menu-links {
-  position: absolute; inset: 9.43% 16.89% auto 8.19%; display: grid; gap: .764cqw;
+  position: absolute; inset: 7.8% 16.89% auto 8.19%; display: grid; gap: .58cqw;
 }
 .late-menu-links > a {
-  display: flex; align-items: center; height: 3.89cqw; position: relative; background: white;
-  padding-left: 6.32cqw; color: black; font-size: 2.222cqw; line-height: 1.1;
+  display: flex; align-items: center; width: 100%; box-sizing: border-box;
+  height: 3.45cqw; position: relative; background: white;
+  padding-left: 6cqw; padding-right: 1.4cqw; color: black; font-size: 2cqw; line-height: 1.1;
 }
 .late-menu-links > a[aria-current] { box-shadow: inset 0 0 0 max(2px, .278cqw) var(--request-blue); }
 .late-menu-links > a:hover { background: #edf6ff; }
-.late-menu-links svg { position: absolute; left: 2cqw; width: 2.1cqw; height: 2.1cqw; stroke-width: 1.8; }
+.late-menu-links svg { position: absolute; left: 2cqw; width: 1.9cqw; height: 1.9cqw; stroke-width: 1.8; }
 .late-request {
   position: absolute; top: 3.403cqw; left: 60.625%; width: 35.903%; display: grid;
   grid-template-columns: minmax(0, 1fr);

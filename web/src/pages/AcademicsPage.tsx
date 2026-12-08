@@ -104,10 +104,10 @@ export function AcademicsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-[#f3ece3]">
+          <h1 className="font-display text-3xl text-white">
             Academics, Notes &amp; Free-Slot Detector
           </h1>
-          <p className="mt-1 text-sm text-[#c4b6a6]">
+          <p className="mt-1 text-sm text-[#d4d4dc]">
             Multi-faculty shared notes, course study squads, and Monday–Friday timetable gap analysis.
           </p>
         </div>
@@ -125,7 +125,7 @@ export function AcademicsPage() {
             onChange={(e) => setCourseFilter(e.target.value)}
             placeholder="Course code (e.g., BCSE302L)"
             aria-label="Filter by course code"
-            className="h-9 w-48 rounded border border-[#3d342b] bg-[#241f1a] px-3 font-mono-tabular text-xs text-[#f3ece3] placeholder:text-[#a69888]"
+            className="h-9 w-48 rounded border border-[#272730] bg-[#0c0c0f] px-3 font-mono-tabular text-xs text-white placeholder:text-[#9e9eae]"
           />
           <button
             type="submit"
@@ -137,28 +137,28 @@ export function AcademicsPage() {
       </div>
 
       {error && (
-        <div role="alert" className="rounded border border-[#9d433a] bg-[#381d1b] px-4 py-2.5 text-xs text-[#f49f96]">
+        <div role="alert" className="rounded border vitsy-slide-down border-[#ff4d5a]/60 bg-[#2a0c10] px-4 py-2.5 text-xs text-[#ff9aa2]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded border border-[#2f7b50] bg-[#1d3326] px-4 py-2.5 text-xs text-[#8fe2b0]">
+        <div className="rounded border vitsy-slide-down border-[#55d89a]/60 bg-[#0b2619] px-4 py-2.5 text-xs text-[#67f5ae]">
           {notice}
         </div>
       )}
 
       {/* Free Slot Detector */}
-      <section className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#3d342b] pb-3">
+      <section className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#272730] pb-3">
           <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-[#d9772c]" aria-hidden="true" />
-            <h2 className="text-sm font-bold text-[#f3ece3]">Timetable Free-Slot Detector</h2>
+            <Clock className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
+            <h2 className="text-sm font-bold text-white">Timetable Free-Slot Detector</h2>
           </div>
           {session && (
             <button
               type="button"
               onClick={() => void handleDemoVtopSync()}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded border border-[#5a4d40] bg-[#1a1714] px-3 text-xs font-medium text-[#f3ece3] hover:bg-[#322b24]"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded border border-[#3f3f4d] bg-black px-3 text-xs font-medium text-white hover:bg-[#16161c]"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Sync VTOP Demo Snapshot</span>
@@ -167,11 +167,11 @@ export function AcademicsPage() {
         </div>
 
         {!session ? (
-          <p className="mt-3 text-xs text-[#c4b6a6]">
+          <p className="mt-3 text-xs text-[#d4d4dc]">
             Sign in under Alerts &amp; Account to import your VTOP timetable and detect open study windows.
           </p>
         ) : freeSlots.length === 0 ? (
-          <p className="mt-3 text-xs text-[#c4b6a6]">
+          <p className="mt-3 text-xs text-[#d4d4dc]">
             No gaps found for Monday yet—click &ldquo;Sync VTOP Demo Snapshot&rdquo; to load sample slots.
           </p>
         ) : (
@@ -179,16 +179,16 @@ export function AcademicsPage() {
             {freeSlots.map((slot) => (
               <div
                 key={`${slot.dayOfWeek}-${slot.startLabel}`}
-                className="rounded border border-[#3d342b] bg-[#1a1714] p-3.5 text-xs"
+                className="rounded border border-[#272730] bg-black p-3.5 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-mono-tabular font-bold text-[#f3ece3]">
+                  <span className="font-mono-tabular font-bold text-white">
                     {slot.startLabel} – {slot.endLabel}
                   </span>
                   <StatusBadge label={`${slot.durationMinutes} min free`} tone="good" />
                 </div>
                 {slot.suggestedStudyGroups.length > 0 && (
-                  <p className="mt-2 text-[#c4b6a6]">
+                  <p className="mt-2 text-[#d4d4dc]">
                     Matching study group: {slot.suggestedStudyGroups[0]?.name}
                   </p>
                 )}
@@ -201,22 +201,22 @@ export function AcademicsPage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="space-y-3">
           <div className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 text-[#a7c6ff]" aria-hidden="true" />
-            <h2 className="text-base font-bold text-[#f3ece3]">Multi-Faculty Shared Notes</h2>
+            <BookOpen className="h-4 w-4 text-[#4ca1fe]" aria-hidden="true" />
+            <h2 className="font-anton text-lg tracking-wide text-white">Multi-Faculty Shared Notes</h2>
           </div>
           {loading ? (
-            <div className="h-24 animate-pulse rounded-lg border border-[#3d342b] bg-[#241f1a]" />
+            <div className="h-24 animate-pulse vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f]" />
           ) : (
             notes.map((note) => (
               <article
                 key={note.id}
-                className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-4 text-xs"
+                className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <span className="font-mono-tabular text-[#d9772c]">{note.course.code}</span>
-                    <h3 className="mt-1 text-sm font-bold text-[#f3ece3]">{note.title}</h3>
-                    <p className="mt-1 text-[#a69888]">
+                    <span className="font-mono-tabular text-[#fdd633]">{note.course.code}</span>
+                    <h3 className="mt-1 text-sm font-bold text-white">{note.title}</h3>
+                    <p className="mt-1 text-[#9e9eae]">
                       Faculty: {note.facultyName} · Uploaded by {note.uploader.fullName}
                     </p>
                   </div>
@@ -229,29 +229,29 @@ export function AcademicsPage() {
 
         <section className="space-y-3">
           <div className="flex items-center gap-2">
-            <Users className="h-4 w-4 text-[#3fa66b]" aria-hidden="true" />
-            <h2 className="text-base font-bold text-[#f3ece3]">Course Study Groups</h2>
+            <Users className="h-4 w-4 text-[#55d89a]" aria-hidden="true" />
+            <h2 className="font-anton text-lg tracking-wide text-white">Course Study Groups</h2>
           </div>
           {loading ? (
-            <div className="h-24 animate-pulse rounded-lg border border-[#3d342b] bg-[#241f1a]" />
+            <div className="h-24 animate-pulse vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f]" />
           ) : (
             groups.map((grp) => (
               <article
                 key={grp.id}
-                className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-4 text-xs"
+                className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <span className="font-mono-tabular text-[#a7c6ff]">{grp.course.code}</span>
-                    <h3 className="mt-1 text-sm font-bold text-[#f3ece3]">{grp.name}</h3>
+                    <span className="font-mono-tabular text-[#4ca1fe]">{grp.course.code}</span>
+                    <h3 className="mt-1 text-sm font-bold text-white">{grp.name}</h3>
                   </div>
                   <StatusBadge
                     label={`${grp._count.members}/${grp.maxMembers} members`}
                     tone="accent"
                   />
                 </div>
-                <p className="mt-2 text-[#c4b6a6]">{grp.description}</p>
-                {grp.location && <p className="mt-1.5 text-[#a69888]">Venue: {grp.location}</p>}
+                <p className="mt-2 text-[#d4d4dc]">{grp.description}</p>
+                {grp.location && <p className="mt-1.5 text-[#9e9eae]">Venue: {grp.location}</p>}
               </article>
             ))
           )}

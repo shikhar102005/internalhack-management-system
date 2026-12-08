@@ -3,7 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
-import { createRequireAuth, requireRole } from '../../plugins/auth.js';
+import { createOptionalAuth, createRequireAuth, requireRole } from '../../plugins/auth.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 
 /**
@@ -11,6 +11,7 @@ import { dispatchNotification } from '../notifications/notification.service.js';
  */
 export async function registerEventsRoutes(app: FastifyInstance): Promise<void> {
   const requireAuth = createRequireAuth();
+  const optionalAuth = createOptionalAuth();
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
   typed.route({
@@ -65,6 +66,7 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
   typed.route({
     method: 'GET',
     url: '/api/v1/events',
+    preHandler: [optionalAuth],
     schema: {
       tags: ['Events'],
       summary: 'List campus events with capacity, seat availability, and registration links',
@@ -76,8 +78,10 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
           .transform((v) => v !== 'false'),
       }),
     },
-    handler: async (request) => {
+    handler: async (request, reply) => {
       const prisma = getPrisma();
+      const userId = request.currentUser?.id;
+      reply.header('Cache-Control', 'private, no-store');
       const events = await prisma.campusEvent.findMany({
         where: request.query.upcomingOnly ? { endsAt: { gte: new Date() } } : undefined,
         include: {
@@ -86,15 +90,19 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
           _count: {
             select: { registrations: { where: { status: 'REGISTERED' } } },
           },
+          registrations: userId
+            ? { where: { userId, status: 'REGISTERED' }, select: { id: true }, take: 1 }
+            : false,
         },
         orderBy: { startsAt: 'asc' },
       });
 
       return {
-        events: events.map((ev) => ({
+        events: events.map(({ registrations, ...ev }) => ({
           ...ev,
           registeredCount: ev._count.registrations,
           seatsRemaining: Math.max(0, ev.capacity - ev._count.registrations),
+          isRegistered: Boolean(registrations?.length),
         })),
       };
     },
@@ -116,12 +124,28 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
         startsAt: z.string().datetime(),
         endsAt: z.string().datetime(),
         capacity: z.number().int().min(1).max(10000),
-        registrationUrl: z.string().url().optional(),
+        registrationUrl: z.url({ protocol: /^https?$/ }).optional(),
         isInternalRegistration: z.boolean().default(true),
-      }),
+      })
+        .refine((event) => Date.parse(event.endsAt) > Date.parse(event.startsAt), {
+          path: ['endsAt'], message: 'End time must be after the start time',
+        })
+        .refine((event) => Date.parse(event.endsAt) > Date.now(), {
+          path: ['endsAt'], message: 'End time must be in the future',
+        })
+        .refine((event) => event.isInternalRegistration || Boolean(event.registrationUrl), {
+          path: ['registrationUrl'], message: 'External registration requires a registration link',
+        }),
     },
     handler: async (request, reply) => {
       const prisma = getPrisma();
+      if (request.body.clubId && request.currentUser!.role === 'CLUB_ADMIN') {
+        const club = await prisma.club.findUnique({ where: { id: request.body.clubId } });
+        if (!club) throw Errors.notFound('Campus club');
+        if (club.adminUserId !== request.currentUser!.id) {
+          throw Errors.forbidden('You can publish events only for clubs you manage.');
+        }
+      }
       const event = await prisma.campusEvent.create({
         data: {
           clubId: request.body.clubId ?? null,
@@ -156,6 +180,8 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
       const eventId = request.params.id;
 
       const registration = await prisma.$transaction(async (tx) => {
+        // Serialize seat changes for the same event before reading its registrations.
+        await tx.$queryRaw`SELECT id FROM campus_events WHERE id = ${eventId}::uuid FOR UPDATE`;
         const event = await tx.campusEvent.findUnique({ where: { id: eventId } });
         if (!event) throw Errors.notFound('Campus event');
 
@@ -163,8 +189,12 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
           where: { eventId_userId: { eventId, userId } },
         });
         if (existing && existing.status === 'REGISTERED') {
-          return { registration: existing, eventTitle: event.title, venue: event.venue };
+          return { registration: existing, event, created: false };
         }
+        if (!event.isInternalRegistration) {
+          throw Errors.conflict('Use the event’s external registration link.');
+        }
+        if (event.endsAt <= new Date()) throw Errors.conflict('This event has ended.');
 
         const count = await tx.eventRegistration.count({
           where: { eventId, status: 'REGISTERED' },
@@ -179,21 +209,24 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
           create: { eventId, userId, status: 'REGISTERED' },
         });
 
-        return { registration: reg, eventTitle: event.title, venue: event.venue };
-      });
+        return { registration: reg, event, created: true };
+      }, { isolationLevel: 'ReadCommitted' });
 
-      await dispatchNotification({
-        userId,
-        module: 'EVENTS',
-        eventType: 'EVENT_REGISTERED',
-        title: `Seat confirmed: ${registration.eventTitle}`,
-        body: `You are registered for ${registration.eventTitle} at ${registration.venue}.`,
-        requirementHint: {
-          matchesRequirement: true,
-          requirementReason: 'Confirmation for an event you registered for',
-        },
-        payload: { eventId },
-      });
+      if (registration.created) {
+        const { title, venue } = registration.event;
+        await dispatchNotification({
+          userId,
+          module: 'EVENTS',
+          eventType: 'EVENT_REGISTERED',
+          title: `Seat confirmed: ${title}`,
+          body: `You are registered for ${title} at ${venue}.`,
+          requirementHint: {
+            matchesRequirement: true,
+            requirementReason: 'Confirmation for an event you registered for',
+          },
+          payload: { eventId },
+        }).catch((error: unknown) => request.log.error({ err: error, eventId }, 'Could not send seat confirmation'));
+      }
 
       reply.code(201);
       return { registration: registration.registration };
@@ -204,6 +237,7 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
   typed.route({
     method: 'GET',
     url: '/api/v1/events/meetups',
+    preHandler: [optionalAuth],
     schema: {
       tags: ['Events'],
       summary: 'Browse student meetups (movies, outings, hobbies, study)',
@@ -212,8 +246,10 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
         category: z.enum(['MOVIE', 'OUTING', 'HOBBY', 'STUDY']).optional(),
       }),
     },
-    handler: async (request) => {
+    handler: async (request, reply) => {
       const prisma = getPrisma();
+      const userId = request.currentUser?.id;
+      reply.header('Cache-Control', 'private, no-store');
       const meetups = await prisma.meetup.findMany({
         where: {
           meetupAt: { gte: new Date() },
@@ -222,10 +258,16 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
         include: {
           creator: { select: { id: true, fullName: true } },
           _count: { select: { participants: true } },
+          participants: userId ? { where: { userId }, select: { userId: true }, take: 1 } : false,
         },
         orderBy: { meetupAt: 'asc' },
       });
-      return { meetups };
+      return {
+        meetups: meetups.map(({ participants, ...meetup }) => ({
+          ...meetup,
+          hasJoined: Boolean(participants?.length),
+        })),
+      };
     },
   });
 
@@ -247,6 +289,8 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
     },
     handler: async (request, reply) => {
       const prisma = getPrisma();
+      const meetupAt = new Date(request.body.meetupAt);
+      if (meetupAt <= new Date()) throw Errors.badRequest('Choose a future time for the meetup.');
       const meetup = await prisma.$transaction(async (tx) => {
         const created = await tx.meetup.create({
           data: {
@@ -254,7 +298,7 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
             title: request.body.title,
             category: request.body.category,
             location: request.body.location,
-            meetupAt: new Date(request.body.meetupAt),
+            meetupAt,
             maxPeople: request.body.maxPeople,
             notes: request.body.notes,
           },
@@ -280,36 +324,41 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
     },
     handler: async (request) => {
       const prisma = getPrisma();
-      const meetup = await prisma.meetup.findUnique({
-        where: { id: request.params.id },
-        include: { _count: { select: { participants: true } } },
-      });
-      if (!meetup) throw Errors.notFound('Meetup');
-      if (meetup._count.participants >= meetup.maxPeople) {
-        throw Errors.conflict('Meetup is already full.');
-      }
+      const { id: meetupId } = request.params;
+      const user = request.currentUser!;
+      const { meetup, joined } = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM meetups WHERE id = ${meetupId}::uuid FOR UPDATE`;
+        const meetup = await tx.meetup.findUnique({
+          where: { id: meetupId },
+          include: { _count: { select: { participants: true } } },
+        });
+        if (!meetup) throw Errors.notFound('Meetup');
+        const existing = await tx.meetupParticipant.findUnique({
+          where: { meetupId_userId: { meetupId, userId: user.id } },
+        });
+        if (existing) return { meetup, joined: false };
+        if (meetup.meetupAt <= new Date()) throw Errors.conflict('This meetup has already started.');
+        if (meetup._count.participants >= meetup.maxPeople) {
+          throw Errors.conflict('Meetup is already full.');
+        }
 
-      await prisma.meetupParticipant.upsert({
-        where: {
-          meetupId_userId: { meetupId: meetup.id, userId: request.currentUser!.id },
-        },
-        update: {},
-        create: { meetupId: meetup.id, userId: request.currentUser!.id },
-      });
+        await tx.meetupParticipant.create({ data: { meetupId, userId: user.id } });
+        return { meetup, joined: true };
+      }, { isolationLevel: 'ReadCommitted' });
 
-      if (meetup.creatorId !== request.currentUser!.id) {
+      if (joined && meetup.creatorId !== user.id) {
         await dispatchNotification({
           userId: meetup.creatorId,
           module: 'EVENTS',
           eventType: 'MEETUP_JOINED',
-          title: `${request.currentUser!.fullName} joined "${meetup.title}"`,
+          title: `${user.fullName} joined "${meetup.title}"`,
           body: `Meetup at ${meetup.location}.`,
           requirementHint: {
             matchesRequirement: true,
             requirementReason: 'New participant joined your meetup',
           },
           payload: { meetupId: meetup.id },
-        });
+        }).catch((error: unknown) => request.log.error({ err: error, meetupId }, 'Could not notify meetup host'));
       }
 
       return { joined: true, meetupId: meetup.id };

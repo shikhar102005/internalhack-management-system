@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { env } from './config/env.js';
 import { registerAuthDecoration } from './plugins/auth.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
+import { registerDatabaseHealth } from './plugins/database-health.js';
 import { registerSwagger } from './plugins/swagger.js';
 import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { registerIntegrationRoutes } from './modules/integration/integration.routes.js';
@@ -84,6 +85,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       timestamp: new Date().toISOString(),
     }),
   });
+
+  registerDatabaseHealth(app);
 
   await Promise.all([
     registerAuthRoutes(app),

@@ -363,8 +363,16 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
       tags: ['Utilities'],
       summary: 'Generate a Supabase Storage signed upload URL for item photos or shared notes PDFs',
       body: z.object({
-        folder: z.enum(['lost-found', 'marketplace', 'notes', 'blueprints']),
+        folder: z.enum(['lost-found', 'marketplace', 'notes', 'blueprints', 'hostel']),
         fileName: z.string().min(3).max(120),
+      }).superRefine((body, context) => {
+        if (body.folder === 'hostel' && !/\.(jpe?g|png|webp)$/i.test(body.fileName)) {
+          context.addIssue({
+            code: 'custom',
+            path: ['fileName'],
+            message: 'Hostel photos must be JPEG, PNG, or WebP images.',
+          });
+        }
       }),
     },
     handler: async (request) => {
@@ -385,6 +393,14 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         path: objectPath,
         signedUrl: data.signedUrl,
         token: data.token,
+        ...(request.body.folder === 'hostel'
+          ? {
+              uploadConstraints: {
+                maxBytes: 5 * 1024 * 1024,
+                allowedContentTypes: ['image/jpeg', 'image/png', 'image/webp'],
+              },
+            }
+          : {}),
       };
     },
   });

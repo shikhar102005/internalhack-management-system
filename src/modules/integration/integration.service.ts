@@ -73,6 +73,7 @@ export async function importVtopData(user: UserProfile, input: VtopJsonImportInp
       fullName: parsed.fullName,
       branch: parsed.branch,
       hostelBlock: parsed.hostelBlock,
+      roomNumber: parsed.roomNumber,
     };
   } else if (input.mode === 'JSON') {
     slots = (input.slots ?? []).map((s) => ({
@@ -137,7 +138,7 @@ export async function importVtopData(user: UserProfile, input: VtopJsonImportInp
         branch: input.profile?.branch ?? parsedMeta?.branch ?? user.branch,
         semester: input.profile?.semester ?? user.semester,
         hostelBlock: input.profile?.hostelBlock ?? parsedMeta?.hostelBlock ?? user.hostelBlock,
-        roomNumber: input.profile?.roomNumber ?? user.roomNumber,
+        roomNumber: input.profile?.roomNumber ?? parsedMeta?.roomNumber ?? user.roomNumber,
         vtopSyncedAt: new Date(),
         autofillData: {
           ...existingAutofill,

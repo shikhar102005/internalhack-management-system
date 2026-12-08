@@ -1,0 +1,137 @@
+import { describe, expect, it, vi } from 'vitest';
+import { buildHostelNotification } from '../../src/modules/hostel/hostel.service.js';
+import { deliverOutboxRecord } from '../../src/modules/hostel/outbox.worker.js';
+import {
+  createNotificationChannel,
+  type NotificationChannel,
+} from '../../src/modules/hostel/notification-channel.js';
+import { env, loadEnv } from '../../src/config/env.js';
+
+describe('Hostel requests and notification outbox', () => {
+  it('maps cleaning and maintenance requests to their WhatsApp targets', () => {
+    expect(
+      buildHostelNotification({
+        type: 'CLEANING',
+        roomNumber: '312',
+        hostelBlock: 'Block A',
+      })
+    ).toEqual({
+      target: 'cleaning',
+      text: 'Room cleaning required: Block A, Room 312',
+    });
+
+    expect(
+      buildHostelNotification({
+        type: 'MAINTENANCE',
+        roomNumber: '312',
+        category: 'ELECTRICAL',
+        description: 'Broken light',
+        imageUrl: 'https://storage.example/photo.jpg',
+      })
+    ).toEqual({
+      target: 'maintenance',
+      text: 'Maintenance required | Room 312 | Issue: ELECTRICAL | Details: Broken light',
+      imageUrl: 'https://storage.example/photo.jpg',
+    });
+
+    expect(buildHostelNotification({ type: 'CLEANING', roomNumber: '312' })).toEqual({
+      target: 'cleaning',
+      text: 'Room cleaning required: 312',
+    });
+  });
+
+  it('posts the expected sender payload with the shared secret', async () => {
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    let capturedUrl = '';
+    let capturedInit: RequestInit | undefined;
+    env.WHATSAPP_SENDER_URL = 'http://sender.example/';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    const fetcher: typeof fetch = async (input, init) => {
+      capturedUrl = String(input);
+      capturedInit = init;
+      return new Response(null, { status: 202 });
+    };
+
+    try {
+      await createNotificationChannel(fetcher).send({
+        target: 'cleaning',
+        text: 'Room cleaning required: 312',
+      });
+    } finally {
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+    }
+
+    expect(capturedUrl).toBe('http://sender.example/send');
+    expect(capturedInit?.headers).toEqual({
+      'content-type': 'application/json',
+      'x-secret': 'test-secret',
+    });
+    expect(JSON.parse(String(capturedInit?.body))).toEqual({
+      target: 'cleaning',
+      text: 'Room cleaning required: 312',
+    });
+  });
+
+  it('requires sender settings in production without defaulting either value', () => {
+    expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow();
+    expect(
+      loadEnv({
+        NODE_ENV: 'production',
+        WHATSAPP_SENDER_URL: 'https://sender.example',
+        WHATSAPP_SENDER_SECRET: 'configured-secret',
+      }).WHATSAPP_SENDER_SECRET
+    ).toBe('configured-secret');
+  });
+
+  it('retries failed outbox delivery three times before marking the record failed', async () => {
+    const channel: NotificationChannel = {
+      send: vi.fn().mockRejectedValue(new Error('sender unavailable')),
+    };
+    const updateOutbox = vi.fn(async (_id: string, data: { status: string }) => {
+      void data;
+    });
+
+    await deliverOutboxRecord(
+      {
+        id: 'outbox-1',
+        channel: 'whatsappGroup',
+        payload: { target: 'cleaning', text: 'Room cleaning required: 312' },
+        attempts: 0,
+      },
+      channel,
+      updateOutbox,
+      async () => {}
+    );
+
+    expect(channel.send).toHaveBeenCalledTimes(3);
+    expect(updateOutbox.mock.calls.map(([id, data]) => [id, data.status])).toEqual([
+      ['outbox-1', 'PENDING'],
+      ['outbox-1', 'PENDING'],
+      ['outbox-1', 'FAILED'],
+    ]);
+  });
+
+  it('marks successful outbox delivery as sent', async () => {
+    const channel: NotificationChannel = { send: vi.fn().mockResolvedValue(undefined) };
+    const updateOutbox = vi.fn(async () => {});
+
+    await deliverOutboxRecord(
+      {
+        id: 'outbox-2',
+        channel: 'whatsappGroup',
+        payload: { target: 'maintenance', text: 'Maintenance required | Room 312' },
+        attempts: 0,
+      },
+      channel,
+      updateOutbox
+    );
+
+    expect(channel.send).toHaveBeenCalledOnce();
+    expect(updateOutbox).toHaveBeenCalledWith(
+      'outbox-2',
+      expect.objectContaining({ attempts: 1, status: 'SENT', sentAt: expect.any(Date) })
+    );
+  });
+});

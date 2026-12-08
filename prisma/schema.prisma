@@ -139,6 +139,25 @@ enum VtopImportSource {
   DEMO
 }
 
+enum HostelRequestType {
+  CLEANING
+  MAINTENANCE
+}
+
+enum HostelMaintenanceCategory {
+  ELECTRICAL
+  PLUMBING
+  CARPENTRY
+  INTERNET
+  OTHER
+}
+
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
 // ============================================================================
 // Identity, VTOP Integration & Privacy-Scoped Form Autofill
 // ============================================================================
@@ -185,6 +204,7 @@ model UserProfile {
   laundrySubscriptions    LaundrySubscription[]
   notificationPreferences NotificationPreference[]
   notifications           Notification[]
+  hostelRequests          HostelRequest[]
 
   @@map("user_profiles")
 }
@@ -831,4 +851,42 @@ model Notification {
   @@index([userId, tier, userPrioritySnapshot, createdAt(sort: Desc)])
   @@index([userId, surface, isRead])
   @@map("notifications")
+}
+
+// ============================================================================
+// Module 7: Hostel Requests & Notification Outbox
+// ============================================================================
+
+model HostelRequest {
+  id          String                     @id @default(uuid()) @db.Uuid
+  type        HostelRequestType
+  userId      String                     @map("user_id") @db.Uuid
+  room        String
+  category    HostelMaintenanceCategory?
+  description String?
+  photoPath   String?                    @map("photo_path")
+  createdAt   DateTime                   @default(now()) @map("created_at")
+
+  user   UserProfile      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  outbox NotificationOutbox?
+
+  @@index([userId, createdAt])
+  @@map("hostel_requests")
+}
+
+model NotificationOutbox {
+  id              String       @id @default(uuid()) @db.Uuid
+  hostelRequestId String?      @unique @map("hostel_request_id") @db.Uuid
+  channel         String
+  payload         Json
+  status          OutboxStatus @default(PENDING)
+  attempts        Int          @default(0)
+  lastError       String?      @map("last_error")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  sentAt          DateTime?    @map("sent_at")
+
+  hostelRequest HostelRequest? @relation(fields: [hostelRequestId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("notification_outbox")
 }

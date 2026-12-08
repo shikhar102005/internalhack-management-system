@@ -85,6 +85,10 @@ export function parseVtopHtml(html: string): ParsedVtopProfile {
   const fullName = $('[data-vtop-name]').first().text().trim() || undefined;
   const branch = $('[data-vtop-branch]').first().text().trim() || undefined;
   const hostelBlock = $('[data-vtop-hostel]').first().text().trim() || undefined;
+  const roomNumber =
+    $('[data-vtop-room-number]').first().text().trim() ||
+    $('[data-vtop-room]').first().text().trim() ||
+    undefined;
 
   $('table tr').each((_, row) => {
     const cells = $(row)
@@ -128,6 +132,7 @@ export function parseVtopHtml(html: string): ParsedVtopProfile {
     fullName,
     branch,
     hostelBlock,
+    roomNumber,
     slots,
   };
 }

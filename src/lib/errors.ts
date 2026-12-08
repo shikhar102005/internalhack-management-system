@@ -20,6 +20,7 @@ export const Errors = {
   forbidden: (msg = 'Insufficient permissions') => new AppError(403, 'FORBIDDEN', msg),
   notFound: (resource: string) => new AppError(404, 'NOT_FOUND', `${resource} not found`),
   conflict: (msg: string) => new AppError(409, 'CONFLICT', msg),
+  tooManyRequests: (msg: string) => new AppError(429, 'TOO_MANY_REQUESTS', msg),
   badRequest: (msg: string, details?: unknown) => new AppError(400, 'BAD_REQUEST', msg, details),
   serviceUnavailable: (msg: string) => new AppError(503, 'SERVICE_UNAVAILABLE', msg),
 };

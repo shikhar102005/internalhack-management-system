@@ -1,0 +1,271 @@
+import { createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
+import type { FastifyInstance } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import { env } from '../../config/env.js';
+import { Errors } from '../../lib/errors.js';
+import { getPrisma } from '../../lib/prisma.js';
+import { getSupabaseAdmin } from '../../lib/supabase.js';
+import { createRequireAuth, requireRole } from '../../plugins/auth.js';
+import { buildHostelNotification, createHostelRequest } from './hostel.service.js';
+import { configureWhatsAppGroup, createNotificationChannel } from './notification-channel.js';
+import { hostelTestPage } from './hostel-test-page.js';
+
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const require = createRequire(import.meta.url);
+const qrDecoderScript = readFile(require.resolve('jsqr'), 'utf8');
+const PHOTO_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const cleaningBodySchema = z.preprocess(
+  (value) => value === null || value === undefined ? {} : value,
+  z.object({}).strict()
+);
+const maintenanceBodySchema = z.object({
+  category: z.enum(['ELECTRICAL', 'PLUMBING', 'CARPENTRY', 'INTERNET', 'OTHER']),
+  description: z.string().trim().min(1).max(140),
+  photoPath: z.string().min(1).max(500).optional(),
+}).strict();
+
+async function getPhotoUrl(userId: string, photoPath: string): Promise<string> {
+  const expectedPrefix = `hostel/${userId}/`;
+  if (
+    !photoPath.startsWith(expectedPrefix) ||
+    photoPath.includes('..') ||
+    photoPath.includes('\\')
+  ) {
+    throw Errors.badRequest('Photo path must refer to an image uploaded by this account.');
+  }
+
+  const storage = getSupabaseAdmin().storage.from(env.SUPABASE_STORAGE_BUCKET);
+  const { data: file, error: infoError } = await storage.info(photoPath);
+  if (infoError || !file) {
+    throw Errors.serviceUnavailable('Unable to verify uploaded photo metadata.');
+  }
+  if (!PHOTO_CONTENT_TYPES.includes((file.contentType ?? '').toLowerCase())) {
+    throw Errors.badRequest('Photo must be a JPEG, PNG, or WebP image.');
+  }
+  if (!file.size || file.size < 1 || file.size > MAX_PHOTO_BYTES) {
+    throw Errors.badRequest('Photo must be no larger than 5 MB.');
+  }
+
+  const { data: signedFile, error: signedUrlError } = await storage.createSignedUrl(photoPath, 60);
+  if (signedUrlError || !signedFile) {
+    throw Errors.serviceUnavailable('Unable to create a temporary photo URL.');
+  }
+  return signedFile.signedUrl;
+}
+
+function hostelRequestRateLimit() {
+  return {
+    max: 10,
+    timeWindow: '1 hour',
+    groupId: 'hostel-requests',
+    hook: 'preHandler' as const,
+    keyGenerator: (request: { currentUser: { id: string } | null; ip: string }) =>
+      request.currentUser?.id ?? request.ip,
+  };
+}
+
+export async function registerHostelRoutes(app: FastifyInstance): Promise<void> {
+  const requireAuth = createRequireAuth();
+  const typed = app.withTypeProvider<ZodTypeProvider>();
+  const enableHostelTestPage =
+    env.NODE_ENV !== 'production' || env.HOSTEL_TEST_UI_ENABLED;
+  const testSendPreHandlers =
+    env.NODE_ENV === 'production'
+      ? [requireAuth, requireRole('ADMIN')]
+      : [requireAuth];
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/hostel/cleaning',
+    preHandler: [requireAuth],
+    config: { rateLimit: hostelRequestRateLimit() },
+    schema: {
+      tags: ['Hostel'],
+      summary: 'Request room cleaning',
+      body: cleaningBodySchema,
+    },
+    handler: async (request, reply) => {
+      const user = request.currentUser!;
+      const roomNumber = user.roomNumber?.trim();
+      if (!roomNumber) {
+        throw Errors.conflict('Your room is not set. Import your VTOP profile or set your room in your profile first.');
+      }
+
+      const notification = buildHostelNotification({
+        type: 'CLEANING',
+        roomNumber,
+        hostelBlock: user.hostelBlock?.trim(),
+      });
+      const created = await createHostelRequest({
+        type: 'CLEANING',
+        userId: user.id,
+        roomNumber,
+        notification,
+      });
+      reply.code(201);
+      return { request: created, deliveryStatus: 'PENDING' as const };
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/hostel/maintenance',
+    preHandler: [requireAuth],
+    config: { rateLimit: hostelRequestRateLimit() },
+    schema: {
+      tags: ['Hostel'],
+      summary: 'Request room maintenance',
+      body: maintenanceBodySchema,
+    },
+    handler: async (request, reply) => {
+      const user = request.currentUser!;
+      const roomNumber = user.roomNumber?.trim();
+      if (!roomNumber) {
+        throw Errors.conflict('Your room is not set. Import your VTOP profile or set your room in your profile first.');
+      }
+
+      const imageUrl = request.body.photoPath
+        ? await getPhotoUrl(user.id, request.body.photoPath)
+        : undefined;
+      const notification = buildHostelNotification({
+        type: 'MAINTENANCE',
+        roomNumber,
+        category: request.body.category,
+        description: request.body.description,
+        imageUrl,
+      });
+      const created = await createHostelRequest({
+        type: 'MAINTENANCE',
+        userId: user.id,
+        roomNumber,
+        category: request.body.category,
+        description: request.body.description,
+        photoPath: request.body.photoPath,
+        notification,
+      });
+      reply.code(201);
+      return { request: created, deliveryStatus: 'PENDING' as const };
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/hostel/requests',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Hostel'],
+      summary: 'List the authenticated student’s hostel requests and delivery status',
+    },
+    handler: async (request) => {
+      const requests = await getPrisma().hostelRequest.findMany({
+        where: { userId: request.currentUser!.id },
+        include: { outbox: { select: { status: true } } },
+        orderBy: { createdAt: 'desc' },
+      });
+      return {
+        requests: requests.map(({ outbox, ...hostelRequest }) => ({
+          ...hostelRequest,
+          deliveryStatus: outbox?.status ?? 'PENDING',
+        })),
+      };
+    },
+  });
+
+  if (enableHostelTestPage) {
+    app.route({
+      method: 'GET',
+      url: '/hostel-test',
+      schema: {
+        tags: ['Hostel'],
+        summary: 'Open the development WhatsApp test page',
+        security: [],
+      },
+      handler: async (_request, reply) =>
+        reply.type('text/html; charset=utf-8').send(hostelTestPage),
+    });
+
+    app.route({
+      method: 'GET',
+      url: '/hostel-test/qr-decoder.js',
+      schema: {
+        tags: ['Hostel'],
+        summary: 'Serve the locally bundled QR image decoder',
+        security: [],
+      },
+      handler: async (_request, reply) =>
+        reply
+          .type('application/javascript; charset=utf-8')
+          .header('cache-control', 'public, max-age=3600')
+          .send(await qrDecoderScript),
+    });
+
+    typed.route({
+      method: 'POST',
+      url: '/api/v1/hostel/groups/:target/invite',
+      preHandler: [requireAuth, requireRole('ADMIN')],
+      schema: {
+        tags: ['Hostel'],
+        summary: 'Configure a WhatsApp group from its invite QR (admin only)',
+        params: z.object({ target: z.enum(['cleaning', 'maintenance']) }),
+        body: z.object({
+          inviteUrl: z.string().url().refine((value) => {
+            try {
+              const url = new URL(value);
+              return (
+                url.protocol === 'https:' &&
+                url.hostname === 'chat.whatsapp.com' &&
+                url.pathname.split('/').filter(Boolean).length === 1
+              );
+            } catch {
+              return false;
+            }
+          }, 'Must be a WhatsApp group invite URL'),
+        }).strict(),
+      },
+      handler: async (request) => {
+        try {
+          await configureWhatsAppGroup({
+            target: request.params.target,
+            inviteUrl: request.body.inviteUrl,
+          });
+        } catch {
+          throw Errors.serviceUnavailable('Unable to configure the WhatsApp group. Check sender readiness.');
+        }
+        return { status: 'configured' as const, target: request.params.target };
+      },
+    });
+
+    typed.route({
+      method: 'POST',
+      url: '/api/v1/hostel/test-delivery',
+      preHandler: testSendPreHandlers,
+      config: {
+        rateLimit: {
+          max: 1,
+          timeWindow: '1 hour',
+          groupId: 'hostel-test-delivery',
+          hook: 'preHandler',
+          keyGenerator: (request) => request.currentUser?.id ?? request.ip,
+        },
+      },
+      schema: {
+        tags: ['Hostel'],
+        summary: 'Send a one-off WhatsApp test message (admin-only in enabled production)',
+        body: z.object({
+          target: z.enum(['cleaning', 'maintenance']),
+          text: z.string().trim().min(1).max(140),
+        }).strict(),
+      },
+      handler: async (request) => {
+        try {
+          await createNotificationChannel().send(request.body);
+        } catch {
+          throw Errors.serviceUnavailable('WhatsApp test delivery failed; check sender readiness.');
+        }
+        return { status: 'sent' as const, target: request.body.target };
+      },
+    });
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "hostel-whatsapp-sender",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "list-groups": "node scripts/list-groups.js"
+  },
+  "dependencies": {
+    "express": "4.21.2",
+    "qrcode-terminal": "0.12.0",
+    "whatsapp-web.js": "1.26.0"
+  }
+}

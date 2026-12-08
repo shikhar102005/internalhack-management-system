@@ -15,6 +15,7 @@ const mockPrisma = {
   userProfile: {
     findUnique: vi.fn(),
     upsert: vi.fn(),
+    update: vi.fn(),
   },
   notificationPreference: {
     findUnique: vi.fn(),
@@ -60,6 +61,14 @@ const mockPrisma = {
   timetableSlot: {
     findMany: vi.fn(),
     findFirst: vi.fn(),
+    deleteMany: vi.fn(),
+    createMany: vi.fn(),
+  },
+  course: {
+    upsert: vi.fn(),
+  },
+  vtopImportLog: {
+    create: vi.fn(),
   },
   studyGroup: {
     findMany: vi.fn(),
@@ -73,6 +82,19 @@ const mockPrisma = {
   laundryFacility: {
     findUnique: vi.fn(),
   },
+  hostelRequest: {
+    create: vi.fn(),
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+  },
+  notificationOutbox: {
+    create: vi.fn(),
+    update: vi.fn(),
+  },
+  $queryRaw: vi.fn(async () => []),
+  $transaction: vi.fn(async (callback: (transaction: object) => Promise<unknown>) =>
+    callback(mockPrisma)
+  ),
 };
 
 vi.mock('../../src/lib/prisma.js', () => ({
@@ -94,6 +116,7 @@ async function createTestJwt(sub: string, email: string): Promise<string> {
 describe('Fastify App Integration & Contracts', () => {
   let app: FastifyInstance;
   let studentToken: string;
+  let adminToken: string;
 
   beforeAll(async () => {
     process.env.SUPABASE_URL = 'https://example.supabase.co';
@@ -104,11 +127,13 @@ describe('Fastify App Integration & Contracts', () => {
     env.SUPABASE_URL = 'https://example.supabase.co';
     env.SUPABASE_JWT_SECRET = TEST_JWT_SECRET;
     env.LAUNDRY_WEBHOOK_SECRET = 'test-laundry-secret';
+    env.NODE_ENV = 'development';
 
     const { buildApp } = await import('../../src/app.js');
-    app = await buildApp({ logger: false });
+    app = await buildApp({ logger: false, startHostelWorker: false });
     await app.ready();
     studentToken = await createTestJwt('supa-student-1', 'aarav@vitstudent.ac.in');
+    adminToken = await createTestJwt('supa-admin-1', 'admin@vitstudent.ac.in');
   });
 
   afterAll(async () => {
@@ -143,7 +168,7 @@ describe('Fastify App Integration & Contracts', () => {
     expect(res.json().status).toBe('ok');
   });
 
-  it('serves OpenAPI JSON excluding removed hostel and shuttle-tracking endpoints', async () => {
+  it('serves OpenAPI JSON including the hostel module and excluding shuttle tracking', async () => {
     const res = await app.inject({ method: 'GET', url: '/docs/json' });
     expect(res.statusCode).toBe(200);
     const spec = res.json();
@@ -158,9 +183,306 @@ describe('Fastify App Integration & Contracts', () => {
     expect(paths).toContain('/api/v1/events');
     expect(paths).toContain('/api/v1/services/laundry');
     expect(paths).toContain('/api/v1/notifications');
+    expect(paths).toContain('/api/v1/hostel/cleaning');
+    expect(paths).toContain('/api/v1/hostel/maintenance');
+    expect(paths).toContain('/api/v1/hostel/requests');
+    expect(paths).toContain('/api/v1/hostel/test-delivery');
 
-    expect(paths.some((p) => p.includes('hostel'))).toBe(false);
     expect(paths.some((p) => p.includes('shuttle'))).toBe(false);
+  });
+
+  it('serves the cleaning test page and local QR decoder bundle', async () => {
+    const res = await app.inject({ method: 'GET', url: '/hostel-test' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.body).toContain('Test cleaning message');
+    expect(res.body).toContain('Room cleaning required');
+    expect(res.body).toContain('group-qr');
+    expect(res.body).toContain('/hostel-test/qr-decoder.js');
+    expect(res.body).toContain('/api/v1/auth/login');
+    expect(res.body).toContain('/api/v1/hostel/groups/cleaning/invite');
+    expect(res.body).not.toContain('/api/v1/hostel/test-delivery/group');
+    expect(res.body).toContain("authorization: 'Bearer ' + accessToken");
+    expect(res.body).toContain("JSON.stringify({ target: 'cleaning', text: 'Room cleaning required' })");
+
+    const decoder = await app.inject({ method: 'GET', url: '/hostel-test/qr-decoder.js' });
+    expect(decoder.statusCode).toBe(200);
+    expect(decoder.headers['content-type']).toContain('application/javascript');
+    expect(decoder.body).toContain('jsQR');
+  });
+
+  it('sends a one-off test message from the authenticated development endpoint', async () => {
+    const { env } = await import('../../src/config/env.js');
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    const fetchMock = vi.fn(async () => new Response(null, { status: 202 }));
+    env.WHATSAPP_SENDER_URL = 'https://sender.example';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/hostel/test-delivery',
+        headers: { authorization: `Bearer ${studentToken}` },
+        payload: { target: 'cleaning', text: 'room cleaning required' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ status: 'sent', target: 'cleaning' });
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://sender.example/send',
+        expect.objectContaining({
+          headers: expect.objectContaining({ 'x-secret': 'test-secret' }),
+          body: JSON.stringify({ target: 'cleaning', text: 'room cleaning required' }),
+        })
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+    }
+  });
+
+  it('configures the cleaning group through the authenticated admin invite route', async () => {
+    const { env } = await import('../../src/config/env.js');
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    const fetchMock = vi.fn(async () => new Response(null, { status: 202 }));
+    env.WHATSAPP_SENDER_URL = 'https://sender.example';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    vi.stubGlobal('fetch', fetchMock);
+    mockPrisma.userProfile.findUnique.mockResolvedValue({
+      id: 'admin-profile-id',
+      supabaseUserId: 'supa-admin-1',
+      vitEmail: 'admin@vitstudent.ac.in',
+      fullName: 'Hostel Admin',
+      role: 'ADMIN',
+    });
+
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/hostel/groups/cleaning/invite',
+        headers: { authorization: `Bearer ${adminToken}` },
+        payload: { inviteUrl: 'https://chat.whatsapp.com/ExampleInviteCode' },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ status: 'configured', target: 'cleaning' });
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://sender.example/groups/cleaning/invite',
+        expect.objectContaining({
+          headers: expect.objectContaining({ 'x-secret': 'test-secret' }),
+          body: JSON.stringify({ inviteUrl: 'https://chat.whatsapp.com/ExampleInviteCode' }),
+        })
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+    }
+  });
+
+  it('persists the room parsed from HTML VTOP import', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/integration/vtop/import',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: {
+        mode: 'HTML',
+        html: '<span data-vtop-room-number>312</span>',
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(mockPrisma.userProfile.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: TEST_USER_ID },
+        data: expect.objectContaining({ roomNumber: '312' }),
+      })
+    );
+  });
+
+  it('preserves an explicitly supplied room over the parsed HTML VTOP room', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/integration/vtop/import',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: {
+        mode: 'HTML',
+        html: '<span data-vtop-room-number>312</span>',
+        profile: { roomNumber: '415' },
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(mockPrisma.userProfile.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: TEST_USER_ID },
+        data: expect.objectContaining({ roomNumber: '415' }),
+      })
+    );
+  });
+
+  it('rejects cleaning requests when the authenticated student has no room', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/hostel/cleaning',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.message).toContain('Import your VTOP profile or set your room');
+    expect(mockPrisma.hostelRequest.create).not.toHaveBeenCalled();
+
+    const bodyRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/hostel/cleaning',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: { roomNumber: '999' },
+    });
+    expect(bodyRes.statusCode).toBe(400);
+  });
+
+  it('creates a cleaning request and outbox row atomically using the student profile room', async () => {
+    mockPrisma.userProfile.findUnique.mockResolvedValue({
+      id: TEST_USER_ID,
+      supabaseUserId: 'supa-student-1',
+      vitEmail: 'aarav@vitstudent.ac.in',
+      fullName: 'Aarav Sharma',
+      role: 'STUDENT',
+      regNo: '23BCE1042',
+      hostelBlock: 'Block A',
+      roomNumber: '312',
+    });
+    mockPrisma.hostelRequest.findFirst.mockResolvedValue(null);
+    mockPrisma.hostelRequest.create.mockResolvedValue({
+      id: 'hostel-request-1',
+      type: 'CLEANING',
+      userId: TEST_USER_ID,
+      room: '312',
+      createdAt: new Date(),
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/hostel/cleaning',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+    expect(mockPrisma.hostelRequest.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ room: '312', type: 'CLEANING' }) })
+    );
+    expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          channel: 'whatsappGroup',
+          payload: { target: 'cleaning', text: 'Room cleaning required: Block A, Room 312' },
+        }),
+      })
+    );
+  });
+
+  it('rejects repeated cleaning requests within two hours with 429', async () => {
+    mockPrisma.userProfile.findUnique.mockResolvedValue({
+      id: TEST_USER_ID,
+      supabaseUserId: 'supa-student-1',
+      vitEmail: 'aarav@vitstudent.ac.in',
+      fullName: 'Aarav Sharma',
+      role: 'STUDENT',
+      roomNumber: '312',
+    });
+    mockPrisma.hostelRequest.findFirst.mockResolvedValue({ id: 'recent-cleaning' });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/hostel/cleaning',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+
+    expect(res.statusCode).toBe(429);
+    expect(mockPrisma.hostelRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('validates maintenance requests and accepts one without a photo', async () => {
+    mockPrisma.userProfile.findUnique.mockResolvedValue({
+      id: TEST_USER_ID,
+      supabaseUserId: 'supa-student-1',
+      vitEmail: 'aarav@vitstudent.ac.in',
+      fullName: 'Aarav Sharma',
+      role: 'STUDENT',
+      roomNumber: '312',
+    });
+    mockPrisma.hostelRequest.create.mockResolvedValue({
+      id: 'hostel-maintenance-1',
+      type: 'MAINTENANCE',
+      userId: TEST_USER_ID,
+      room: '312',
+      createdAt: new Date(),
+    });
+
+    const headers = { authorization: `Bearer ${studentToken}` };
+    const invalidPayloads = [
+      { category: 'INVALID', description: 'Broken light' },
+      { category: 'ELECTRICAL', description: '   ' },
+      { category: 'ELECTRICAL', description: 'x'.repeat(141) },
+    ];
+    for (const payload of invalidPayloads) {
+      const invalid = await app.inject({
+        method: 'POST',
+        url: '/api/v1/hostel/maintenance',
+        headers,
+        payload,
+      });
+      expect(invalid.statusCode).toBe(400);
+    }
+
+    const accepted = await app.inject({
+      method: 'POST',
+      url: '/api/v1/hostel/maintenance',
+      headers,
+      payload: { category: 'ELECTRICAL', description: '  Broken light  ' },
+    });
+
+    expect(accepted.statusCode).toBe(201);
+    expect(mockPrisma.hostelRequest.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          category: 'ELECTRICAL',
+          description: 'Broken light',
+          photoPath: undefined,
+        }),
+      })
+    );
+  });
+
+  it('lists only the authenticated caller’s hostel requests and delivery status', async () => {
+    mockPrisma.hostelRequest.findMany.mockResolvedValue([
+      {
+        id: 'hostel-request-1',
+        userId: TEST_USER_ID,
+        type: 'MAINTENANCE',
+        room: '312',
+        outbox: { status: 'SENT' },
+      },
+    ]);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/hostel/requests',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(mockPrisma.hostelRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: TEST_USER_ID } })
+    );
+    expect(res.json().requests).toEqual([
+      expect.objectContaining({ id: 'hostel-request-1', deliveryStatus: 'SENT' }),
+    ]);
   });
 
   it('returns canonical local campus map navigation config on GET /api/v1/navigation/config', async () => {

@@ -1,0 +1,44 @@
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { env } from '../../config/env.js';
+
+const ALGORITHM = 'aes-256-gcm';
+const SALT = 'vitsy-vtop-aes-256-gcm-v1';
+
+function deriveKey(secretOverride?: string): Buffer {
+  const rawSecret =
+    secretOverride ??
+    env.VTOP_CREDENTIALS_SECRET ??
+    (env.SUPABASE_JWT_SECRET.length >= 8 ? env.SUPABASE_JWT_SECRET : 'vitsy-local-dev-vtop-key');
+  return scryptSync(rawSecret, SALT, 32);
+}
+
+/**
+ * Encrypts a UTF-8 string (such as VTOP password or cookie jar JSON) using AES-256-GCM.
+ */
+export function encryptVtopSecret(plaintext: string, secretOverride?: string): string {
+  const key = deriveKey(secretOverride);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv(ALGORITHM, key, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `${iv.toString('base64')}:${authTag.toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+/**
+ * Decrypts an AES-256-GCM payload produced by `encryptVtopSecret`.
+ */
+export function decryptVtopSecret(payload: string, secretOverride?: string): string {
+  const parts = payload.split(':');
+  if (parts.length !== 3) {
+    throw new Error('Invalid encrypted VTOP secret format');
+  }
+  const [ivB64, tagB64, dataB64] = parts as [string, string, string];
+  const key = deriveKey(secretOverride);
+  const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(ivB64, 'base64'));
+  decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(dataB64, 'base64')),
+    decipher.final(),
+  ]);
+  return decrypted.toString('utf8');
+}

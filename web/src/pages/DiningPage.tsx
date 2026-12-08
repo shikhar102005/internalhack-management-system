@@ -109,19 +109,19 @@ export function DiningPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#f3ece3]">Food, Queues &amp; Mess Credits</h1>
-        <p className="mt-1 text-sm text-[#c4b6a6]">
+        <h1 className="font-display text-3xl text-white">Food, Queues &amp; Mess Credits</h1>
+        <p className="mt-1 text-sm text-[#d4d4dc]">
           Live rolling queue estimates across campus messes and alert-based Mess Credit coordination.
         </p>
       </div>
 
       {error && (
-        <div role="alert" className="rounded border border-[#9d433a] bg-[#381d1b] px-4 py-2.5 text-xs text-[#f49f96]">
+        <div role="alert" className="rounded border vitsy-slide-down border-[#ff4d5a]/60 bg-[#2a0c10] px-4 py-2.5 text-xs text-[#ff9aa2]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded border border-[#2f7b50] bg-[#1d3326] px-4 py-2.5 text-xs text-[#8fe2b0]">
+        <div className="rounded border vitsy-slide-down border-[#55d89a]/60 bg-[#0b2619] px-4 py-2.5 text-xs text-[#67f5ae]">
           {notice}
         </div>
       )}
@@ -129,20 +129,20 @@ export function DiningPage() {
       {/* Mess Discovery Cards */}
       <section aria-label="Campus messes" className="grid gap-4 md:grid-cols-2">
         {loading ? (
-          <div className="h-32 animate-pulse rounded-lg border border-[#3d342b] bg-[#241f1a]" />
+          <div className="h-32 animate-pulse vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f]" />
         ) : (
           messes.map((mess) => (
             <article
               key={mess.id}
-              className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-5"
+              className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-5"
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <UtensilsCrossed className="h-4 w-4 text-[#d9772c]" aria-hidden="true" />
-                    <h2 className="text-base font-bold text-[#f3ece3]">{mess.name}</h2>
+                    <UtensilsCrossed className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
+                    <h2 className="font-anton text-lg tracking-wide text-white">{mess.name}</h2>
                   </div>
-                  <p className="mt-1 text-xs text-[#a69888]">
+                  <p className="mt-1 text-xs text-[#9e9eae]">
                     {mess.block} · {mess.type}
                   </p>
                 </div>
@@ -161,10 +161,10 @@ export function DiningPage() {
                 {Object.entries(mess.timings ?? {}).map(([meal, timing]) => (
                   <div
                     key={meal}
-                    className="rounded border border-[#3d342b] bg-[#1a1714] px-2.5 py-1.5"
+                    className="rounded border border-[#272730] bg-black px-2.5 py-1.5"
                   >
-                    <span className="capitalize text-[#a69888]">{meal}: </span>
-                    <span className="font-mono-tabular text-[#f3ece3]">{timing}</span>
+                    <span className="capitalize text-[#9e9eae]">{meal}: </span>
+                    <span className="font-mono-tabular text-white">{timing}</span>
                   </div>
                 ))}
               </div>
@@ -176,23 +176,23 @@ export function DiningPage() {
       {/* Mess Credit Marketplace + Create Listing */}
       <div className="grid gap-6 lg:grid-cols-12">
         <section className="space-y-3 lg:col-span-7">
-          <h2 className="text-base font-bold text-[#f3ece3]">Open Mess Credit Listings</h2>
+          <h2 className="font-anton text-lg tracking-wide text-white">Open Mess Credit Listings</h2>
           {listings.length === 0 ? (
-            <p className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-4 text-xs text-[#a69888]">
+            <p className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs text-[#9e9eae]">
               No open mess credit listings right now.
             </p>
           ) : (
             listings.map((item) => (
               <div
                 key={item.id}
-                className="space-y-3 rounded-lg border border-[#3d342b] bg-[#241f1a] p-4"
+                className="space-y-3 vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-bold text-[#f3ece3]">
+                    <h3 className="text-sm font-bold text-white">
                       {item.mess.name} — {item.mealType}
                     </h3>
-                    <p className="text-xs text-[#a69888]">
+                    <p className="text-xs text-[#9e9eae]">
                       Listed by {item.seller.fullName} · {item.creditsCount} credit(s) ·{' '}
                       {item._count.inquiries} message(s)
                     </p>
@@ -200,7 +200,7 @@ export function DiningPage() {
                   <StatusBadge label={`₹${item.askingPriceInr}`} tone="warn" />
                 </div>
 
-                {item.notes && <p className="text-xs text-[#c4b6a6]">{item.notes}</p>}
+                {item.notes && <p className="text-xs text-[#d4d4dc]">{item.notes}</p>}
 
                 {session ? (
                   <div className="flex gap-2">
@@ -212,7 +212,7 @@ export function DiningPage() {
                       }
                       placeholder="Coordinate meetup (e.g., MH gate at 7:15 PM)"
                       aria-label={`Message seller for ${item.mess.name}`}
-                      className="h-9 flex-1 rounded border border-[#3d342b] bg-[#1a1714] px-3 text-xs text-[#f3ece3] placeholder:text-[#a69888]"
+                      className="h-9 flex-1 rounded border border-[#272730] bg-black px-3 text-xs text-white placeholder:text-[#9e9eae]"
                     />
                     <button
                       type="button"
@@ -224,7 +224,7 @@ export function DiningPage() {
                     </button>
                   </div>
                 ) : (
-                  <p className="text-[11px] text-[#a69888]">
+                  <p className="text-[11px] text-[#9e9eae]">
                     Sign in under Alerts &amp; Account to message the seller.
                   </p>
                 )}
@@ -236,22 +236,22 @@ export function DiningPage() {
         <section className="lg:col-span-5">
           <form
             onSubmit={handleCreateListing}
-            className="space-y-3 rounded-lg border border-[#3d342b] bg-[#241f1a] p-5"
+            className="space-y-3 vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-5"
           >
             <div className="flex items-center gap-2">
-              <Plus className="h-4 w-4 text-[#d9772c]" aria-hidden="true" />
-              <h2 className="text-sm font-bold text-[#f3ece3]">Post Unused Mess Credit</h2>
+              <Plus className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
+              <h2 className="text-sm font-bold text-white">Post Unused Mess Credit</h2>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="mc-mess" className="block text-xs text-[#c4b6a6]">
+              <label htmlFor="mc-mess" className="block text-xs text-[#d4d4dc]">
                 Mess
               </label>
               <select
                 id="mc-mess"
                 value={newMessId}
                 onChange={(e) => setNewMessId(e.target.value)}
-                className="h-9 w-full rounded border border-[#3d342b] bg-[#1a1714] px-2.5 text-xs text-[#f3ece3]"
+                className="h-9 w-full rounded border border-[#272730] bg-black px-2.5 text-xs text-white"
               >
                 {messes.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -263,7 +263,7 @@ export function DiningPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label htmlFor="mc-meal" className="block text-xs text-[#c4b6a6]">
+                <label htmlFor="mc-meal" className="block text-xs text-[#d4d4dc]">
                   Meal
                 </label>
                 <select
@@ -274,7 +274,7 @@ export function DiningPage() {
                       e.target.value as 'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'DINNER'
                     )
                   }
-                  className="h-9 w-full rounded border border-[#3d342b] bg-[#1a1714] px-2.5 text-xs text-[#f3ece3]"
+                  className="h-9 w-full rounded border border-[#272730] bg-black px-2.5 text-xs text-white"
                 >
                   <option value="BREAKFAST">BREAKFAST</option>
                   <option value="LUNCH">LUNCH</option>
@@ -283,7 +283,7 @@ export function DiningPage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label htmlFor="mc-price" className="block text-xs text-[#c4b6a6]">
+                <label htmlFor="mc-price" className="block text-xs text-[#d4d4dc]">
                   Asking Price (INR)
                 </label>
                 <input
@@ -293,13 +293,13 @@ export function DiningPage() {
                   max={1000}
                   value={newPrice}
                   onChange={(e) => setNewPrice(e.target.value)}
-                  className="h-9 w-full rounded border border-[#3d342b] bg-[#1a1714] px-2.5 font-mono-tabular text-xs text-[#f3ece3]"
+                  className="h-9 w-full rounded border border-[#272730] bg-black px-2.5 font-mono-tabular text-xs text-white"
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="mc-notes" className="block text-xs text-[#c4b6a6]">
+              <label htmlFor="mc-notes" className="block text-xs text-[#d4d4dc]">
                 Coordination Note
               </label>
               <input
@@ -308,14 +308,14 @@ export function DiningPage() {
                 value={newNotes}
                 onChange={(e) => setNewNotes(e.target.value)}
                 placeholder="Available at MH gate before 7:30 PM"
-                className="h-9 w-full rounded border border-[#3d342b] bg-[#1a1714] px-3 text-xs text-[#f3ece3] placeholder:text-[#a69888]"
+                className="h-9 w-full rounded border border-[#272730] bg-black px-3 text-xs text-white placeholder:text-[#9e9eae]"
               />
             </div>
 
             <button
               type="submit"
               disabled={!session || !newMessId}
-              className="inline-flex h-9 w-full cursor-pointer items-center justify-center rounded bg-[#f3ece3] text-xs font-bold text-[#1a1714] hover:bg-[#e4d8c8] disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 w-full cursor-pointer items-center justify-center rounded bg-white text-xs font-bold text-black hover:bg-[#e8e8ee] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {session ? 'Publish Listing' : 'Sign in to Publish'}
             </button>

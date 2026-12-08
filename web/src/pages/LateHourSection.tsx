@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Bell, BookOpen, Bus, Clock, Compass, LayoutDashboard, Package, Upload,
+  BedDouble, Bell, BookOpen, Bus, Clock, Compass, LayoutDashboard, Package, Upload,
   Utensils, WashingMachine, type LucideIcon,
 } from 'lucide-react';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
@@ -10,7 +10,8 @@ import './late-hour.css';
 
 const icons: Record<string, LucideIcon> = {
   navigation: Compass, overview: LayoutDashboard, dining: Utensils, academics: BookOpen,
-  utilities: Package, transport: Bus, services: WashingMachine, notifications: Bell,
+  utilities: Package, transport: Bus, services: WashingMachine, hostel: BedDouble,
+  notifications: Bell,
 };
 const fields = ['Faculty', 'Venue Type', 'Work Related to', 'Brief Detail'];
 const schedule = ['From Date', 'To Date', 'From Time', 'To Time'];

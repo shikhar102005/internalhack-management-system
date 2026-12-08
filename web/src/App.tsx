@@ -3,6 +3,7 @@ import { DashboardLayout } from './components/DashboardLayout.tsx';
 import { AcademicsPage } from './pages/AcademicsPage.tsx';
 import { DiningPage } from './pages/DiningPage.tsx';
 import { EventsPage } from './pages/EventsPage.tsx';
+import { HostelPage } from './pages/HostelPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { LandingPage } from './pages/LandingPage.tsx';
 import { NavigationPage } from './pages/NavigationPage.tsx';
@@ -75,6 +76,14 @@ export function AppRoutes() {
         element={
           <DashboardLayout>
             <ServicesPage />
+          </DashboardLayout>
+        }
+      />
+      <Route
+        path="/dashboard/hostel"
+        element={
+          <DashboardLayout>
+            <HostelPage />
           </DashboardLayout>
         }
       />

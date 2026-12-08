@@ -76,21 +76,21 @@ export function UtilitiesPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#f3ece3]">
+        <h1 className="font-display text-3xl text-white">
           Lost &amp; Found, Marketplace &amp; Collaborators
         </h1>
-        <p className="mt-1 text-sm text-[#c4b6a6]">
+        <p className="mt-1 text-sm text-[#d4d4dc]">
           Automatic cross-matching for lost/found reports, student resale listings, and project teams.
         </p>
       </div>
 
       {error && (
-        <div role="alert" className="rounded border border-[#9d433a] bg-[#381d1b] px-4 py-2.5 text-xs text-[#f49f96]">
+        <div role="alert" className="rounded border vitsy-slide-down border-[#ff4d5a]/60 bg-[#2a0c10] px-4 py-2.5 text-xs text-[#ff9aa2]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded border border-[#2f7b50] bg-[#1d3326] px-4 py-2.5 text-xs text-[#8fe2b0]">
+        <div className="rounded border vitsy-slide-down border-[#55d89a]/60 bg-[#0b2619] px-4 py-2.5 text-xs text-[#67f5ae]">
           {notice}
         </div>
       )}
@@ -98,13 +98,13 @@ export function UtilitiesPage() {
       <div className="grid gap-6 lg:grid-cols-12">
         <section className="space-y-3 lg:col-span-7">
           <div className="flex items-center gap-2">
-            <PackageSearch className="h-4 w-4 text-[#d9772c]" aria-hidden="true" />
-            <h2 className="text-base font-bold text-[#f3ece3]">Lost &amp; Found Feed</h2>
+            <PackageSearch className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
+            <h2 className="font-anton text-lg tracking-wide text-white">Lost &amp; Found Feed</h2>
           </div>
           {lostFound.map((item) => (
             <article
               key={item.id}
-              className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-4 text-xs"
+              className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -113,14 +113,14 @@ export function UtilitiesPage() {
                       label={item.kind}
                       tone={item.kind === 'LOST' ? 'danger' : 'good'}
                     />
-                    <span className="font-mono-tabular text-[#a69888]">{item.category}</span>
+                    <span className="font-mono-tabular text-[#9e9eae]">{item.category}</span>
                   </div>
-                  <h3 className="mt-1.5 text-sm font-bold text-[#f3ece3]">{item.title}</h3>
+                  <h3 className="mt-1.5 text-sm font-bold text-white">{item.title}</h3>
                 </div>
                 <StatusBadge label={item.status} tone="neutral" />
               </div>
-              <p className="mt-2 text-[#c4b6a6]">{item.description}</p>
-              <p className="mt-1.5 text-[#a69888]">
+              <p className="mt-2 text-[#d4d4dc]">{item.description}</p>
+              <p className="mt-1.5 text-[#9e9eae]">
                 Reporter: {item.reporter.fullName}
                 {item.building ? ` · ${item.building.code}` : ''}
               </p>
@@ -131,15 +131,15 @@ export function UtilitiesPage() {
         <section className="lg:col-span-5">
           <form
             onSubmit={handlePostLostFound}
-            className="space-y-3 rounded-lg border border-[#3d342b] bg-[#241f1a] p-5"
+            className="space-y-3 vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-5"
           >
-            <h2 className="text-sm font-bold text-[#f3ece3]">Report Lost or Found Item</h2>
+            <h2 className="text-sm font-bold text-white">Report Lost or Found Item</h2>
             <div className="grid grid-cols-2 gap-3">
               <select
                 aria-label="Report kind"
                 value={kind}
                 onChange={(e) => setKind(e.target.value as 'LOST' | 'FOUND')}
-                className="h-9 rounded border border-[#3d342b] bg-[#1a1714] px-2.5 text-xs text-[#f3ece3]"
+                className="h-9 rounded border border-[#272730] bg-black px-2.5 text-xs text-white"
               >
                 <option value="LOST">LOST</option>
                 <option value="FOUND">FOUND</option>
@@ -150,7 +150,7 @@ export function UtilitiesPage() {
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 placeholder="Category"
-                className="h-9 rounded border border-[#3d342b] bg-[#1a1714] px-2.5 text-xs text-[#f3ece3]"
+                className="h-9 rounded border border-[#272730] bg-black px-2.5 text-xs text-white"
               />
             </div>
             <input
@@ -161,7 +161,7 @@ export function UtilitiesPage() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Title (e.g., Black Sony Headphone Case)"
-              className="h-9 w-full rounded border border-[#3d342b] bg-[#1a1714] px-3 text-xs text-[#f3ece3] placeholder:text-[#a69888]"
+              className="h-9 w-full rounded border border-[#272730] bg-black px-3 text-xs text-white placeholder:text-[#9e9eae]"
             />
             <textarea
               required
@@ -171,12 +171,12 @@ export function UtilitiesPage() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Where and when it was lost/found…"
-              className="w-full rounded border border-[#3d342b] bg-[#1a1714] p-2.5 text-xs text-[#f3ece3] placeholder:text-[#a69888]"
+              className="w-full rounded border border-[#272730] bg-black p-2.5 text-xs text-white placeholder:text-[#9e9eae]"
             />
             <button
               type="submit"
               disabled={!session}
-              className="inline-flex h-9 w-full cursor-pointer items-center justify-center rounded bg-[#f3ece3] text-xs font-bold text-[#1a1714] hover:bg-[#e4d8c8] disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 w-full cursor-pointer items-center justify-center rounded bg-white text-xs font-bold text-black hover:bg-[#e8e8ee] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {session ? 'Submit & Run Auto-Matcher' : 'Sign in to Report Item'}
             </button>
@@ -187,18 +187,18 @@ export function UtilitiesPage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="space-y-3">
           <div className="flex items-center gap-2">
-            <ShoppingBag className="h-4 w-4 text-[#3fa66b]" aria-hidden="true" />
-            <h2 className="text-base font-bold text-[#f3ece3]">Campus Marketplace</h2>
+            <ShoppingBag className="h-4 w-4 text-[#55d89a]" aria-hidden="true" />
+            <h2 className="font-anton text-lg tracking-wide text-white">Campus Marketplace</h2>
           </div>
           {marketplace.map((m) => (
             <div
               key={m.id}
-              className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-4 text-xs"
+              className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-bold text-[#f3ece3]">{m.title}</h3>
-                  <p className="mt-1 text-[#c4b6a6]">{m.description}</p>
+                  <h3 className="text-sm font-bold text-white">{m.title}</h3>
+                  <p className="mt-1 text-[#d4d4dc]">{m.description}</p>
                 </div>
                 <StatusBadge label={`₹${m.priceInr}`} tone="good" />
               </div>
@@ -208,19 +208,19 @@ export function UtilitiesPage() {
 
         <section className="space-y-3">
           <div className="flex items-center gap-2">
-            <Users2 className="h-4 w-4 text-[#a7c6ff]" aria-hidden="true" />
-            <h2 className="text-base font-bold text-[#f3ece3]">Collaborator &amp; Teammate Finder</h2>
+            <Users2 className="h-4 w-4 text-[#4ca1fe]" aria-hidden="true" />
+            <h2 className="font-anton text-lg tracking-wide text-white">Collaborator &amp; Teammate Finder</h2>
           </div>
           {collaborators.map((c) => (
             <div
               key={c.id}
-              className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-4 text-xs"
+              className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
             >
               <div className="flex items-start justify-between gap-2">
-                <h3 className="text-sm font-bold text-[#f3ece3]">{c.title}</h3>
+                <h3 className="text-sm font-bold text-white">{c.title}</h3>
                 <StatusBadge label={c.domain} tone="accent" />
               </div>
-              <p className="mt-1.5 text-[#c4b6a6]">{c.description}</p>
+              <p className="mt-1.5 text-[#d4d4dc]">{c.description}</p>
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {c.skillsNeeded.map((skill) => (
                   <StatusBadge key={skill} label={skill} tone="neutral" />

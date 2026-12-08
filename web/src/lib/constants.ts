@@ -9,16 +9,16 @@ export interface NavItem {
 
 export const DASHBOARD_NAV_ITEMS: NavItem[] = [
   {
-    id: 'navigation',
-    label: 'Navigation',
-    to: '/dashboard/navigation',
-    description: 'Interactive 3D VIT campus map, indoor TT/SJT/PRP & search',
-  },
-  {
     id: 'overview',
     label: 'Overview',
     to: '/dashboard',
     description: 'Live campus modules & status summary',
+  },
+  {
+    id: 'navigation',
+    label: 'Navigation',
+    to: '/dashboard/navigation',
+    description: 'Interactive 3D VIT campus map, indoor TT/SJT/PRP & search',
   },
   {
     id: 'dining',

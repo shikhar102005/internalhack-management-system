@@ -19,11 +19,11 @@ Functional and non-functional requirements derived from the IEEE CS Internal Hac
 | R10 | Cab Fare Comparison + deep-link redirects (Uber/Ola/Rapido) & static campus transport routes | Module 5: Transport | Phase 3 | Complete |
 | R11 | Campus Events (capacity-checked registration), Meetups, and Club updates | Module 6: Events | Phase 3 | Complete |
 | R12 | Laundry status tracking (automated webhook + manual staff/student updates) & Campus Directory | Module 8: Services | Phase 3 | Complete |
-| R13 | Realistic VIT seed data (PRP/SJT maps, messes, courses, cabs, events) & OpenAPI/Swagger UI at `/docs` | Platform DX | Phase 1–3 | Complete |
-| R14 | Comprehensive Vitest unit & Fastify `.inject()` integration tests + CI + `/graphify` knowledge graph | Quality & Ship | Phase 4 | Complete |
+| R13 | Hostel cleaning and maintenance requests from authenticated students; durable outbox delivery, retry handling, and caller-scoped request history | Module 7: Hostel | Phase 3 | Planned |
+| R14 | Realistic VIT seed data (PRP/SJT maps, messes, courses, cabs, events) & OpenAPI/Swagger UI at `/docs` | Platform DX | Phase 1–3 | Complete |
+| R15 | Comprehensive Vitest unit & Fastify `.inject()` integration tests + CI + `/graphify` knowledge graph | Quality & Ship | Phase 4 | Complete |
 
 ## Out of Scope
-- **Hostel & Accommodation (Module 7)** — Removed per review feedback.
 - **Live Shuttle Tracking (Module 5)** — Removed per review feedback.
 - **Automated Mess Credit Transfer / Payment Settlement** — Not supported by campus mess system; replaced by alert + buyer-seller chat coordination.
 

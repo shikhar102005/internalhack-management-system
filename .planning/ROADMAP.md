@@ -9,7 +9,7 @@
 | 0 | Project Scaffold & Tooling | Complete | 1 | 2026-12-07 |
 | 1 | Prisma 7 Schema, SQL Extensions & VIT Seed | Complete | 1 | 2026-12-07 |
 | 2 | Core Infrastructure, Auth, Integration & 2-Tier Notifications | Complete | 1 | 2026-12-07 |
-| 3 | All 7 Domain Modules & Algorithms | Complete | 1 | 2026-12-07 |
+| 3 | All 8 Domain Modules & Algorithms | In progress | 1 | 2026-12-07 |
 | 4 | Tests, CI, Documentation & `/graphify` | Complete | 1 | 2026-12-07 |
 
 ### Phases
@@ -34,15 +34,16 @@
 - [x] Implement VTOP JSON/HTML parser + privacy-scoped Form Autofill
 - [x] Implement 2-Tier Notification Ranker (Tier 1 active requirements -> Tier 2 user priorities) + SSE stream
 
-#### Phase 3: All 7 Domain Modules & Algorithms
-**Goal:** Build and wire REST endpoints and domain algorithms for all 7 modules.
-**Requirements:** [R4, R5, R6, R7, R8, R9, R10, R11, R12]
+#### Phase 3: All 8 Domain Modules & Algorithms
+**Goal:** Build and wire REST endpoints and domain algorithms for all 8 modules.
+**Requirements:** [R4, R5, R6, R7, R8, R9, R10, R11, R12, R13]
 - [x] Module 1: A* cross-floor indoor pathfinder & room search
 - [x] Module 2: Mess menus, reviews, queue estimator, notification + chat Mess Credit Marketplace
 - [x] Module 3: Lost & Found `pg_trgm`/weighted auto-matcher, Marketplace, Collaborator Finder, Storage URLs
 - [x] Module 4: Shared Notes, Study Groups, Timetable Free-Slot Detector + productive suggestions
 - [x] Module 5: Cab Fare Comparator + deep-links & static transport routes (no shuttle tracking)
 - [x] Module 6: Events (capacity-checked registration), Meetups, Clubs
+- [ ] Module 7: Hostel cleaning and maintenance requests with durable notification outbox
 - [x] Module 8: Laundry status (webhook + manual) & Campus Directory
 
 #### Phase 4: Tests, CI, Documentation & `/graphify`

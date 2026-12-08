@@ -1,0 +1,49 @@
+# Hostel WhatsApp sender
+
+This standalone service bridges the API notification outbox to two WhatsApp groups. The API sends only the logical target (`cleaning` or `maintenance`); this service maps those values to `CLEANING_GROUP_ID` and `MAINTENANCE_GROUP_ID`.
+
+## Setup
+
+Use a **dedicated SIM and WhatsApp number** and add that account to both groups. Avoid personal accounts. This uses unofficial WhatsApp Web automation; WhatsApp may restrict or ban the account. Keep message volume low and use the service only for the intended campus workflow.
+
+Set these environment variables:
+
+| Variable | Purpose |
+|---|---|
+| `WHATSAPP_SENDER_SECRET` | Shared secret; must match the API configuration |
+| `CLEANING_GROUP_ID` | WhatsApp group ID for cleaning requests |
+| `MAINTENANCE_GROUP_ID` | WhatsApp group ID for maintenance requests |
+| `SUPABASE_URL` | Supabase project URL used to allowlist signed image URLs |
+| `PORT` | HTTP port (default `3001`) |
+| `WWEBJS_DATA_PATH` | Persistent LocalAuth directory (default `/data/.wwebjs_auth`) |
+
+Install dependencies and run locally:
+
+```shell
+npm install
+npm start
+```
+
+Scan the displayed QR code with the dedicated account. The LocalAuth data path must be preserved across restarts. For Docker, mount a persistent volume at `/data`; never bake the session directory into an image or commit it.
+
+To find a group's ID, stop the sender first, then run:
+
+```shell
+npm run list-groups
+```
+
+Scan the QR code if asked; the script prints group names and IDs for chats the account belongs to. Set the two group ID variables and restart the sender.
+
+## API
+
+`POST /send` requires the shared secret in `x-secret` and accepts JSON:
+
+```json
+{
+  "target": "maintenance",
+  "text": "Maintenance required | Room 312 | Issue: ELECTRICAL | Details: Broken light",
+  "imageUrl": "https://your-project.supabase.co/storage/v1/object/sign/..."
+}
+```
+
+`imageUrl` is optional and must be a signed URL from the configured Supabase project. Images are sent as WhatsApp media with `text` as the caption. This API should only be reachable by the campus backend over a private network.

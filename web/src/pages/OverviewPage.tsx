@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ArrowRight, BedDouble, CalendarDays, Car, Compass, LayoutGrid, UtensilsCrossed, WashingMachine } from 'lucide-react';
+import { ArrowRight, CalendarDays, Car, LayoutGrid, UtensilsCrossed, WashingMachine } from 'lucide-react';
 import { DashboardPage } from '../components/DashboardPage.tsx';
 import { useDashboardResource } from '../lib/dashboard-resource.ts';
 import type { CampusEventRecord, LaundryFacilityRecord, MessRecord, TransportRouteRecord } from '../lib/api.ts';
@@ -30,13 +30,7 @@ export function OverviewPage() {
   ];
 
   return (
-    <DashboardPage title="Campus overview" icon={LayoutGrid} color="yellow"
-      action={
-        <div className="dash-row">
-          <Link to="/dashboard/hostel" className="dash-button"><BedDouble aria-hidden="true" /> Hostel desk</Link>
-          <Link to="/dashboard/navigation" className="dash-button"><Compass aria-hidden="true" /> Open campus map</Link>
-        </div>
-      }>
+    <DashboardPage title="Campus overview" icon={LayoutGrid} color="yellow">
       <div className="dash-panel">
         <div className="dash-cards dash-overview">
           {tiles.map(({ title, Icon, to, link, name, detail, empty }) => (

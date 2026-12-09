@@ -22,6 +22,8 @@
   min-height: 100svh;
   background: black;
   color: black;
+  --tri-hatch-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'%3E%3Cpath d='M2 12L12 2M2 22L22 2M2 32L32 2' stroke='%23000' stroke-width='1.8' stroke-linecap='round' opacity='.72'/%3E%3C/svg%3E");
+  --tri-hatch-br: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'%3E%3Cpath d='M42 32L32 42M42 22L22 42M42 12L12 42' stroke='%23000' stroke-width='1.8' stroke-linecap='round' opacity='.72'/%3E%3C/svg%3E");
 }
 .landing-grid { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .landing-stage {
@@ -53,13 +55,11 @@
 }
 .brand-panel::after, .status-panel::after {
   content: ''; position: absolute; inset: 7% 6%; pointer-events: none;
-  background-image:
-    repeating-linear-gradient(-45deg, transparent 0 4px, rgba(0,0,0,0.45) 4px 5.5px, transparent 5.5px 10px),
-    repeating-linear-gradient(-45deg, transparent 0 4px, rgba(0,0,0,0.45) 4px 5.5px, transparent 5.5px 10px);
+  background-image: var(--tri-hatch-tl), var(--tri-hatch-br);
   background-size: 16% 18%, 16% 18%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
-  opacity: 0.48;
+  opacity: 0.6;
 }
 .brand-panel h1, .brand-panel p { position: absolute; margin: 0; white-space: nowrap; }
 .brand-panel h1 { top: 17.45%; left: 19.85%; font: 400 24.427cqw/1.51 'Anton SC', sans-serif; }
@@ -119,9 +119,7 @@
 .launch-map {
   display: grid; place-items: center; top: 48.77%; width: 92.13%; height: 41.80%;
   background-color: #2b6be0;
-  background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.28) 3px 4.5px, transparent 4.5px 9px),
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.28) 3px 4.5px, transparent 4.5px 9px);
+  background-image: var(--tri-hatch-tl), var(--tri-hatch-br);
   background-size: 18% 45%, 18% 45%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
@@ -154,10 +152,8 @@
 .yellow-tile {
   position: absolute; inset: 0 0 auto; height: 100%; pointer-events: none;
   background-color: var(--tile-edge, #fdd633);
-  background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px),
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px);
-  background-size: 38% 45%, 38% 45%;
+  background-image: var(--tri-hatch-tl), var(--tri-hatch-br);
+  background-size: 45% 55%, 45% 55%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
   clip-path: polygon(0 0, 100% 0, 100% 0, 100% 100%, 0 100%, 0 0);
@@ -183,10 +179,8 @@
 .domino-upright {
   inset: 0;
   background-color: var(--tile-edge, #55d89a);
-  background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.88) 3px 4.5px, transparent 4.5px 8.5px),
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.88) 3px 4.5px, transparent 4.5px 8.5px);
-  background-size: 52% 28%, 52% 28%;
+  background-image: var(--tri-hatch-tl), var(--tri-hatch-br);
+  background-size: 65% 32%, 65% 32%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
 }
@@ -203,10 +197,8 @@
 .domino-fallen-edge {
   width: 18.37%; height: 100%;
   background-color: var(--tile-edge, #55d89a);
-  background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.88) 3px 4.5px, transparent 4.5px 8.5px),
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.88) 3px 4.5px, transparent 4.5px 8.5px);
-  background-size: 95% 28%, 95% 28%;
+  background-image: var(--tri-hatch-tl), var(--tri-hatch-br);
+  background-size: 100% 30%, 100% 30%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
   clip-path: polygon(0 0, 100% 6.02%, 100% 90.74%, 0 100%);

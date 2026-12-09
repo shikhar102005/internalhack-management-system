@@ -146,10 +146,11 @@ export function DashboardLayout({ children, fullBleed = false }: DashboardLayout
               <span aria-hidden="true" className="dash-divider">/</span>
               <span className="dash-current">{title}</span>
             </div>
-            <div className="dash-topbar-action">
-              {preview && <span className="dash-preview-label">Preview data</span>}
-              <Link to="/dashboard/navigation" className="dash-button dash-map-link"><Compass aria-hidden="true" /> Navigation</Link>
-            </div>
+            {preview && (
+              <div className="dash-topbar-action">
+                <span className="dash-preview-label">Preview data</span>
+              </div>
+            )}
           </header>
         )}
         <main ref={main} id={mainId} className={fullBleed ? 'dash-map-main' : 'dash-content'} tabIndex={-1}>

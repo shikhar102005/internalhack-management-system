@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { MessageSquare, Navigation, Plus, UtensilsCrossed, X } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Clock3, Navigation, UtensilsCrossed, X } from 'lucide-react';
+import { DashboardPage, DashboardPages, DashboardTabs, dashboardError } from '../components/DashboardPage.tsx';
 import {
   apiRequest,
   getStoredSession,
@@ -8,28 +9,26 @@ import {
   type MessMenuRecord,
   type MessRecord,
 } from '../lib/api.ts';
-import { StatusBadge } from '../components/StatusBadge.tsx';
+import { useDashboardResource } from '../lib/dashboard-resource.ts';
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const tabs = [{ id: 'messes', label: 'Messes & queues' }, { id: 'credits', label: 'Mess credits' }] as const;
+type View = typeof tabs[number]['id'] | 'publish';
+const listingsPath = '/api/v1/dining/mess-credits/listings';
 
 export function DiningPage() {
-  const [messes, setMesses] = useState<MessRecord[]>([]);
-  const [listings, setListings] = useState<MessCreditListingRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [inquiryText, setInquiryText] = useState<Record<string, string>>({});
-  const [newMessId, setNewMessId] = useState('');
-  const [newPrice, setNewPrice] = useState('75');
-  const [newMealType, setNewMealType] = useState<'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'DINNER'>(
-    'DINNER'
-  );
-  const [newNotes, setNewNotes] = useState('');
+  const [view, setView] = useState<View>('messes');
+  const [revision, setRevision] = useState(0);
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const [pending, setPending] = useState('');
+  const [inquiry, setInquiry] = useState('');
   const [selectedMess, setSelectedMess] = useState<MessRecord | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(() => new Date().getDay());
   const [menuEntries, setMenuEntries] = useState<MessMenuRecord[]>([]);
   const [menuLoading, setMenuLoading] = useState(false);
   const navigate = useNavigate();
+  const messes = useDashboardResource<{ messes: MessRecord[] }>('/api/v1/dining/messes');
+  const listings = useDashboardResource<{ listings: MessCreditListingRecord[] }>(listingsPath + '?status=OPEN', revision);
   const session = getStoredSession();
 
   async function loadMessMenu(messId: string, day: number) {
@@ -63,319 +62,98 @@ export function DiningPage() {
     navigate(`/dashboard/navigation?${params.toString()}`);
   }
 
-  async function refreshDining() {
-    const [m, l] = await Promise.all([
-      apiRequest<{ messes: MessRecord[] }>('/api/v1/dining/messes'),
-      apiRequest<{ listings: MessCreditListingRecord[] }>(
-        '/api/v1/dining/mess-credits/listings?status=OPEN'
-      ),
-    ]);
-    setMesses(m.messes);
-    setListings(l.listings);
-    if (m.messes[0] && !newMessId) {
-      setNewMessId(m.messes[0].id);
+  async function createListing(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setPending('publish');
+    setFeedback(undefined);
+    try {
+      await apiRequest(listingsPath, { method: 'POST', body: JSON.stringify({
+        messId: fields.get('mess'), mealType: fields.get('meal'),
+        validDate: new Date(Date.now() + 86_400_000).toISOString(), creditsCount: 1,
+        askingPriceInr: Number(fields.get('price')), notes: String(fields.get('notes') ?? '').trim() || undefined,
+      }) });
+      setFeedback({ text: 'Mess credit listing published.' });
+      setRevision((value) => value + 1);
+      setView('credits');
+    } catch (error) {
+      setFeedback({ text: dashboardError(error, 'Could not publish the listing.'), error: true });
+    } finally {
+      setPending('');
     }
   }
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      apiRequest<{ messes: MessRecord[] }>('/api/v1/dining/messes'),
-      apiRequest<{ listings: MessCreditListingRecord[] }>(
-        '/api/v1/dining/mess-credits/listings?status=OPEN'
-      ),
-    ])
-      .then(([m, l]) => {
-        if (!active) return;
-        setMesses(m.messes);
-        setListings(l.listings);
-        if (m.messes[0]) {
-          setNewMessId((prev) => prev || m.messes[0]!.id);
-        }
-      })
-      .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load dining data');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  async function handleCreateListing(e: React.FormEvent) {
-    e.preventDefault();
-    setNotice('');
-    setError('');
+  async function sendInquiry(event: FormEvent<HTMLFormElement>, id: string) {
+    event.preventDefault();
+    const message = String(new FormData(event.currentTarget).get('message') ?? '').trim();
+    if (!message) return;
+    setPending(id);
+    setFeedback(undefined);
     try {
-      await apiRequest('/api/v1/dining/mess-credits/listings', {
-        method: 'POST',
-        body: JSON.stringify({
-          messId: newMessId,
-          mealType: newMealType,
-          validDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-          creditsCount: 1,
-          askingPriceInr: Number(newPrice) || 75,
-          notes: newNotes.trim() || undefined,
-        }),
-      });
-      setNewNotes('');
-      setNotice('Mess credit listing published. Watching students receive Tier 1 alerts.');
-      await refreshDining();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to post mess credit listing');
-    }
-  }
-
-  async function handleInquire(listingId: string) {
-    const msg = inquiryText[listingId]?.trim();
-    if (!msg) return;
-    setNotice('');
-    setError('');
-    try {
-      await apiRequest(`/api/v1/dining/mess-credits/listings/${listingId}/inquire`, {
-        method: 'POST',
-        body: JSON.stringify({ message: msg }),
-      });
-      setInquiryText((prev) => ({ ...prev, [listingId]: '' }));
-      setNotice('Coordination message sent. Counterparty notified immediately.');
-      await refreshDining();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to send inquiry');
+      await apiRequest(`${listingsPath}/${id}/inquire`, { method: 'POST', body: JSON.stringify({ message }) });
+      setInquiry('');
+      setFeedback({ text: 'Message sent to the seller.' });
+      setRevision((value) => value + 1);
+    } catch (error) {
+      setFeedback({ text: dashboardError(error, 'Could not send your message.'), error: true });
+    } finally {
+      setPending('');
     }
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-3xl text-white">Food, Queues &amp; Mess Credits</h1>
-        <p className="mt-1 text-sm text-[#d4d4dc]">
-          Live rolling queue estimates across campus messes and alert-based Mess Credit coordination.
-        </p>
+    <DashboardPage title="Dining & Credits" icon={UtensilsCrossed} color="green">
+      {view !== 'publish' && <DashboardTabs tabs={tabs} selected={view} onSelect={setView} label="Dining sections" />}
+      <div className="dash-panel">
+        {feedback && <p className={`dash-feedback${feedback.error ? ' dash-error' : ''}`} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+        {view === 'messes' && <DashboardPages items={messes.data?.messes ?? []} label="Mess" limit={2}
+          empty={messes.loading ? 'Loading messes…' : messes.failed ? 'Mess data is unavailable.' : 'No messes listed.'}
+          renderItem={(mess) => <article key={mess.id} className="dash-card">
+            <div className="dash-row dash-between"><h2>{mess.name}</h2><span className="dash-chip dash-chip-good">~{mess.queue.estimatedWaitMinutes} min</span></div>
+            <p className="dash-meta">{mess.block} · {mess.type} · {mess.queue.crowdLevel.toLowerCase()} crowd</p>
+            <div className="dash-row"><Clock3 aria-hidden="true" />
+              {Object.entries(mess.timings ?? {}).map(([meal, time]) => <span key={meal} className="dash-chip capitalize">{meal} {time}</span>)}
+            </div>
+            <div className="dash-row">
+              <button type="button" className="dash-button" onClick={() => handleOpenPlace(mess)}>View menu</button>
+              <button type="button" className="dash-button" onClick={() => handleTakeMeThere(mess)}>
+                <Navigation aria-hidden="true" /> Take me there
+              </button>
+            </div>
+          </article>} />}
+        {view === 'credits' && <>
+          <div className="dash-row dash-between">
+            {session ? <button type="button" className="dash-button" onClick={() => setView('publish')}>Post a mess credit</button> :
+              <Link className="dash-button" to="/login">Sign in to post a credit</Link>}
+          </div>
+          <DashboardPages items={listings.data?.listings ?? []} label="Mess credit" limit={2}
+            empty={listings.loading ? 'Loading credits…' : listings.failed ? 'Mess credits are unavailable.' : 'No open credit listings.'}
+            renderItem={(item) => <article key={item.id} className="dash-card">
+              <div className="dash-row dash-between"><h2>{item.mess.name} · {item.mealType.toLowerCase()}</h2><strong className="dash-money">₹{item.askingPriceInr}</strong></div>
+              <p className="dash-meta">{item.seller.fullName} · {item.creditsCount} {item.creditsCount === 1 ? 'credit' : 'credits'} · {item._count.inquiries} inquiries</p>
+              {item.notes && <p>{item.notes}</p>}
+              {session && session.user.id !== item.seller.id && (inquiry === item.id ? (
+                <form className="dash-form" onSubmit={(event) => void sendInquiry(event, item.id)}>
+                  <label>Message <input name="message" required maxLength={500} /></label>
+                  <div className="dash-row"><button className="dash-button dash-primary" disabled={Boolean(pending)}>Send</button>
+                    <button className="dash-button" type="button" onClick={() => setInquiry('')}>Cancel</button></div>
+                </form>
+              ) : <button className="dash-button" type="button" onClick={() => setInquiry(item.id)}>Message seller</button>)}
+            </article>} />
+        </>}
+        {view === 'publish' && <form className="dash-form dash-card" onSubmit={(event) => void createListing(event)}>
+          <h2>Post unused mess credit</h2>
+          <div className="dash-form-fields">
+            <label>Mess <select name="mess" required>{messes.data?.messes.map((mess) => <option key={mess.id} value={mess.id}>{mess.name}</option>)}</select></label>
+            <label>Meal <select name="meal" defaultValue="DINNER"><option>BREAKFAST</option><option>LUNCH</option><option>SNACKS</option><option>DINNER</option></select></label>
+            <label>Asking price (₹) <input name="price" type="number" min={0} max={1000} defaultValue={75} required /></label>
+            <label>Coordination note <input name="notes" /></label>
+          </div>
+          <div className="dash-row"><button className="dash-button dash-primary" disabled={!session || !messes.data?.messes.length || Boolean(pending)}>Publish listing</button>
+            <button className="dash-button" type="button" onClick={() => setView('credits')}>Cancel</button></div>
+        </form>}
       </div>
 
-      {error && (
-        <div role="alert" className="rounded border vitsy-slide-down border-[#ff4d5a]/60 bg-[#2a0c10] px-4 py-2.5 text-xs text-[#ff9aa2]">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="rounded border vitsy-slide-down border-[#55d89a]/60 bg-[#0b2619] px-4 py-2.5 text-xs text-[#67f5ae]">
-          {notice}
-        </div>
-      )}
-
-      {/* Mess Discovery Cards */}
-      <section aria-label="Campus messes" className="grid gap-4 md:grid-cols-2">
-        {loading ? (
-          <div className="h-32 animate-pulse vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f]" />
-        ) : (
-          messes.map((mess) => (
-            <article
-              key={mess.id}
-onClick={() => handleOpenPlace(mess)}
-onKeyDown={(e) => {
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    handleOpenPlace(mess);
-  }
-}}
-role="button"
-tabIndex={0}
-className="vitsy-card cursor-pointer rounded-lg border border-[#272730] bg-[#0c0c0f] p-5 transition-colors hover:border-[#d9772c]/70"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <UtensilsCrossed className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
-                    <h2 className="font-anton text-lg tracking-wide text-white">{mess.name}</h2>
-                  </div>
-                  <p className="mt-1 text-xs text-[#9e9eae]">
-                    {mess.block} · {mess.type}
-                  </p>
-                </div>
-                <StatusBadge
-                  label={`${mess.queue.crowdLevel} · ~${mess.queue.estimatedWaitMinutes}m`}
-                  tone={
-                    mess.queue.crowdLevel === 'LOW'
-                      ? 'good'
-                      : mess.queue.crowdLevel === 'MEDIUM'
-                        ? 'warn'
-                        : 'danger'
-                  }
-                />
-              </div>
-              <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-                {Object.entries(mess.timings ?? {}).map(([meal, timing]) => (
-                  <div
-                    key={meal}
-                    className="rounded border border-[#272730] bg-black px-2.5 py-1.5"
-                  >
-                    <span className="capitalize text-[#9e9eae]">{meal}: </span>
-                    <span className="font-mono-tabular text-white">{timing}</span>
-                  </div>
-                ))}
-              </div>
-              <p className="mt-3 text-[11px] font-medium text-[#d9772c]">
-                Click to view menu &amp; directions →
-              </p>
-            </article>
-          ))
-        )}
-      </section>
-
-      {/* Mess Credit Marketplace + Create Listing */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        <section className="space-y-3 lg:col-span-7">
-          <h2 className="font-anton text-lg tracking-wide text-white">Open Mess Credit Listings</h2>
-          {listings.length === 0 ? (
-            <p className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs text-[#9e9eae]">
-              No open mess credit listings right now.
-            </p>
-          ) : (
-            listings.map((item) => (
-              <div
-                key={item.id}
-                className="space-y-3 vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-white">
-                      {item.mess.name} — {item.mealType}
-                    </h3>
-                    <p className="text-xs text-[#9e9eae]">
-                      Listed by {item.seller.fullName} · {item.creditsCount} credit(s) ·{' '}
-                      {item._count.inquiries} message(s)
-                    </p>
-                  </div>
-                  <StatusBadge label={`₹${item.askingPriceInr}`} tone="warn" />
-                </div>
-
-                {item.notes && <p className="text-xs text-[#d4d4dc]">{item.notes}</p>}
-
-                {session ? (
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={inquiryText[item.id] ?? ''}
-                      onChange={(e) =>
-                        setInquiryText((prev) => ({ ...prev, [item.id]: e.target.value }))
-                      }
-                      placeholder="Coordinate meetup (e.g., MH gate at 7:15 PM)"
-                      aria-label={`Message seller for ${item.mess.name}`}
-                      className="h-9 flex-1 rounded border border-[#272730] bg-black px-3 text-xs text-white placeholder:text-[#9e9eae]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleInquire(item.id)}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded bg-[#2b6be0] px-3 text-xs font-semibold text-white hover:bg-[#2258bf]"
-                    >
-                      <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Message</span>
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-[#9e9eae]">
-                    Sign in under Alerts &amp; Account to message the seller.
-                  </p>
-                )}
-              </div>
-            ))
-          )}
-        </section>
-
-        <section className="lg:col-span-5">
-          <form
-            onSubmit={handleCreateListing}
-            className="space-y-3 vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-5"
-          >
-            <div className="flex items-center gap-2">
-              <Plus className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
-              <h2 className="text-sm font-bold text-white">Post Unused Mess Credit</h2>
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="mc-mess" className="block text-xs text-[#d4d4dc]">
-                Mess
-              </label>
-              <select
-                id="mc-mess"
-                value={newMessId}
-                onChange={(e) => setNewMessId(e.target.value)}
-                className="h-9 w-full rounded border border-[#272730] bg-black px-2.5 text-xs text-white"
-              >
-                {messes.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="mc-meal" className="block text-xs text-[#d4d4dc]">
-                  Meal
-                </label>
-                <select
-                  id="mc-meal"
-                  value={newMealType}
-                  onChange={(e) =>
-                    setNewMealType(
-                      e.target.value as 'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'DINNER'
-                    )
-                  }
-                  className="h-9 w-full rounded border border-[#272730] bg-black px-2.5 text-xs text-white"
-                >
-                  <option value="BREAKFAST">BREAKFAST</option>
-                  <option value="LUNCH">LUNCH</option>
-                  <option value="SNACKS">SNACKS</option>
-                  <option value="DINNER">DINNER</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="mc-price" className="block text-xs text-[#d4d4dc]">
-                  Asking Price (INR)
-                </label>
-                <input
-                  id="mc-price"
-                  type="number"
-                  min={0}
-                  max={1000}
-                  value={newPrice}
-                  onChange={(e) => setNewPrice(e.target.value)}
-                  className="h-9 w-full rounded border border-[#272730] bg-black px-2.5 font-mono-tabular text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="mc-notes" className="block text-xs text-[#d4d4dc]">
-                Coordination Note
-              </label>
-              <input
-                id="mc-notes"
-                type="text"
-                value={newNotes}
-                onChange={(e) => setNewNotes(e.target.value)}
-                placeholder="Available at MH gate before 7:30 PM"
-                className="h-9 w-full rounded border border-[#272730] bg-black px-3 text-xs text-white placeholder:text-[#9e9eae]"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={!session || !newMessId}
-              className="inline-flex h-9 w-full cursor-pointer items-center justify-center rounded bg-white text-xs font-bold text-black hover:bg-[#e8e8ee] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {session ? 'Publish Listing' : 'Sign in to Publish'}
-            </button>
-          </form>
-        </section>
-      </div>
-
-      {/* Menu + Take Me There Modal */}
       {selectedMess && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
@@ -394,8 +172,7 @@ className="vitsy-card cursor-pointer rounded-lg border border-[#272730] bg-[#0c0
                   {selectedMess.name}
                 </h2>
                 <p className="mt-0.5 text-xs text-[#a69888]">
-                  {selectedMess.block} · {selectedMess.type} · ~
-                  {selectedMess.queue.estimatedWaitMinutes}m wait
+                  {selectedMess.block} · {selectedMess.type} · ~{selectedMess.queue.estimatedWaitMinutes}m wait
                 </p>
               </div>
               <button
@@ -435,15 +212,10 @@ className="vitsy-card cursor-pointer rounded-lg border border-[#272730] bg-[#0c0
                   <div className="h-16 animate-pulse rounded border border-[#3d342b] bg-[#1a1714]" />
                 </div>
               ) : menuEntries.length === 0 ? (
-                <p className="text-xs text-[#a69888]">
-                  No menu items available for this day.
-                </p>
+                <p className="text-xs text-[#a69888]">No menu items available for this day.</p>
               ) : (
                 menuEntries.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="rounded border border-[#3d342b] bg-[#1a1714] p-3.5"
-                  >
+                  <div key={entry.id} className="rounded border border-[#3d342b] bg-[#1a1714] p-3.5">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#d9772c]">
                       {entry.mealType}
                     </h3>
@@ -475,6 +247,6 @@ className="vitsy-card cursor-pointer rounded-lg border border-[#272730] bg-[#0c0
           </div>
         </div>
       )}
-    </div>
+    </DashboardPage>
   );
 }

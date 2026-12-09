@@ -1,15 +1,18 @@
-import type { LostFoundKind, MatchStatus } from '../../generated/prisma/enums.js';
+import type { Notification, Prisma, UserProfile } from '../../generated/prisma/client.js';
+import type { LostFoundKind } from '../../generated/prisma/enums.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
-import { dispatchNotification } from '../notifications/notification.service.js';
 import { computeLostFoundMatchScore } from './matcher.js';
+import { publishUtilityAlerts, saveContactAlert, saveUtilityAlert } from './utility-alerts.js';
 
 const MATCH_SCORE_THRESHOLD = 0.45;
+const transactionOptions = { isolationLevel: 'ReadCommitted', timeout: 15_000 } as const;
 
-/**
- * Creates a Lost or Found report, automatically compares it against open opposite-kind
- * reports, persists likely matches, and triggers Tier 1 alerts for BOTH users.
- */
+function lockLostFound(tx: Prisma.TransactionClient) {
+  // New reports can match across categories. One transaction lock keeps reports and resolutions consistent.
+  return tx.$queryRaw`SELECT pg_advisory_xact_lock(36251, 3)::text`;
+}
+
 export async function createLostFoundReport(params: {
   reporterId: string;
   kind: LostFoundKind;
@@ -21,123 +24,159 @@ export async function createLostFoundReport(params: {
   imageUrl?: string;
   occurredAt?: Date;
 }) {
-  const prisma = getPrisma();
-
-  const item = await prisma.lostFoundItem.create({
-    data: {
-      reporterId: params.reporterId,
-      kind: params.kind,
-      title: params.title,
-      description: params.description,
-      category: params.category.toUpperCase(),
-      buildingId: params.buildingId ?? null,
-      locationNote: params.locationNote,
-      imageUrl: params.imageUrl,
-      occurredAt: params.occurredAt ?? new Date(),
-      status: 'OPEN',
-    },
-    include: { building: { select: { id: true, code: true, name: true } } },
-  });
-
-  const oppositeKind: LostFoundKind = params.kind === 'LOST' ? 'FOUND' : 'LOST';
-  const candidates = await prisma.lostFoundItem.findMany({
-    where: {
-      kind: oppositeKind,
-      status: { in: ['OPEN', 'MATCHED'] },
-      reporterId: { not: params.reporterId },
-    },
-    orderBy: { createdAt: 'desc' },
-    take: 50,
-  });
-
-  const createdMatches = [];
-
-  for (const candidate of candidates) {
-    const score = computeLostFoundMatchScore(item, candidate);
-    if (score < MATCH_SCORE_THRESHOLD) continue;
-
-    const lostItemId = item.kind === 'LOST' ? item.id : candidate.id;
-    const foundItemId = item.kind === 'FOUND' ? item.id : candidate.id;
-
-    const match = await prisma.lostFoundMatch.upsert({
-      where: { lostItemId_foundItemId: { lostItemId, foundItemId } },
-      update: { score },
-      create: { lostItemId, foundItemId, score, status: 'PENDING' },
+  const { item, matches, alerts } = await getPrisma().$transaction(async (tx) => {
+    await lockLostFound(tx);
+    const item = await tx.lostFoundItem.create({
+      data: {
+        ...params, category: params.category.toUpperCase(),
+        occurredAt: params.occurredAt ?? new Date(),
+      },
+      include: { building: { select: { id: true, code: true, name: true } } },
     });
 
-    createdMatches.push(match);
-
-    // Alert BOTH reporters with Tier 1 priority (active personal requirement!)
-    await Promise.all([
-      dispatchNotification({
-        userId: item.reporterId,
-        module: 'UTILITIES',
-        eventType: 'LOST_FOUND_MATCH',
-        title: `Possible Match Found (${Math.round(score * 100)}% confidence)`,
-        body: `Your ${item.kind.toLowerCase()} report "${item.title}" matched "${candidate.title}".`,
-        requirementHint: {
-          matchesRequirement: true,
-          requirementReason: 'Matches your active Lost & Found item report',
-        },
-        payload: { matchId: match.id, lostItemId, foundItemId, score },
-      }),
-      dispatchNotification({
-        userId: candidate.reporterId,
-        module: 'UTILITIES',
-        eventType: 'LOST_FOUND_MATCH',
-        title: `Possible Match Found (${Math.round(score * 100)}% confidence)`,
-        body: `Your ${candidate.kind.toLowerCase()} report "${candidate.title}" matched "${item.title}".`,
-        requirementHint: {
-          matchesRequirement: true,
-          requirementReason: 'Matches your active Lost & Found item report',
-        },
-        payload: { matchId: match.id, lostItemId, foundItemId, score },
-      }),
-    ]);
-  }
-
-  if (createdMatches.length > 0) {
-    await prisma.lostFoundItem.update({
-      where: { id: item.id },
-      data: { status: 'MATCHED' },
+    const candidates = await tx.lostFoundItem.findMany({
+      where: {
+        kind: item.kind === 'LOST' ? 'FOUND' : 'LOST',
+        status: { in: ['OPEN', 'MATCHED'] },
+        reporterId: { not: item.reporterId },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
     });
-  }
 
-  return { item, matches: createdMatches };
+    const matches = [];
+    const alerts: Notification[] = [];
+    for (const candidate of candidates) {
+      const score = computeLostFoundMatchScore(item, candidate);
+      if (score < MATCH_SCORE_THRESHOLD) continue;
+
+      const lostItemId = item.kind === 'LOST' ? item.id : candidate.id;
+      const foundItemId = item.kind === 'FOUND' ? item.id : candidate.id;
+      const match = await tx.lostFoundMatch.upsert({
+        where: { lostItemId_foundItemId: { lostItemId, foundItemId } },
+        update: { score },
+        create: { lostItemId, foundItemId, score, status: 'PENDING' },
+      });
+      matches.push(match);
+
+      for (const [report, possibleMatch] of [[item, candidate], [candidate, item]] as const) {
+        alerts.push(await saveUtilityAlert(tx, {
+          userId: report.reporterId,
+          eventType: 'LOST_FOUND_MATCH',
+          title: `Possible match for ${report.title}`,
+          body: `Your ${report.kind.toLowerCase()} report matched "${possibleMatch.title}". Review it in Lost & Found.`,
+          reason: 'Matches your active Lost & Found report',
+          payload: { matchId: match.id, lostItemId, foundItemId, score },
+        }));
+      }
+
+      if (candidate.status !== 'MATCHED') {
+        await tx.lostFoundItem.update({ where: { id: candidate.id }, data: { status: 'MATCHED' } });
+      }
+    }
+
+    if (matches.length) {
+      await tx.lostFoundItem.update({ where: { id: item.id }, data: { status: 'MATCHED' } });
+      return { item: { ...item, status: 'MATCHED' as const }, matches, alerts };
+    }
+    return { item, matches, alerts };
+  }, transactionOptions);
+
+  publishUtilityAlerts(alerts);
+  return { item, matches };
 }
 
-/**
- * Updates a Lost & Found match status (CONFIRMED or DISMISSED) by either involved reporter.
- */
-export async function updateLostFoundMatchStatus(params: {
-  matchId: string;
-  userId: string;
-  status: MatchStatus;
-}) {
-  const prisma = getPrisma();
-  const match = await prisma.lostFoundMatch.findUnique({
-    where: { id: params.matchId },
+async function reopenUnmatchedReports(tx: Prisma.TransactionClient, itemIds: string[]) {
+  await tx.lostFoundItem.updateMany({
+    where: {
+      id: { in: itemIds },
+      status: 'MATCHED',
+      lostMatches: { none: { status: 'PENDING' } },
+      foundMatches: { none: { status: 'PENDING' } },
+    },
+    data: { status: 'OPEN' },
+  });
+}
+
+async function resolveReports(tx: Prisma.TransactionClient, itemIds: string[]) {
+  const otherMatches = await tx.lostFoundMatch.findMany({
+    where: {
+      status: 'PENDING',
+      OR: [{ lostItemId: { in: itemIds } }, { foundItemId: { in: itemIds } }],
+    },
+    select: { id: true, lostItemId: true, foundItemId: true },
+  });
+  await tx.lostFoundItem.updateMany({
+    where: { id: { in: itemIds } },
+    data: { status: 'RESOLVED' },
+  });
+  if (otherMatches.length) {
+    await tx.lostFoundMatch.updateMany({
+      where: { id: { in: otherMatches.map((match) => match.id) } },
+      data: { status: 'DISMISSED' },
+    });
+    await reopenUnmatchedReports(tx, [...new Set(otherMatches.flatMap((match) => [match.lostItemId, match.foundItemId]))]);
+  }
+}
+
+async function getReporterMatch(tx: Prisma.TransactionClient, matchId: string, userId: string) {
+  const match = await tx.lostFoundMatch.findUnique({
+    where: { id: matchId },
     include: { lostItem: true, foundItem: true },
   });
   if (!match) throw Errors.notFound('Lost & Found match');
-
-  const isInvolved =
-    match.lostItem.reporterId === params.userId || match.foundItem.reporterId === params.userId;
-  if (!isInvolved) {
-    throw Errors.forbidden('Only involved reporters can update this match.');
+  if (match.lostItem.reporterId !== userId && match.foundItem.reporterId !== userId) {
+    throw Errors.forbidden('Only involved reporters can access this match.');
   }
+  return match;
+}
 
-  const updated = await prisma.lostFoundMatch.update({
-    where: { id: match.id },
-    data: { status: params.status },
-  });
+export async function updateLostFoundMatchStatus(params: {
+  matchId: string;
+  userId: string;
+  status: 'CONFIRMED' | 'DISMISSED';
+}) {
+  return getPrisma().$transaction(async (tx) => {
+    await lockLostFound(tx);
+    const match = await getReporterMatch(tx, params.matchId, params.userId);
+    if (match.status === params.status) return match;
+    if (match.status !== 'PENDING') throw Errors.conflict('This match has already been reviewed.');
 
-  if (params.status === 'CONFIRMED') {
-    await prisma.lostFoundItem.updateMany({
-      where: { id: { in: [match.lostItemId, match.foundItemId] } },
-      data: { status: 'RESOLVED' },
+    const updated = await tx.lostFoundMatch.update({
+      where: { id: match.id },
+      data: { status: params.status },
     });
-  }
+    const items = [match.lostItemId, match.foundItemId];
+    if (params.status === 'CONFIRMED') await resolveReports(tx, items);
+    else await reopenUnmatchedReports(tx, items);
+    return updated;
+  }, transactionOptions);
+}
 
-  return updated;
+export async function resolveLostFoundReport(itemId: string, userId: string) {
+  return getPrisma().$transaction(async (tx) => {
+    await lockLostFound(tx);
+    const report = await tx.lostFoundItem.findUnique({ where: { id: itemId } });
+    if (!report) throw Errors.notFound('Lost & Found report');
+    if (report.reporterId !== userId) throw Errors.forbidden('Only the reporter can resolve this item.');
+    if (report.status !== 'RESOLVED') await resolveReports(tx, [itemId]);
+    return { ...report, status: 'RESOLVED' as const };
+  }, transactionOptions);
+}
+
+export async function contactMatchedReporter(matchId: string, sender: UserProfile, message: string) {
+  const alert = await getPrisma().$transaction(async (tx) => {
+    await lockLostFound(tx);
+    const match = await getReporterMatch(tx, matchId, sender.id);
+    if (match.status === 'DISMISSED') throw Errors.conflict('This match was dismissed.');
+    const other = match.lostItem.reporterId === sender.id ? match.foundItem : match.lostItem;
+    return saveContactAlert(tx, sender, message, { key: 'matchId', id: match.id }, {
+      userId: other.reporterId,
+      eventType: 'LOST_FOUND_CONTACT',
+      title: `Message about ${other.title}`,
+      reason: 'A reporter contacted you about a Lost & Found match',
+    });
+  }, transactionOptions);
+  if (alert) publishUtilityAlerts([alert]);
+  return { sent: true, alreadySent: !alert };
 }

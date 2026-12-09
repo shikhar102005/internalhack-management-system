@@ -129,6 +129,30 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(screen.queryByRole('link', { name: /open in new tab/i })).not.toBeInTheDocument();
   });
 
+  it('slides the campus map sidebar closed and restores keyboard focus when it reopens', async () => {
+    render(
+      <MemoryRouter initialEntries={['/dashboard/navigation']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    const sidebar = screen.getByRole('complementary', { name: 'Dashboard menu' });
+    const frame = await screen.findByTitle('VIT Map - Vellore campus');
+    fireEvent.click(screen.getByRole('button', { name: 'Close dashboard menu' }));
+    expect(sidebar).toHaveAttribute('inert');
+
+    const opener = screen.getByRole('button', { name: 'Open dashboard menu' });
+    expect(opener).toHaveFocus();
+    fireEvent.click(opener);
+
+    const closer = screen.getByRole('button', { name: 'Close dashboard menu' });
+    expect(closer).toHaveFocus();
+    expect(sidebar).not.toHaveAttribute('inert');
+    fireEvent.keyDown(closer, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Open dashboard menu' })).toHaveFocus();
+    expect(screen.getByTitle('VIT Map - Vellore campus')).toBe(frame);
+  });
+
   it('redirects unauthenticated Alerts & Account visits directly to /login and shows Sign in button in sidebar', async () => {
     render(
       <MemoryRouter initialEntries={['/dashboard/notifications']}>

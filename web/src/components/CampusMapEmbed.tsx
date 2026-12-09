@@ -1,12 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Accessibility,
   Compass,
-  ExternalLink,
-  Layers,
-  Menu,
-  RefreshCw,
   Route,
   X,
 } from 'lucide-react';
@@ -20,35 +16,19 @@ import {
 import { CAMPUS_MAP_URL } from '../lib/constants.ts';
 
 interface CampusMapEmbedProps {
-  onOpenMobileMenu?: () => void;
-  showMenuTrigger?: boolean;
-  hideTopBar?: boolean;
-  drawerOpenExternal?: boolean;
-  iframeKeyExternal?: number;
+  menuToggle?: ReactNode;
   onMapUrlChange?: (url: string) => void;
-  onFrameLoad?: () => void;
 }
 
 /**
  * Full-bleed navigation workspace embedding the local self-hosted VIT campus map,
  * paired with an optional collapsible Indoor A* Assist drawer backed by Fastify APIs.
  */
-export function CampusMapEmbed({
-  onOpenMobileMenu,
-  showMenuTrigger = false,
-  hideTopBar = false,
-  drawerOpenExternal,
-  iframeKeyExternal,
-  onMapUrlChange,
-  onFrameLoad,
-}: CampusMapEmbedProps) {
+export function CampusMapEmbed({ menuToggle, onMapUrlChange }: CampusMapEmbedProps) {
   const [searchParams] = useSearchParams();
   const [mapUrl, setMapUrl] = useState<string>(CAMPUS_MAP_URL);
-  const [iframeKeyInternal, setIframeKey] = useState<number>(0);
   const [loaded, setLoaded] = useState<boolean>(false);
-  const [drawerOpenInternal, setDrawerOpen] = useState<boolean>(false);
-  const drawerOpen = drawerOpenExternal ?? drawerOpenInternal;
-  const iframeKey = iframeKeyExternal ?? iframeKeyInternal;
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
 
   // Indoor A* Assist state (optional drawer; never blocks the campus map viewport)
   const [buildings, setBuildings] = useState<BuildingRecord[]>([]);
@@ -167,70 +147,18 @@ export function CampusMapEmbed({
   })();
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#08080a]">
-      {!hideTopBar && (
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#272730] bg-[#08080a] px-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            {showMenuTrigger && (
-              <button
-                type="button"
-                onClick={onOpenMobileMenu}
-                aria-label="Open dashboard menu"
-                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[#3f3f4d] bg-[#0c0c0f] text-white transition-colors duration-150 hover:bg-[#17171f] lg:hidden"
-              >
-                <Menu className="h-4 w-4" />
-              </button>
-            )}
-            <div className="flex items-center gap-2">
-              <Compass className="h-4 w-4 shrink-0 text-[#4ca1fe]" aria-hidden="true" />
-              <span className="truncate text-sm font-semibold text-white">
-                VIT Vellore Campus Map
-              </span>
-            </div>
-          </div>
-
+    <div className="flex h-full min-h-0 flex-col bg-[#1a1714]">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#3d342b] bg-[#1a1714] px-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {menuToggle}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setDrawerOpen((prev) => !prev)}
-              aria-expanded={drawerOpen}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 ${
-                drawerOpen
-                  ? 'border-[#2b6be0] bg-[#0d1f3a] text-[#90c7ff]'
-                  : 'border-[#3f3f4d] bg-[#0c0c0f] text-white hover:bg-[#17171f]'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Indoor A* Assist</span>
-              <span className="sm:hidden">A*</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setLoaded(false);
-                setIframeKey((k) => k + 1);
-              }}
-              aria-label="Reload campus map"
-              title="Reload map"
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[#3f3f4d] bg-[#0c0c0f] text-[#d4d4dc] transition-colors duration-150 hover:bg-[#17171f] hover:text-white"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-
-            <a
-              href={mapUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[#2b6be0] px-2.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#235ac2]"
-            >
-              <span className="hidden sm:inline">Open in New Tab</span>
-              <span className="sm:hidden">New Tab</span>
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            </a>
+            <Compass className="h-4 w-4 shrink-0 text-[#d9772c]" aria-hidden="true" />
+            <span className="truncate text-sm font-semibold text-[#f3ece3]">
+              VIT Vellore Campus Map
+            </span>
           </div>
         </div>
-      )}
+      </div>
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {!loaded && (
@@ -249,16 +177,13 @@ export function CampusMapEmbed({
         )}
 
         <iframe
-          key={`${iframeKey}-${effectiveMapUrl}`}
+          key={effectiveMapUrl}
           src={effectiveMapUrl}
           title="VIT Map - Vellore campus"
           allow="geolocation; fullscreen; clipboard-write"
           loading="eager"
           referrerPolicy="no-referrer-when-downgrade"
-          onLoad={() => {
-            setLoaded(true);
-            onFrameLoad?.();
-          }}
+          onLoad={() => setLoaded(true)}
           className="h-full w-full border-0 bg-[#08080a]"
         />
 

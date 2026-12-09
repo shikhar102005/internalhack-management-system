@@ -177,14 +177,22 @@ function ConnectedDominoChain({ forceTrigger = false }: { forceTrigger?: boolean
   );
 }
 
-export function LateHourSection({ chainFromGreen = false }: { chainFromGreen?: boolean }) {
+export function LateHourSection({
+  review = false,
+  chainFromGreen = false,
+}: {
+  review?: boolean;
+  chainFromGreen?: boolean;
+}) {
   const [filename, setFilename] = useState('');
   const [error, setError] = useState('');
+  const [reviewPanel, setReviewPanel] = useState<'modules' | 'request'>('modules');
   const section = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (window.location.hash === '#late-hour-request') section.current?.scrollIntoView();
-  }, []);
+    if (review) section.current?.focus({ preventScroll: true });
+    else if (window.location.hash === '#late-hour-request') section.current?.scrollIntoView();
+  }, [review]);
 
   function selectFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -197,12 +205,20 @@ export function LateHourSection({ chainFromGreen = false }: { chainFromGreen?: b
   }
 
   return (
-    <section className="late-hour" id="late-hour-request" ref={section} tabIndex={-1} aria-labelledby="late-hour-heading">
-      <div className="late-stage">
+    <section className="late-hour" id="late-hour-request" ref={section} tabIndex={-1}
+      aria-labelledby={review ? undefined : 'late-hour-heading'} aria-label={review ? 'Campus dashboard sections' : undefined}>
+      {review && <header className="late-review-header">
+        <Link to="/">Home</Link>
+        <nav aria-label="Dashboard preview panels">
+          <button type="button" aria-pressed={reviewPanel === 'modules'} onClick={() => setReviewPanel('modules')}>Modules</button>
+          <button type="button" aria-pressed={reviewPanel === 'request'} onClick={() => setReviewPanel('request')}>Late Hour Request</button>
+        </nav>
+      </header>}
+      <div className={`late-stage${review ? ` late-review-${reviewPanel}` : ''}`}>
         <nav className="late-menu" aria-label="Dashboard sections">
           <div className="late-menu-links">
             {DASHBOARD_NAV_ITEMS.map(item => {
-              if (item.id === 'events') return (
+              if (item.id === 'events' && !review) return (
                 <a key="late-hour" href="#late-hour-request" aria-current="page"><Clock aria-hidden="true" />Late Hour Request</a>
               );
               const Icon = icons[item.id];

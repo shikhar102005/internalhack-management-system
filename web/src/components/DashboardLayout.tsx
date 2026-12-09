@@ -1,234 +1,159 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import {
-  BedDouble,
-  Bell,
-  BookOpen,
-  CalendarDays,
-  Car,
-  Compass,
-  LayoutGrid,
-  Menu,
-  PackageSearch,
-  UserCheck,
-  UtensilsCrossed,
-  WashingMachine,
-  X,
-} from 'lucide-react';
+import { BedDouble, Bell, BookOpen, CalendarDays, Car, Compass, LayoutGrid, LogOut, MapPin, Menu, PackageSearch, PanelLeftClose, UserCheck, UtensilsCrossed, WashingMachine } from 'lucide-react';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
-import { getStoredSession } from '../lib/api.ts';
+import { getStoredSession, saveStoredSession } from '../lib/api.ts';
+import { isDashboardPreview } from '../lib/dashboard-preview.ts';
 import { FluidGrid } from './landing/FluidGrid.tsx';
+import './dashboard.css';
 
-const NAV_ICONS: Record<string, typeof Compass> = {
-  navigation: Compass,
-  overview: LayoutGrid,
-  dining: UtensilsCrossed,
-  academics: BookOpen,
-  utilities: PackageSearch,
-  transport: Car,
-  events: CalendarDays,
-  services: WashingMachine,
-  hostel: BedDouble,
-  notifications: Bell,
+const navIcons = {
+  navigation: Compass, overview: LayoutGrid, dining: UtensilsCrossed, academics: BookOpen,
+  utilities: PackageSearch, transport: Car, events: CalendarDays, services: WashingMachine,
+  hostel: BedDouble, notifications: Bell,
 };
 
 interface DashboardLayoutProps {
-  children: ReactNode;
-  /** When true, allocates 100% remaining viewport height for full-bleed map embedding. */
+  children: ReactNode | ((menuToggle: ReactNode) => ReactNode);
   fullBleed?: boolean;
-  /** Optional page-specific buttons rendered inside the single uniform top bar. */
-  topBarActions?: ReactNode;
-  onMobileMenuController?: (openFn: () => void) => void;
 }
 
-export function DashboardLayout({
-  children,
-  fullBleed = false,
-  topBarActions,
-}: DashboardLayoutProps) {
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [session, setSession] = useState(() => getStoredSession());
+const drawerQuery = '(max-width: 1023px)';
+
+function subscribeToDrawerBreakpoint(listener: () => void) {
+  const media = window.matchMedia?.(drawerQuery);
+  media?.addEventListener('change', listener);
+  return () => media?.removeEventListener('change', listener);
+}
+
+function isDrawerViewport() {
+  return window.matchMedia?.(drawerQuery).matches ?? false;
+}
+
+export function DashboardLayout({ children, fullBleed = false }: DashboardLayoutProps) {
+  const [drawer, setDrawer] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [session, setSession] = useState(getStoredSession);
   const location = useLocation();
-  const isNavRoute =
-    location.pathname === '/dashboard/navigation' || location.pathname === '/navigation';
+  const compact = useSyncExternalStore(subscribeToDrawerBreakpoint, isDrawerViewport, () => false);
+  const open = compact ? drawer : sidebarOpen;
+  const modalOpen = compact && open;
+  const menuId = useId();
+  const openButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const focusTarget = useRef<'open' | 'close' | 'main' | null>(null);
+  const title = fullBleed ? 'Navigation' : DASHBOARD_NAV_ITEMS.find((item) => item.to === location.pathname)?.label ?? 'Dashboard';
+  const mainId = fullBleed ? 'vit-map-frame' : 'dashboard-main';
+  const preview = isDashboardPreview(location.search);
 
   useEffect(() => {
-    const syncAuth = () => setSession(getStoredSession());
-    window.addEventListener('vit-auth-changed', syncAuth);
-    window.addEventListener('storage', syncAuth);
+    const sync = () => setSession(getStoredSession());
+    window.addEventListener('vit-auth-changed', sync);
+    window.addEventListener('storage', sync);
     return () => {
-      window.removeEventListener('vit-auth-changed', syncAuth);
-      window.removeEventListener('storage', syncAuth);
+      window.removeEventListener('vit-auth-changed', sync);
+      window.removeEventListener('storage', sync);
     };
   }, []);
 
-  const currentNavLabel =
-    isNavRoute
-      ? 'Navigation'
-      : DASHBOARD_NAV_ITEMS.find((i) => i.to === location.pathname)?.label ?? 'Dashboard';
+  useLayoutEffect(() => {
+    const target = focusTarget.current;
+    focusTarget.current = null;
+    if (target) {
+      const element = target === 'open' ? openButton : target === 'close' ? closeButton : main;
+      element.current?.focus({ preventScroll: true });
+    }
+  }, [open, location.pathname]);
 
-  const sidebarContent = (
-    <div className="flex h-full flex-col border-r-2 border-[#272730] bg-[#08080a]">
-      <div className="flex h-14 items-center justify-between border-b-2 border-[#272730] px-4">
-        <Link
-          to="/"
-          className="flex cursor-pointer items-center gap-2.5 text-white transition-opacity hover:opacity-90"
-        >
-          <span className="flex h-8 w-8 items-center justify-center rounded border-2 border-white bg-[#2b6be0] text-white shadow-[0_2px_0_#172780]">
-            <Compass className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-display text-lg leading-none text-white">VITSY</span>
-            <span className="font-hand text-xs text-[#fdd633]">campus</span>
-          </div>
-        </Link>
-        <button
-          type="button"
-          onClick={() => setMobileOpen(false)}
-          aria-label="Close navigation menu"
-          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-[#3f3f4d] text-[#d4d4dc] lg:hidden"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+  function toggleMenu(nextOpen: boolean, focus: 'open' | 'close' | 'main') {
+    focusTarget.current = focus;
+    if (compact) setDrawer(nextOpen);
+    else setSidebarOpen(nextOpen);
+  }
 
-      <nav aria-label="Dashboard navigation" className="flex-1 space-y-1 overflow-y-auto p-3">
-        {DASHBOARD_NAV_ITEMS.map((item) => {
-          const Icon = NAV_ICONS[item.id] ?? LayoutGrid;
-          const isNavigationItem = item.id === 'navigation';
-          const isHostelItem = item.id === 'hostel';
-          return (
-            <NavLink
-              key={item.id}
-              to={item.to}
-              end={item.to === '/dashboard'}
-              onClick={() => setMobileOpen(false)}
-              className={({ isActive }) => {
-                const active = isActive || (isNavigationItem && isNavRoute);
-                if (active) {
-                  return 'vitsy-btn flex cursor-pointer items-center justify-between rounded border-2 border-white bg-white px-3 py-2 text-sm font-bold text-black';
-                }
-                return 'vitsy-btn flex cursor-pointer items-center justify-between rounded border border-transparent px-3 py-2 text-sm font-medium text-[#d4d4dc] hover:border-[#272730] hover:bg-[#121218] hover:text-white';
-              }}
-            >
-              {({ isActive }) => {
-                const active = isActive || (isNavigationItem && isNavRoute);
-                return (
-                  <span className="flex items-center gap-2.5">
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${
-                        active
-                          ? 'text-[#2b6be0]'
-                          : isHostelItem
-                            ? 'text-[#55d89a]'
-                            : ''
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>{item.label}</span>
-                  </span>
-                );
-              }}
-            </NavLink>
-          );
-        })}
-      </nav>
+  function followMenuLink() {
+    if (modalOpen) toggleMenu(false, 'main');
+  }
 
-      {/* Person sign-in button: visible ONLY when NOT signed in */}
-      {!session && (
-        <div className="border-t-2 border-[#272730] p-3">
-          <Link
-            to="/login"
-            onClick={() => setMobileOpen(false)}
-            aria-label="Sign in"
-            className="vitsy-btn flex cursor-pointer items-center gap-2 rounded border border-[#2b6be0]/60 bg-[#0d1f3a] px-3 py-2 text-xs font-semibold text-white hover:bg-[#142d54]"
-          >
-            <UserCheck className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
-            <span>Sign in</span>
-          </Link>
-        </div>
-      )}
-    </div>
+  function handleMenuKeys(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      toggleMenu(false, 'open');
+      return;
+    }
+    if (!modalOpen || event.key !== 'Tab') return;
+    const controls = event.currentTarget.querySelectorAll<HTMLElement>('a[href], button:not([disabled])');
+    const edge = event.shiftKey ? controls[0] : controls[controls.length - 1];
+    if (document.activeElement === edge) {
+      event.preventDefault();
+      (event.shiftKey ? controls[controls.length - 1] : controls[0])?.focus();
+    }
+  }
+
+  const menuToggle = (
+    <button ref={openButton} className="dash-icon-button dash-menu-trigger" type="button" aria-label="Open dashboard menu"
+      aria-controls={menuId} aria-expanded={open} onClick={() => toggleMenu(true, 'close')}><Menu aria-hidden="true" /></button>
   );
 
   return (
-    <div
-      className={`relative isolate flex bg-black text-white ${
-        fullBleed ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
-      }`}
-    >
-      <FluidGrid variant="dashboard" />
-
-      <a
-        href="#dashboard-main"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2 focus:text-xs focus:font-bold focus:text-black"
-      >
-        Skip to main content
-      </a>
-
-      {/* Desktop sidebar rail */}
-      <aside className="relative z-10 hidden w-60 shrink-0 lg:block">{sidebarContent}</aside>
-
-      {/* Mobile slide-over drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
-            onClick={() => setMobileOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="vitsy-enter relative z-10 h-full w-64 max-w-[80vw]">{sidebarContent}</aside>
-        </div>
-      )}
-
-      {/* Main workspace column with ONE uniform top bar on every page */}
-      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b-2 border-[#272730] bg-black/90 px-4 backdrop-blur-sm sm:px-6">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMobileOpen(true)}
-              aria-label="Open dashboard menu"
-              className="vitsy-btn inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded border border-[#3f3f4d] bg-[#0c0c0f] text-white lg:hidden"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-            <span className="vitsy-live-dot" aria-hidden="true" title="Live Campus Hub" />
-            <Link
-              to="/"
-              className="font-hand text-base text-[#fdd633] transition-opacity hover:opacity-85"
-            >
-              Home
+    <div className={`dashboard-shell${fullBleed ? ' dashboard-map' : ''}${open ? ' dash-menu-open' : ''}`}>
+      {!fullBleed && <FluidGrid />}
+      <a href={'#' + mainId} className="dash-skip" inert={modalOpen}>Skip to {fullBleed ? 'campus map' : 'main content'}</a>
+      <button className="dash-scrim" type="button" aria-label="Dismiss dashboard menu" tabIndex={-1} inert={!modalOpen}
+        onClick={() => toggleMenu(false, 'open')} />
+      <div className="dash-rail-frame">
+        <aside id={menuId} className="dash-rail" inert={!open} role={modalOpen ? 'dialog' : undefined}
+          aria-label="Dashboard menu" aria-modal={modalOpen || undefined} onKeyDown={handleMenuKeys}>
+          <div className="dash-brand-row">
+            <Link className="dash-brand" to="/" onClick={followMenuLink}>
+              <Compass aria-hidden="true" /><span>VITSY</span>
             </Link>
-            <span className="text-[#3f3f4d]" aria-hidden="true">
-              /
-            </span>
-            <span className="font-anton text-base tracking-wide text-white">
-              {currentNavLabel}
-            </span>
+            <button ref={closeButton} type="button" className="dash-icon-button" aria-label="Close dashboard menu"
+              aria-controls={menuId} aria-expanded={open} onClick={() => toggleMenu(false, 'open')}><PanelLeftClose aria-hidden="true" /></button>
           </div>
-
-          {topBarActions ? (
-            <div className="flex items-center gap-2">{topBarActions}</div>
-          ) : null}
-        </header>
-
-        <main
-          id="dashboard-main"
-          key={location.pathname}
-          className={
-            fullBleed
-              ? 'min-h-0 flex-1 overflow-hidden'
-              : 'vitsy-enter mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6'
-          }
-        >
-          {fullBleed ? (
-            <div className="h-full">
-              {typeof children === 'function' ? null : children}
+          <nav className="dash-navigation" aria-label="Dashboard modules">
+            {DASHBOARD_NAV_ITEMS.map((item) => {
+              const Icon = navIcons[item.id as keyof typeof navIcons] ?? LayoutGrid;
+              return (
+                <NavLink key={item.id} to={item.to} end={item.id === 'overview'}
+                  className={({ isActive }) => (isActive || (fullBleed && item.id === 'navigation')) ? 'dash-nav-current' : undefined}
+                  onClick={followMenuLink}>
+                  <Icon aria-hidden="true" /><span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+          <div className="dash-rail-art" aria-hidden="true">
+            <div className="dash-rail-map"><span /><span /><div className="dash-rail-route"><MapPin /></div></div>
+          </div>
+          {(session || !preview) && <div className="dash-rail-footer">
+            {session ? (
+              <>
+                <span className="dash-account" title={session.user.fullName}>{session.user.fullName}</span>
+                <button type="button" className="dash-icon-button" aria-label="Sign out" onClick={() => saveStoredSession(null)}><LogOut aria-hidden="true" /></button>
+              </>
+            ) : <Link to="/login" onClick={followMenuLink}><UserCheck aria-hidden="true" /> Sign in</Link>}
+          </div>}
+        </aside>
+      </div>
+      <div className="dash-column" inert={modalOpen}>
+        {!fullBleed && (
+          <header className="dash-topbar">
+            <div className="dash-topbar-left">
+              {!open && menuToggle}
+              <Link className="dash-home" to="/">Home</Link>
+              <span aria-hidden="true" className="dash-divider">/</span>
+              <span className="dash-current">{title}</span>
             </div>
-          ) : (
-            children
-          )}
+            <div className="dash-topbar-action">
+              {preview && <span className="dash-preview-label">Preview data</span>}
+              <Link to="/dashboard/navigation" className="dash-button dash-map-link"><Compass aria-hidden="true" /> Navigation</Link>
+            </div>
+          </header>
+        )}
+        <main ref={main} id={mainId} className={fullBleed ? 'dash-map-main' : 'dash-content'} tabIndex={-1}>
+          {typeof children === 'function' ? children(open ? null : menuToggle) : children}
         </main>
       </div>
     </div>

@@ -3,15 +3,17 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
-import { createRequireAuth } from '../../plugins/auth.js';
+import { createOptionalAuth, createRequireAuth } from '../../plugins/auth.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
-import { detectFreeSlots } from './free-slots.js';
+import { isStoredNote, noteFileUrl, redirectToStoredNote, verifyNoteUpload } from './notes-storage.js';
+import { registerTimetableRoutes } from './timetable.routes.js';
 
 /**
  * Registers Module 4 (Academics: Multi-Faculty Notes, Study Groups, Timetable Free Slots) routes.
  */
 export async function registerAcademicsRoutes(app: FastifyInstance): Promise<void> {
   const requireAuth = createRequireAuth();
+  const optionalAuth = createOptionalAuth();
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
   typed.route({
@@ -44,18 +46,21 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
   typed.route({
     method: 'GET',
     url: '/api/v1/academics/notes',
+    preHandler: [optionalAuth],
     schema: {
       tags: ['Academics'],
       summary: 'Browse multi-faculty shared notes for courses',
       security: [],
       querystring: z.object({
-        courseCode: z.string().optional(),
-        facultyName: z.string().optional(),
-        q: z.string().optional(),
+        courseCode: z.string().trim().max(30).optional(),
+        facultyName: z.string().trim().max(120).optional(),
+        q: z.string().trim().max(160).optional(),
       }),
     },
-    handler: async (request) => {
+    handler: async (request, reply) => {
       const prisma = getPrisma();
+      const userId = request.currentUser?.id;
+      reply.header('Cache-Control', 'private, no-store');
       const notes = await prisma.sharedNote.findMany({
         where: {
           ...(request.query.courseCode
@@ -65,16 +70,24 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
             ? { facultyName: { contains: request.query.facultyName, mode: 'insensitive' } }
             : {}),
           ...(request.query.q
-            ? { title: { contains: request.query.q, mode: 'insensitive' } }
+            ? { OR: [
+                { title: { contains: request.query.q, mode: 'insensitive' } },
+                { moduleTag: { contains: request.query.q, mode: 'insensitive' } },
+              ] }
             : {}),
         },
         include: {
           course: true,
           uploader: { select: { id: true, fullName: true } },
+          votes: userId ? { where: { userId }, select: { userId: true }, take: 1 } : false,
         },
         orderBy: [{ upvoteCount: 'desc' }, { createdAt: 'desc' }],
       });
-      return { notes };
+      return {
+        notes: notes.map(({ votes, ...note }) => ({
+          ...note, fileUrl: noteFileUrl(note), upvoted: Boolean(votes?.length),
+        })),
+      };
     },
   });
 
@@ -86,17 +99,24 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
       tags: ['Academics'],
       summary: 'Upload shared notes tagged by course and faculty',
       body: z.object({
-        courseCode: z.string().min(3),
-        courseTitle: z.string().min(2).optional(),
-        facultyName: z.string().min(2),
-        title: z.string().min(3).max(160),
-        moduleTag: z.string().max(40).optional(),
-        fileUrl: z.string().url(),
+        courseCode: z.string().trim().min(3).max(30),
+        courseTitle: z.string().trim().min(2).max(160).optional(),
+        facultyName: z.string().trim().min(2).max(120),
+        title: z.string().trim().min(3).max(160),
+        moduleTag: z.string().trim().max(40).optional(),
+        fileUrl: z.url({ protocol: /^https?$/ }).optional(),
+        filePath: z.string().max(500).optional(),
+      }).refine((body) => Boolean(body.fileUrl) !== Boolean(body.filePath), {
+        message: 'Provide either a notes PDF or a link.',
       }),
     },
     handler: async (request, reply) => {
       const prisma = getPrisma();
+      const user = request.currentUser!;
       const code = request.body.courseCode.trim().toUpperCase();
+      const fileUrl = request.body.filePath
+        ? await verifyNoteUpload(user.id, request.body.filePath)
+        : request.body.fileUrl!;
 
       const course = await prisma.course.upsert({
         where: { code },
@@ -106,39 +126,60 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
 
       const note = await prisma.sharedNote.create({
         data: {
-          uploaderId: request.currentUser!.id,
+          uploaderId: user.id,
           courseId: course.id,
           facultyName: request.body.facultyName,
           title: request.body.title,
           moduleTag: request.body.moduleTag,
-          fileUrl: request.body.fileUrl,
+          fileUrl,
         },
         include: { course: true },
       });
 
       // Notify enrolled students of new notes in their course (Tier 1 requirement)
-      const enrolledSlots = await prisma.timetableSlot.findMany({
-        where: { courseId: course.id, userId: { not: request.currentUser!.id } },
-        select: { userId: true },
-        distinct: ['userId'],
-      });
-
-      await Promise.all(
-        enrolledSlots.map((slot) =>
-          dispatchNotification({
-            userId: slot.userId,
-            module: 'ACADEMICS',
-            eventType: 'NOTE_UPLOADED',
-            title: `New ${course.code} notes (${request.body.facultyName})`,
-            body: `${request.currentUser!.fullName} shared "${request.body.title}".`,
-            contextIds: { courseId: course.id },
-            payload: { noteId: note.id, courseCode: course.code },
-          })
-        )
-      );
+      try {
+        const enrolledSlots = await prisma.timetableSlot.findMany({
+          where: { courseId: course.id, userId: { not: user.id } },
+          select: { userId: true },
+          distinct: ['userId'],
+        });
+        const alerts = await Promise.allSettled(enrolledSlots.map((slot) => dispatchNotification({
+          userId: slot.userId,
+          module: 'ACADEMICS',
+          eventType: 'NOTE_UPLOADED',
+          title: `New ${course.code} notes (${note.facultyName})`,
+          body: `${user.fullName} shared "${note.title}".`,
+          contextIds: { courseId: course.id },
+          payload: { noteId: note.id, courseCode: course.code },
+        })));
+        const failures = alerts.filter((result) => result.status === 'rejected').length;
+        if (failures) request.log.warn({ noteId: note.id, failures }, 'Some note alerts could not be sent');
+      } catch (error) {
+        request.log.error({ err: error, noteId: note.id }, 'Could not find recipients for note alerts');
+      }
 
       reply.code(201);
-      return { note };
+      return { note: { ...note, fileUrl: noteFileUrl(note), upvoted: false } };
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/academics/notes/:id/file',
+    schema: {
+      tags: ['Academics'],
+      summary: 'Open a shared notes PDF',
+      security: [],
+      params: z.object({ id: z.string().uuid() }),
+    },
+    handler: async (request, reply) => {
+      const note = await getPrisma().sharedNote.findUnique({
+        where: { id: request.params.id },
+        select: { fileUrl: true },
+      });
+      if (!note || !isStoredNote(note.fileUrl)) throw Errors.notFound('Shared PDF');
+      reply.header('Cache-Control', 'no-store');
+      return reply.redirect(await redirectToStoredNote(note.fileUrl));
     },
   });
 
@@ -148,36 +189,33 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
     preHandler: [requireAuth],
     schema: {
       tags: ['Academics'],
-      summary: 'Toggle upvote on a shared note',
+      summary: 'Set or toggle the current student’s upvote on a shared note',
       params: z.object({ id: z.string().uuid() }),
+      body: z.object({ upvoted: z.boolean().optional() }).nullish(),
     },
     handler: async (request) => {
       const prisma = getPrisma();
       const noteId = request.params.id;
       const userId = request.currentUser!.id;
 
-      const note = await prisma.sharedNote.findUnique({ where: { id: noteId } });
-      if (!note) throw Errors.notFound('Shared note');
-
       const result = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM shared_notes WHERE id = ${noteId}::uuid FOR UPDATE`;
+        const note = await tx.sharedNote.findUnique({ where: { id: noteId } });
+        if (!note) throw Errors.notFound('Shared note');
         const existingVote = await tx.noteVote.findUnique({
           where: { noteId_userId: { noteId, userId } },
         });
-        if (existingVote) {
-          await tx.noteVote.delete({ where: { noteId_userId: { noteId, userId } } });
-          const updated = await tx.sharedNote.update({
-            where: { id: noteId },
-            data: { upvoteCount: { decrement: 1 } },
-          });
-          return { upvoted: false, upvoteCount: updated.upvoteCount };
-        }
-        await tx.noteVote.create({ data: { noteId, userId } });
+        const upvoted = request.body?.upvoted ?? !existingVote;
+        if (upvoted === Boolean(existingVote)) return { upvoted, upvoteCount: note.upvoteCount };
+
+        if (upvoted) await tx.noteVote.create({ data: { noteId, userId } });
+        else await tx.noteVote.delete({ where: { noteId_userId: { noteId, userId } } });
         const updated = await tx.sharedNote.update({
           where: { id: noteId },
-          data: { upvoteCount: { increment: 1 } },
+          data: { upvoteCount: upvoted ? { increment: 1 } : { decrement: 1 } },
         });
-        return { upvoted: true, upvoteCount: updated.upvoteCount };
-      });
+        return { upvoted, upvoteCount: updated.upvoteCount };
+      }, { isolationLevel: 'ReadCommitted' });
 
       return result;
     },
@@ -187,14 +225,17 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
   typed.route({
     method: 'GET',
     url: '/api/v1/academics/study-groups',
+    preHandler: [optionalAuth],
     schema: {
       tags: ['Academics'],
       summary: 'Find course-based study groups',
       security: [],
-      querystring: z.object({ courseCode: z.string().optional() }),
+      querystring: z.object({ courseCode: z.string().trim().max(30).optional() }),
     },
-    handler: async (request) => {
+    handler: async (request, reply) => {
       const prisma = getPrisma();
+      const userId = request.currentUser?.id;
+      reply.header('Cache-Control', 'private, no-store');
       const groups = await prisma.studyGroup.findMany({
         where: request.query.courseCode
           ? { course: { code: request.query.courseCode.toUpperCase() } }
@@ -203,10 +244,13 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
           course: true,
           creator: { select: { id: true, fullName: true } },
           _count: { select: { members: true } },
+          members: userId ? { where: { userId }, select: { userId: true }, take: 1 } : false,
         },
         orderBy: { createdAt: 'desc' },
       });
-      return { groups };
+      return {
+        groups: groups.map(({ members, ...group }) => ({ ...group, hasJoined: Boolean(members?.length) })),
+      };
     },
   });
 
@@ -218,14 +262,20 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
       tags: ['Academics'],
       summary: 'Create a course study group',
       body: z.object({
-        courseCode: z.string().min(3),
-        name: z.string().min(3).max(120),
-        description: z.string().min(5).max(500),
+        courseCode: z.string().trim().min(3).max(30),
+        name: z.string().trim().min(3).max(120),
+        description: z.string().trim().min(5).max(500),
         dayOfWeek: z.number().int().min(1).max(6).optional(),
         startMinute: z.number().int().min(360).max(1380).optional(),
         endMinute: z.number().int().min(360).max(1380).optional(),
-        location: z.string().max(120).optional(),
+        location: z.string().trim().max(120).optional(),
         maxMembers: z.number().int().min(2).max(50).default(10),
+      }).refine(({ dayOfWeek, startMinute, endMinute }) => {
+        if (dayOfWeek === undefined && startMinute === undefined && endMinute === undefined) return true;
+        return dayOfWeek !== undefined && startMinute !== undefined && endMinute !== undefined && endMinute > startMinute;
+      }, {
+        path: ['endMinute'],
+        message: 'Choose a day and an end time after the start time, or leave the schedule blank.',
       }),
     },
     handler: async (request, reply) => {
@@ -271,90 +321,26 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
     },
     handler: async (request) => {
       const prisma = getPrisma();
-      const group = await prisma.studyGroup.findUnique({
-        where: { id: request.params.id },
-        include: { _count: { select: { members: true } } },
-      });
-      if (!group) throw Errors.notFound('Study group');
-      if (group._count.members >= group.maxMembers) {
-        throw Errors.conflict('Study group has reached maximum capacity.');
-      }
-
-      await prisma.studyGroupMember.upsert({
-        where: { groupId_userId: { groupId: group.id, userId: request.currentUser!.id } },
-        update: {},
-        create: { groupId: group.id, userId: request.currentUser!.id },
-      });
-
-      return { joined: true, groupId: group.id };
-    },
-  });
-
-  // Timetable & Free-Slot Productivity Tool
-  typed.route({
-    method: 'GET',
-    url: '/api/v1/academics/timetable/free-slots',
-    preHandler: [requireAuth],
-    schema: {
-      tags: ['Academics'],
-      summary: 'Detect free timetable windows and recommend matching study groups and campus spaces',
-      querystring: z.object({
-        dayOfWeek: z.coerce.number().int().min(1).max(6).optional(),
-        minDurationMinutes: z.coerce.number().int().min(15).max(300).default(40),
-      }),
-    },
-    handler: async (request) => {
-      const prisma = getPrisma();
+      const { id: groupId } = request.params;
       const userId = request.currentUser!.id;
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM study_groups WHERE id = ${groupId}::uuid FOR UPDATE`;
+        const group = await tx.studyGroup.findUnique({
+          where: { id: groupId },
+          include: { _count: { select: { members: true } } },
+        });
+        if (!group) throw Errors.notFound('Study group');
+        const existing = await tx.studyGroupMember.findUnique({ where: { groupId_userId: { groupId, userId } } });
+        if (existing) return;
+        if (group._count.members >= group.maxMembers) {
+          throw Errors.conflict('Study group has reached maximum capacity.');
+        }
+        await tx.studyGroupMember.create({ data: { groupId, userId } });
+      }, { isolationLevel: 'ReadCommitted' });
 
-      const slots = await prisma.timetableSlot.findMany({
-        where: {
-          userId,
-          ...(request.query.dayOfWeek !== undefined ? { dayOfWeek: request.query.dayOfWeek } : {}),
-        },
-        include: { course: true },
-        orderBy: [{ dayOfWeek: 'asc' }, { startMinute: 'asc' }],
-      });
-
-      const days = request.query.dayOfWeek ? [request.query.dayOfWeek] : [1, 2, 3, 4, 5];
-      const freeSlots = detectFreeSlots(slots, {
-        days,
-        minDurationMinutes: request.query.minDurationMinutes,
-      });
-
-      const enrolledCourseIds = Array.from(new Set(slots.map((s) => s.courseId)));
-      const [matchingGroups, openFacilities] = await Promise.all([
-        prisma.studyGroup.findMany({
-          where: enrolledCourseIds.length > 0 ? { courseId: { in: enrolledCourseIds } } : undefined,
-          include: { course: true },
-          take: 10,
-        }),
-        prisma.campusFacility.findMany({
-          where: { isAvailable: true, category: { in: ['LIBRARY', 'CAFE', 'SPORTS_COURT'] } },
-          take: 6,
-        }),
-      ]);
-
-      const recommendations = freeSlots.map((free) => {
-        const overlappingGroups = matchingGroups.filter(
-          (g) =>
-            g.dayOfWeek === free.dayOfWeek &&
-            g.startMinute !== null &&
-            g.endMinute !== null &&
-            g.startMinute >= free.startMinute &&
-            g.endMinute <= free.endMinute
-        );
-        return {
-          ...free,
-          suggestedStudyGroups: overlappingGroups,
-          suggestedFacilities: openFacilities.slice(0, 3),
-        };
-      });
-
-      return {
-        occupiedSlots: slots,
-        freeSlots: recommendations,
-      };
+      return { joined: true, groupId };
     },
   });
+
+  registerTimetableRoutes(app, requireAuth);
 }

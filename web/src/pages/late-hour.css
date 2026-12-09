@@ -17,13 +17,11 @@
 }
 .late-menu::after {
   content: ''; position: absolute; inset: 2.5% 5%; pointer-events: none;
-  background-image:
-    repeating-linear-gradient(-45deg, transparent 0 4px, rgba(0,0,0,0.4) 4px 5.5px, transparent 5.5px 10px),
-    repeating-linear-gradient(-45deg, transparent 0 4px, rgba(0,0,0,0.4) 4px 5.5px, transparent 5.5px 10px);
+  background-image: var(--tri-hatch-tl), var(--tri-hatch-br);
   background-size: 16% 14%, 16% 14%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
-  opacity: 0.45;
+  opacity: 0.55;
 }
 .late-menu-links {
   position: absolute; inset: 7.8% 16.89% auto 8.19%; display: grid; gap: .58cqw;
@@ -42,9 +40,7 @@
 }
 .late-request h2, .late-upload, .late-details {
   background-color: var(--request-blue);
-  background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3.5px, rgba(0,0,0,0.22) 3.5px 5px, transparent 5px 9.5px),
-    repeating-linear-gradient(-45deg, transparent 0 3.5px, rgba(0,0,0,0.22) 3.5px 5px, transparent 5px 9.5px);
+  background-image: var(--tri-hatch-tl), var(--tri-hatch-br);
   background-size: 14% 26%, 14% 26%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
@@ -116,10 +112,8 @@
 .orange-tile {
   position: absolute; inset: 0 0 0 auto; width: 100%; pointer-events: none;
   background-color: var(--tile-edge, #fb6600);
-  background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px),
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px);
-  background-size: 52% 28%, 52% 28%;
+  background-image: var(--tri-hatch-tl), var(--tri-hatch-br);
+  background-size: 65% 32%, 65% 32%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
   clip-path: polygon(100% 0, 100% 100%, 100% 100%, 0 100%, 0 0, 100% 0);

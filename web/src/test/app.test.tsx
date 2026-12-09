@@ -170,15 +170,15 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(await screen.findByRole('link', { name: /^sign in$/i })).toHaveAttribute('href', '/login');
   });
 
-  it('includes a Hostel button in the dashboard that opens Hostel Cleaning & Maintenance', async () => {
+  it('includes Hostel in the dashboard sidebar and opens Hostel Cleaning & Maintenance', async () => {
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AppRoutes />
       </MemoryRouter>
     );
 
-    const hostelBtn = await screen.findByRole('link', { name: /hostel desk/i });
-    fireEvent.click(hostelBtn);
+    const hostelLink = await screen.findByRole('link', { name: /^hostel$/i });
+    fireEvent.click(hostelLink);
 
     expect(
       await screen.findByRole('heading', { name: /hostel cleaning & maintenance/i })

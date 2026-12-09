@@ -48,6 +48,19 @@
 
 .brand-panel, .status-panel { position: absolute; container-type: inline-size; }
 .brand-panel { left: 6.8056%; top: 23.333%; width: 36.389%; aspect-ratio: 524 / 424; }
+.brand-shape {
+  filter: drop-shadow(1.5px 0 0 #000) drop-shadow(-1.5px 0 0 #000) drop-shadow(0 1.5px 0 #000) drop-shadow(0 -1.5px 0 #000);
+}
+.brand-panel::after, .status-panel::after {
+  content: ''; position: absolute; inset: 7% 6%; pointer-events: none;
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 4px, rgba(0,0,0,0.45) 4px 5.5px, transparent 5.5px 10px),
+    repeating-linear-gradient(-45deg, transparent 0 4px, rgba(0,0,0,0.45) 4px 5.5px, transparent 5.5px 10px);
+  background-size: 16% 18%, 16% 18%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
+  opacity: 0.48;
+}
 .brand-panel h1, .brand-panel p { position: absolute; margin: 0; white-space: nowrap; }
 .brand-panel h1 { top: 17.45%; left: 19.85%; font: 400 24.427cqw/1.51 'Anton SC', sans-serif; }
 .brand-panel p { top: 53.30%; left: 10.31%; font: 400 15.267cqw/1.2 'Delicious Handrawn', cursive; }
@@ -105,12 +118,20 @@
 .landing-map > a:first-child { top: 11.89%; }
 .launch-map {
   display: grid; place-items: center; top: 48.77%; width: 92.13%; height: 41.80%;
-  background: #2b6be0; color: white; font-size: 4.096cqw;
+  background-color: #2b6be0;
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.28) 3px 4.5px, transparent 4.5px 9px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.28) 3px 4.5px, transparent 4.5px 9px);
+  background-size: 18% 45%, 18% 45%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
+  border: 2px solid #000;
+  color: white; font-size: 4.096cqw;
 }
-.launch-map:hover { background: #235ac2; }
+.launch-map:hover { background-color: #235ac2; }
 .live-row {
   display: flex; align-items: center; gap: 2cqw; padding-inline: 1.54cqw 3cqw;
-  background: white; height: 9.93%;
+  background: white; height: 9.93%; border: 1.5px solid #000;
 }
 .live-row > span { flex: none; }
 .live-row small { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 2.25cqw/1.3 var(--font-sans); }
@@ -124,19 +145,33 @@
 .domino {
   position: absolute; appearance: none; background: none; padding: 0; border: 0;
   cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  filter: drop-shadow(1.5px 0 0 #000) drop-shadow(-1.5px 0 0 #000) drop-shadow(0 1.5px 0 #000) drop-shadow(0 -1.5px 0 #000);
 }
 .green .domino { left: calc(var(--i) * 9.79%); width: 4.96%; height: 100%; z-index: calc(10 - var(--i)); }
 .yellow .domino { top: calc(var(--i) * 19.186%); width: 87.8%; height: 9.799%; z-index: calc(5 - var(--i)); }
 
-/* Both faces share one outline, including where adjacent fallen tiles overlap. */
+/* Both faces share one outline + pencil corner hatch strokes, matching the hand-drawn sketch. */
 .yellow-tile {
   position: absolute; inset: 0 0 auto; height: 100%; pointer-events: none;
-  background: var(--tile-edge, #fdd633);
+  background-color: var(--tile-edge, #fdd633);
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.82) 3px 4.5px, transparent 4.5px 8.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.82) 3px 4.5px, transparent 4.5px 8.5px);
+  background-size: 38% 45%, 38% 45%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
   clip-path: polygon(0 0, 100% 0, 100% 0, 100% 100%, 0 100%, 0 0);
   transition: height var(--fall), clip-path var(--fall);
 }
 .yellow-tile::before {
-  content: ''; display: block; width: 100%; height: 0; background: var(--tile-face, #ffe98b);
+  content: ''; display: block; width: 100%; height: 0;
+  background-color: var(--tile-face, #ffe98b);
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.75) 3px 4.5px, transparent 4.5px 8.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.75) 3px 4.5px, transparent 4.5px 8.5px);
+  background-size: 38% 36%, 38% 36%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
   transition: height var(--fall);
 }
 .domino[data-fallen=true] .yellow-tile {
@@ -145,20 +180,34 @@
 }
 .domino[data-fallen=true] .yellow-tile::before { height: 81.63%; }
 
-.domino-upright, .domino-fallen {
-  position: absolute; top: 0; left: 0; display: block; pointer-events: none;
-  transform-origin: left center;
-  transition: transform var(--fall), opacity 260ms ease;
+.green-tile {
+  position: absolute; inset: 0 auto 0 0; width: 100%; pointer-events: none;
+  background-color: var(--tile-edge, #55d89a);
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px);
+  background-size: 52% 28%, 52% 28%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 100%, 0 0);
+  transition: width var(--fall), clip-path var(--fall);
 }
-.domino-upright { inset: 0; background: #55d89a; }
-.green .domino-fallen {
-  display: flex; width: 218%; height: 100%; opacity: 0;
-  transform: scaleX(.25) skewY(-5deg);
+.green-tile::before {
+  content: ''; position: absolute; top: 0; left: 0; height: 100%; width: 0;
+  background-color: var(--tile-face, #9af0c8);
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.78) 3px 4.5px, transparent 4.5px 8.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.78) 3px 4.5px, transparent 4.5px 8.5px);
+  background-size: 40% 30%, 40% 30%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
+  transition: width var(--fall);
 }
-.green .domino-fallen img:first-child { width: 81.63%; }
-.green .domino-fallen img:last-child { width: 18.37%; }
-.green .domino[data-fallen=true] .domino-upright { opacity: 0; transform: translateX(60%) scaleX(.45) skewY(-9deg); }
-.green .domino[data-fallen=true] .domino-fallen { opacity: 1; transform: none; }
+.green .domino[data-fallen=true] .green-tile {
+  width: 218%;
+  clip-path: polygon(0 9.46%, 0 85.14%, 81.63% 100%, 100% 90.74%, 100% 6.02%, 81.63% 0);
+}
+.green .domino[data-fallen=true] .green-tile::before { width: 81.63%; }
 @media (max-width: 720px) {
   .landing-grid { width: max(100%, 115svh); }
   .landing-map .launch-map { font-size: max(3.8cqw, 11px); }

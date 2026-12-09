@@ -16,55 +16,112 @@ const icons: Record<string, LucideIcon> = {
 const fields = ['Faculty', 'Venue Type', 'Work Related to', 'Brief Detail'];
 const schedule = ['From Date', 'To Date', 'From Time', 'To Time'];
 
-function ScrollDominoes() {
+function lerpHex(a: string, b: string, t: number): string {
+  const pa = [parseInt(a.slice(1, 3), 16), parseInt(a.slice(3, 5), 16), parseInt(a.slice(5, 7), 16)];
+  const pb = [parseInt(b.slice(1, 3), 16), parseInt(b.slice(3, 5), 16), parseInt(b.slice(5, 7), 16)];
+  const rgb = pa.map((v, i) => Math.round(v + (pb[i] - v) * t));
+  return `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function ScrollDominoes({
+  forceTrigger = false,
+  onComplete,
+}: {
+  forceTrigger?: boolean;
+  onComplete?: () => void;
+}) {
   const run = useRef<HTMLDivElement>(null);
   const [fallen, setFallen] = useState(0);
   const count = 10;
+  const completedRef = useRef(false);
+  const targetRef = useRef(0);
+  const shownRef = useRef(0);
+  const timerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     const el = run.current;
     if (!el) return;
-    let target = 0, shown = 0;
-    let timer: number | undefined;
     const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 
     function advance() {
-      timer = undefined;
-      if (shown >= target) return;
-      shown = motion?.matches ? target : shown + 1;
-      setFallen(shown);
-      timer = window.setTimeout(advance, 86);
+      timerRef.current = undefined;
+      if (shownRef.current >= targetRef.current) return;
+      shownRef.current = motion?.matches ? targetRef.current : shownRef.current + 1;
+      setFallen(shownRef.current);
+      if (shownRef.current >= count && !completedRef.current) {
+        completedRef.current = true;
+        onComplete?.();
+      }
+      timerRef.current = window.setTimeout(advance, 86);
     }
+
     const measure = () => {
       const { top, height } = el.getBoundingClientRect();
-      const spacing = height * 66.59 / 674;
+      const spacing = (height * 66.59) / 674;
       if (!spacing) return;
       const visible = Math.floor((window.innerHeight * 0.89 - top) / spacing) + 1;
-      target = Math.max(target, Math.min(count, visible));
-      if (timer === undefined) advance();
+      targetRef.current = Math.max(targetRef.current, Math.min(count, visible));
+      if (timerRef.current === undefined) advance();
     };
+
     measure();
     window.addEventListener('scroll', measure, { passive: true });
     window.addEventListener('resize', measure);
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(timerRef.current);
       window.removeEventListener('scroll', measure);
       window.removeEventListener('resize', measure);
     };
-  }, []);
+  }, [onComplete]);
 
-  return <div ref={run} className="domino-run pink" aria-hidden="true">
-    {Array.from({ length: count }, (_, index) => (
-      <span key={index} className="domino" data-fallen={index < fallen} style={{ '--i': index } as CSSProperties}>
-        <span className="yellow-tile" />
-      </span>
-    ))}
-  </div>;
+  useEffect(() => {
+    if (!forceTrigger) return;
+    targetRef.current = count;
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    function step() {
+      timerRef.current = undefined;
+      if (shownRef.current >= targetRef.current) return;
+      shownRef.current = motion?.matches ? targetRef.current : shownRef.current + 1;
+      setFallen(shownRef.current);
+      if (shownRef.current >= count && !completedRef.current) {
+        completedRef.current = true;
+        onComplete?.();
+      }
+      timerRef.current = window.setTimeout(step, 86);
+    }
+    if (timerRef.current === undefined) step();
+  }, [forceTrigger, onComplete]);
+
+  return (
+    <div ref={run} className="domino-run pink" aria-hidden="true">
+      {Array.from({ length: count }, (_, index) => {
+        const edge = lerpHex('#fd8df1', '#fb6600', index / (count - 1));
+        const face = lerpHex(edge, '#ffffff', 0.36);
+        return (
+          <span
+            key={index}
+            className="domino"
+            data-fallen={index < fallen}
+            style={
+              {
+                '--i': index,
+                '--tile-edge': edge,
+                '--tile-face': face,
+              } as CSSProperties
+            }
+          >
+            <span className="yellow-tile" />
+          </span>
+        );
+      })}
+    </div>
+  );
 }
 
-export function LateHourSection() {
+export function LateHourSection({ chainFromGreen = false }: { chainFromGreen?: boolean }) {
   const [filename, setFilename] = useState('');
   const [error, setError] = useState('');
+  const [orangeChainTriggered, setOrangeChainTriggered] = useState(false);
   const section = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -97,7 +154,10 @@ export function LateHourSection() {
             })}
           </div>
         </nav>
-        <ScrollDominoes />
+        <ScrollDominoes
+          forceTrigger={chainFromGreen}
+          onComplete={() => setOrangeChainTriggered(true)}
+        />
         <div className="late-request">
           <h2 id="late-hour-heading">Late Hour Request</h2>
           <label className="late-upload">
@@ -113,7 +173,11 @@ export function LateHourSection() {
             <button disabled title="Submission will be available when the campus request service is connected.">APPLY</button>
           </div>
         </div>
-        <DominoRun color="orange" />
+        <DominoRun
+          color="orange"
+          direction="ltr"
+          externalTrigger={orangeChainTriggered}
+        />
       </div>
     </section>
   );

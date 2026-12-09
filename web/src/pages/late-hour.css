@@ -13,6 +13,17 @@
 .late-menu::before {
   content: ''; position: absolute; inset: 0; pointer-events: none;
   background: url('/late-hour/sidebar.svg') center / 100% 100% no-repeat;
+  filter: drop-shadow(1.5px 0 0 #000) drop-shadow(-1.5px 0 0 #000) drop-shadow(0 1.5px 0 #000) drop-shadow(0 -1.5px 0 #000);
+}
+.late-menu::after {
+  content: ''; position: absolute; inset: 2.5% 5%; pointer-events: none;
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 4px, rgba(0,0,0,0.4) 4px 5.5px, transparent 5.5px 10px),
+    repeating-linear-gradient(-45deg, transparent 0 4px, rgba(0,0,0,0.4) 4px 5.5px, transparent 5.5px 10px);
+  background-size: 16% 14%, 16% 14%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
+  opacity: 0.45;
 }
 .late-menu-links {
   position: absolute; inset: 7.8% 16.89% auto 8.19%; display: grid; gap: .58cqw;
@@ -29,7 +40,16 @@
   position: absolute; top: 3.403cqw; left: 60.625%; width: 35.903%; display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.late-request h2, .late-upload, .late-details { background: var(--request-blue); border: var(--outline); }
+.late-request h2, .late-upload, .late-details {
+  background-color: var(--request-blue);
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 3.5px, rgba(0,0,0,0.22) 3.5px 5px, transparent 5px 9.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3.5px, rgba(0,0,0,0.22) 3.5px 5px, transparent 5px 9.5px);
+  background-size: 14% 26%, 14% 26%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
+  border: var(--outline);
+}
 .late-request h2 {
   display: flex; align-items: center; height: 6.458cqw; margin: 0 0 1.667cqw;
   padding-inline: 1.39cqw; font: 400 3.333cqw/1.2 'Anton SC', sans-serif;
@@ -63,16 +83,36 @@
   z-index: calc(10 - var(--i)); pointer-events: none;
 }
 .domino-run.orange { right: 3.472%; top: 54.375cqw; width: 23.65%; aspect-ratio: 340.5 / 108; }
+.domino-run.orange.orange-ltr {
+  right: auto; left: 55.6%; top: 47.6cqw; width: 41%; aspect-ratio: 590 / 108;
+}
 .orange .domino {
   right: calc(var(--i) * 19.59%); top: 0; height: 100%; width: 9.9%; z-index: calc(5 - var(--i));
 }
+.orange-ltr .domino {
+  right: auto; left: calc(var(--i) * 11.4%); width: 6.4%; z-index: calc(10 - var(--i));
+}
 .orange-tile {
   position: absolute; inset: 0 0 0 auto; width: 100%; pointer-events: none;
-  background: #fb6600; clip-path: polygon(100% 0, 100% 100%, 100% 100%, 0 100%, 0 0, 100% 0);
+  background-color: var(--tile-edge, #fb6600);
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px);
+  background-size: 52% 28%, 52% 28%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
+  clip-path: polygon(100% 0, 100% 100%, 100% 100%, 0 100%, 0 0, 100% 0);
   transition: width var(--fall), clip-path var(--fall);
 }
 .orange-tile::before {
-  content: ''; position: absolute; top: 0; right: 0; height: 100%; width: 0; background: #ffcaa6;
+  content: ''; position: absolute; top: 0; right: 0; height: 100%; width: 0;
+  background-color: var(--tile-face, #ffcaa6);
+  background-image:
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.78) 3px 4.5px, transparent 4.5px 8.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.78) 3px 4.5px, transparent 4.5px 8.5px);
+  background-size: 40% 30%, 40% 30%;
+  background-position: top left, bottom right;
+  background-repeat: no-repeat;
   transition: width var(--fall);
 }
 .orange .domino[data-fallen=true] .orange-tile {
@@ -80,6 +120,19 @@
   clip-path: polygon(100% 9.46%,100% 85.14%,18.37% 100%,0 90.74%,0 6.02%,18.37% 0);
 }
 .orange .domino[data-fallen=true] .orange-tile::before { width: 81.63%; }
+
+.orange-ltr .orange-tile {
+  inset: 0 auto 0 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 100%, 0 0);
+}
+.orange-ltr .orange-tile::before {
+  right: auto; left: 0;
+}
+.orange-ltr .domino[data-fallen=true] .orange-tile {
+  width: 218%;
+  clip-path: polygon(0 9.46%, 0 85.14%, 81.63% 100%, 100% 90.74%, 100% 6.02%, 81.63% 0);
+}
+.orange-ltr .domino[data-fallen=true] .orange-tile::before { width: 81.63%; }
 @media (max-width: 720px) {
   .late-stage { width: 100%; aspect-ratio: auto; padding: 6cqw 0; display: flex; flex-direction: column; gap: 5cqw; }
   .late-menu, .late-request, .domino-run.orange { position: relative; inset: auto; }

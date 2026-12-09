@@ -1,11 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Clock3, Navigation, UtensilsCrossed, X } from 'lucide-react';
+import { Check, Clock3, Coins, Copy, Navigation, Plus, ShoppingBag, UtensilsCrossed, X } from 'lucide-react';
 import { DashboardPage, DashboardPages, DashboardTabs, dashboardError } from '../components/DashboardPage.tsx';
 import {
   apiRequest,
   getStoredSession,
+  saveStoredSession,
+  type MessCreditBalanceRecord,
   type MessCreditListingRecord,
+  type MessCreditTransactionRecord,
   type MessMenuRecord,
   type MessRecord,
 } from '../lib/api.ts';
@@ -20,16 +23,49 @@ export function DiningPage() {
   const [view, setView] = useState<View>('messes');
   const [revision, setRevision] = useState(0);
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
-  const [pending, setPending] = useState('');
-  const [inquiry, setInquiry] = useState('');
+  const [selectedPaidMessFilter, setSelectedPaidMessFilter] = useState<string>('ALL');
+  const [busyListingId, setBusyListingId] = useState<string | null>(null);
+  const [connectedTx, setConnectedTx] = useState<MessCreditTransactionRecord | null>(null);
+  const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
+  const [posting, setPosting] = useState(false);
+  const [sellError, setSellError] = useState('');
+  const [newMessId, setNewMessId] = useState('');
+  const [newCreditsCount, setNewCreditsCount] = useState('100');
+  const [newPrice, setNewPrice] = useState('75');
+  const [sellerPhone, setSellerPhone] = useState(() => getStoredSession()?.user.phone ?? '');
+  const [newMealType, setNewMealType] = useState<'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'DINNER'>('DINNER');
   const [selectedMess, setSelectedMess] = useState<MessRecord | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(() => new Date().getDay());
   const [menuEntries, setMenuEntries] = useState<MessMenuRecord[]>([]);
   const [menuLoading, setMenuLoading] = useState(false);
   const navigate = useNavigate();
-  const messes = useDashboardResource<{ messes: MessRecord[] }>('/api/v1/dining/messes');
-  const listings = useDashboardResource<{ listings: MessCreditListingRecord[] }>(listingsPath + '?status=OPEN', revision);
+
+  const messesResource = useDashboardResource<{ messes: MessRecord[] }>('/api/v1/dining/messes');
+  const listingsResource = useDashboardResource<{ listings: MessCreditListingRecord[] }>(
+    `${listingsPath}?status=OPEN`,
+    revision
+  );
   const session = getStoredSession();
+  const balancesResource = useDashboardResource<{ balances: MessCreditBalanceRecord[] }>(
+    session ? '/api/v1/dining/mess-credits/balances' : '',
+    revision
+  );
+  const transactionsResource = useDashboardResource<{ transactions: MessCreditTransactionRecord[] }>(
+    session ? '/api/v1/dining/mess-credits/transactions' : '',
+    revision
+  );
+
+  const messes = messesResource.data?.messes ?? [];
+  const listings = listingsResource.data?.listings ?? [];
+  const balances = session ? (balancesResource.data?.balances ?? []) : [];
+  const transactions = session ? (transactionsResource.data?.transactions ?? []) : [];
+  const paidMesses = messes.filter((m) => m.type === 'PAID');
+  const effectiveNewMessId = newMessId || paidMesses[0]?.id || '';
+  const visibleListings = listings.filter((item) => {
+    if (item.mess.type !== 'PAID') return false;
+    if (selectedPaidMessFilter !== 'ALL' && item.mess.id !== selectedPaidMessFilter) return false;
+    return true;
+  });
 
   async function loadMessMenu(messId: string, day: number) {
     setMenuLoading(true);
@@ -62,96 +98,485 @@ export function DiningPage() {
     navigate(`/dashboard/navigation?${params.toString()}`);
   }
 
-  async function createListing(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    setPending('publish');
+  async function handleCreateListing(e: React.FormEvent) {
+    e.preventDefault();
+    if (posting || !effectiveNewMessId) return;
     setFeedback(undefined);
+    setSellError('');
+    const parsedCredits = Number(newCreditsCount);
+    if (!Number.isInteger(parsedCredits) || parsedCredits < 100 || parsedCredits > 9000) {
+      const msg = 'MRP credits must be at least 100 (and within monthly limit).';
+      setSellError(msg);
+      setFeedback({ text: msg, error: true });
+      return;
+    }
+    setPosting(true);
     try {
-      await apiRequest(listingsPath, { method: 'POST', body: JSON.stringify({
-        messId: fields.get('mess'), mealType: fields.get('meal'),
-        validDate: new Date(Date.now() + 86_400_000).toISOString(), creditsCount: 1,
-        askingPriceInr: Number(fields.get('price')), notes: String(fields.get('notes') ?? '').trim() || undefined,
-      }) });
-      setFeedback({ text: 'Mess credit listing published.' });
-      setRevision((value) => value + 1);
+      const currentSession = getStoredSession();
+      const trimmedPhone = sellerPhone.trim();
+      if (currentSession && trimmedPhone && trimmedPhone !== (currentSession.user.phone ?? '')) {
+        await apiRequest('/api/v1/auth/me', {
+          method: 'PATCH',
+          body: JSON.stringify({ phone: trimmedPhone }),
+        });
+        saveStoredSession({
+          ...currentSession,
+          user: { ...currentSession.user, phone: trimmedPhone },
+        });
+      }
+      await apiRequest(listingsPath, {
+        method: 'POST',
+        body: JSON.stringify({
+          messId: effectiveNewMessId,
+          mealType: newMealType,
+          validDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          creditsCount: parsedCredits,
+          askingPriceInr: Number(newPrice) || 75,
+        }),
+      });
+      setNewCreditsCount('100');
+      setFeedback({ text: 'MRP credit sell request published for your Paid Mess.' });
+      setRevision((v) => v + 1);
       setView('credits');
-    } catch (error) {
-      setFeedback({ text: dashboardError(error, 'Could not publish the listing.'), error: true });
+    } catch (err: unknown) {
+      const msg = dashboardError(err, 'Failed to post MRP credit listing.');
+      setSellError(msg);
+      setFeedback({ text: msg, error: true });
     } finally {
-      setPending('');
+      setPosting(false);
     }
   }
 
-  async function sendInquiry(event: FormEvent<HTMLFormElement>, id: string) {
-    event.preventDefault();
-    const message = String(new FormData(event.currentTarget).get('message') ?? '').trim();
-    if (!message) return;
-    setPending(id);
+  async function handleBuyListing(listing: MessCreditListingRecord) {
+    if (!session || busyListingId) return;
+    setBusyListingId(listing.id);
     setFeedback(undefined);
     try {
-      await apiRequest(`${listingsPath}/${id}/inquire`, { method: 'POST', body: JSON.stringify({ message }) });
-      setInquiry('');
-      setFeedback({ text: 'Message sent to the seller.' });
-      setRevision((value) => value + 1);
-    } catch (error) {
-      setFeedback({ text: dashboardError(error, 'Could not send your message.'), error: true });
+      const res = await apiRequest<{ transaction: MessCreditTransactionRecord }>(
+        `${listingsPath}/${listing.id}/buy`,
+        { method: 'POST' }
+      );
+      setConnectedTx(res.transaction);
+      setFeedback({
+        text: `Requested ${listing.creditsCount} MRP credit(s) from ${listing.seller.fullName} for ${listing.mess.name} (₹${listing.askingPriceInr}).`,
+      });
+      setRevision((v) => v + 1);
+    } catch (err: unknown) {
+      setFeedback({ text: dashboardError(err, 'Failed to buy MRP credits.'), error: true });
     } finally {
-      setPending('');
+      setBusyListingId(null);
     }
+  }
+
+  async function handleCancelListing(listingId: string) {
+    if (!session || busyListingId) return;
+    setBusyListingId(listingId);
+    setFeedback(undefined);
+    try {
+      await apiRequest(`${listingsPath}/${listingId}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status: 'CANCELLED' }),
+      });
+      setFeedback({ text: 'MRP credit listing cancelled.' });
+      setRevision((v) => v + 1);
+    } catch (err: unknown) {
+      setFeedback({ text: dashboardError(err, 'Failed to cancel listing.'), error: true });
+    } finally {
+      setBusyListingId(null);
+    }
+  }
+
+  async function handleTransactionAction(txId: string, action: 'complete' | 'cancel') {
+    setFeedback(undefined);
+    try {
+      await apiRequest(`/api/v1/dining/mess-credits/transactions/${txId}/${action}`, {
+        method: 'POST',
+      });
+      setFeedback({
+        text:
+          action === 'complete'
+            ? 'MRP credit transfer completed.'
+            : 'MRP credit transaction cancelled and listing reopened.',
+      });
+      setRevision((v) => v + 1);
+    } catch (err: unknown) {
+      setFeedback({ text: dashboardError(err, `Failed to ${action} transaction.`), error: true });
+    }
+  }
+
+  async function handleCopySellerPhone(phone: string) {
+    try {
+      await navigator.clipboard?.writeText(phone);
+    } catch {
+      // Clipboard API may be blocked in non-HTTPS contexts
+    }
+    setCopiedPhone(phone);
+    setFeedback({ text: 'Seller phone number copied to clipboard.' });
   }
 
   return (
     <DashboardPage title="Dining & Credits" icon={UtensilsCrossed} color="green">
-      {view !== 'publish' && <DashboardTabs tabs={tabs} selected={view} onSelect={setView} label="Dining sections" />}
+      {view !== 'publish' && (
+        <DashboardTabs tabs={tabs} selected={view} onSelect={setView} label="Dining sections" />
+      )}
       <div className="dash-panel">
-        {feedback && <p className={`dash-feedback${feedback.error ? ' dash-error' : ''}`} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-        {view === 'messes' && <DashboardPages items={messes.data?.messes ?? []} label="Mess" limit={2}
-          empty={messes.loading ? 'Loading messes…' : messes.failed ? 'Mess data is unavailable.' : 'No messes listed.'}
-          renderItem={(mess) => <article key={mess.id} className="dash-card">
-            <div className="dash-row dash-between"><h2>{mess.name}</h2><span className="dash-chip dash-chip-good">~{mess.queue.estimatedWaitMinutes} min</span></div>
-            <p className="dash-meta">{mess.block} · {mess.type} · {mess.queue.crowdLevel.toLowerCase()} crowd</p>
-            <div className="dash-row"><Clock3 aria-hidden="true" />
-              {Object.entries(mess.timings ?? {}).map(([meal, time]) => <span key={meal} className="dash-chip capitalize">{meal} {time}</span>)}
+        {feedback && (
+          <p
+            className={`dash-feedback${feedback.error ? ' dash-error' : ''}`}
+            role={feedback.error ? 'alert' : 'status'}
+          >
+            {feedback.text}
+          </p>
+        )}
+
+        {view === 'messes' && (
+          <DashboardPages
+            items={messes}
+            label="Mess"
+            limit={2}
+            empty={
+              messesResource.loading
+                ? 'Loading messes…'
+                : messesResource.failed
+                  ? 'Mess data is unavailable.'
+                  : 'No messes listed.'
+            }
+            renderItem={(mess) => (
+              <article key={mess.id} className="dash-card">
+                <div className="dash-row dash-between">
+                  <h2>{mess.name}</h2>
+                  <span className="dash-chip dash-chip-good">
+                    ~{mess.queue.estimatedWaitMinutes} min
+                  </span>
+                </div>
+                <p className="dash-meta">
+                  {mess.block} · {mess.type} · {mess.queue.crowdLevel.toLowerCase()} crowd
+                </p>
+                <div className="dash-row">
+                  <Clock3 aria-hidden="true" />
+                  {Object.entries(mess.timings ?? {}).map(([meal, time]) => (
+                    <span key={meal} className="dash-chip capitalize">
+                      {meal} {time}
+                    </span>
+                  ))}
+                </div>
+                <div className="dash-row">
+                  <button type="button" className="dash-button" onClick={() => handleOpenPlace(mess)}>
+                    View menu
+                  </button>
+                  <button
+                    type="button"
+                    className="dash-button"
+                    onClick={() => handleTakeMeThere(mess)}
+                  >
+                    <Navigation aria-hidden="true" /> Take me there
+                  </button>
+                </div>
+              </article>
+            )}
+          />
+        )}
+
+        {view === 'credits' && (
+          <div className="space-y-4">
+            <div className="dash-row dash-between">
+              <div className="dash-row">
+                <Coins aria-hidden="true" />
+                <h2>Credits Available</h2>
+              </div>
+              {session ? (
+                <button
+                  type="button"
+                  className="dash-button dash-primary"
+                  onClick={() => setView('publish')}
+                >
+                  <Plus aria-hidden="true" /> Post Sell Request
+                </button>
+              ) : (
+                <Link className="dash-button" to="/login">
+                  Sign in to sell credits
+                </Link>
+              )}
             </div>
+
+            <p className="dash-meta">
+              MRP credits are only usable in Paid Messes across blocks. Pick which paid mess you
+              want below to see who is selling credits and at what price.
+            </p>
+
+            {session && balances.length > 0 && (
+              <div className="dash-row" style={{ flexWrap: 'wrap' }}>
+                {balances.map((bal) => (
+                  <span key={bal.messId} className="dash-chip dash-chip-good">
+                    {bal.messName ?? bal.mess?.name ?? bal.messCode ?? 'Paid Mess'}:{' '}
+                    {bal.remainingCredits} MRP credits
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-white">Which paid mess do you want?</p>
+              <div className="dash-row" role="group" aria-label="Filter credits by paid mess" style={{ flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPaidMessFilter('ALL')}
+                  className={`dash-button${selectedPaidMessFilter === 'ALL' ? ' dash-primary' : ''}`}
+                >
+                  All Paid Messes
+                </button>
+                {paidMesses.map((mess) => (
+                  <button
+                    key={mess.id}
+                    type="button"
+                    onClick={() => setSelectedPaidMessFilter(mess.id)}
+                    className={`dash-button${selectedPaidMessFilter === mess.id ? ' dash-primary' : ''}`}
+                  >
+                    {mess.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {connectedTx && (
+              <div className="dash-card">
+                <div className="dash-row dash-between">
+                  <div>
+                    <p className="font-semibold text-white">
+                      Connect with {connectedTx.seller.fullName} ({connectedTx.mess.name})
+                    </p>
+                    <p className="dash-meta">
+                      {connectedTx.seller.phone
+                        ? 'Click Get Connected to copy the seller’s phone number.'
+                        : 'Seller has not saved a phone number yet.'}
+                    </p>
+                  </div>
+                  {connectedTx.seller.phone && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySellerPhone(connectedTx.seller.phone!)}
+                      className="dash-button dash-primary"
+                    >
+                      {copiedPhone === connectedTx.seller.phone ? (
+                        <Check aria-hidden="true" />
+                      ) : (
+                        <Copy aria-hidden="true" />
+                      )}
+                      <span>
+                        {copiedPhone === connectedTx.seller.phone ? 'Copied' : 'Get Connected'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <DashboardPages
+              items={visibleListings}
+              label="Mess credit"
+              limit={2}
+              empty={
+                listingsResource.loading
+                  ? 'Loading credits…'
+                  : listingsResource.failed
+                    ? 'Mess credits are unavailable.'
+                    : 'No MRP credits are currently listed for this paid mess.'
+              }
+              renderItem={(item) => {
+                const isOwnListing = session?.user.id === item.seller.id;
+                return (
+                  <article key={item.id} className="dash-card">
+                    <div className="dash-row dash-between">
+                      <h3>
+                        {item.mess.name} ({item.mess.block})
+                      </h3>
+                      <strong className="dash-money">₹{item.askingPriceInr}</strong>
+                    </div>
+                    <p className="dash-meta">
+                      Seller: {item.seller.fullName} · {item.creditsCount} MRP credit(s) ·{' '}
+                      {item.mealType}
+                    </p>
+                    <div className="dash-row">
+                      {!session ? (
+                        <Link className="dash-link" to="/login">
+                          Sign in to buy
+                        </Link>
+                      ) : isOwnListing ? (
+                        <button
+                          type="button"
+                          className="dash-button"
+                          disabled={busyListingId === item.id}
+                          onClick={() => void handleCancelListing(item.id)}
+                        >
+                          Cancel Listing
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="dash-button dash-primary"
+                          disabled={busyListingId === item.id}
+                          onClick={() => void handleBuyListing(item)}
+                        >
+                          <ShoppingBag aria-hidden="true" />
+                          <span>Buy Credits</span>
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              }}
+            />
+
+            {session && transactions.length > 0 && (
+              <div className="dash-card space-y-2">
+                <h3>Your MRP Credit Requests</h3>
+                {transactions.slice(0, 5).map((tx) => (
+                  <div key={tx.id} className="dash-row dash-between">
+                    <div>
+                      <strong>{tx.mess.name}</strong>{' '}
+                      <span className="dash-meta">
+                        {tx.creditsCount} MRP credit(s) · ₹{tx.amountInr} ({tx.seller.fullName} →{' '}
+                        {tx.buyer.fullName})
+                      </span>
+                    </div>
+                    <div className="dash-row">
+                      {tx.status === 'PENDING' && tx.buyer.id === session.user.id && tx.seller.phone && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopySellerPhone(tx.seller.phone!)}
+                          className="dash-button dash-primary"
+                        >
+                          {copiedPhone === tx.seller.phone ? (
+                            <Check aria-hidden="true" />
+                          ) : (
+                            <Copy aria-hidden="true" />
+                          )}
+                          <span>{copiedPhone === tx.seller.phone ? 'Copied' : 'Get Connected'}</span>
+                        </button>
+                      )}
+                      <span className="dash-chip">{tx.status}</span>
+                      {tx.status === 'PENDING' && (
+                        <>
+                          <button
+                            type="button"
+                            className="dash-button"
+                            onClick={() => void handleTransactionAction(tx.id, 'complete')}
+                          >
+                            Complete
+                          </button>
+                          <button
+                            type="button"
+                            className="dash-button"
+                            onClick={() => void handleTransactionAction(tx.id, 'cancel')}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {view === 'publish' && (
+          <form className="dash-form dash-card" onSubmit={(e) => void handleCreateListing(e)}>
+            <h2>Sell Paid Mess MRP Credits</h2>
+            <p className="dash-meta">
+              Only available for Paid Messes. Choose your paid mess, how many credits to sell, and
+              your MRP price.
+            </p>
+            <div className="dash-form-fields">
+              <label>
+                <span>Paid Mess</span>
+                <select
+                  aria-label="Paid Mess"
+                  value={effectiveNewMessId}
+                  onChange={(e) => setNewMessId(e.target.value)}
+                >
+                  {paidMesses.length === 0 ? (
+                    <option value="">No paid messes loaded</option>
+                  ) : (
+                    paidMesses.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.block})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </label>
+              <label>
+                <span>Meal</span>
+                <select
+                  aria-label="Meal"
+                  value={newMealType}
+                  onChange={(e) =>
+                    setNewMealType(e.target.value as 'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'DINNER')
+                  }
+                >
+                  <option value="BREAKFAST">BREAKFAST</option>
+                  <option value="LUNCH">LUNCH</option>
+                  <option value="SNACKS">SNACKS</option>
+                  <option value="DINNER">DINNER</option>
+                </select>
+              </label>
+              <label>
+                <span>MRP Credits (min 100)</span>
+                <input
+                  type="number"
+                  min={100}
+                  max={9000}
+                  value={newCreditsCount}
+                  onChange={(e) => setNewCreditsCount(e.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                <span>Price (₹)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={9000}
+                  value={newPrice}
+                  onChange={(e) => setNewPrice(e.target.value)}
+                  required
+                />
+              </label>
+              {!session?.user.phone && (
+                <label>
+                  <span>Your Phone Number</span>
+                  <input
+                    type="tel"
+                    minLength={7}
+                    maxLength={20}
+                    value={sellerPhone}
+                    onChange={(e) => setSellerPhone(e.target.value)}
+                    placeholder="e.g. +91 9876543210"
+                  />
+                </label>
+              )}
+            </div>
+            {sellError && (
+              <p className="dash-feedback dash-error" role="alert">
+                {sellError}
+              </p>
+            )}
             <div className="dash-row">
-              <button type="button" className="dash-button" onClick={() => handleOpenPlace(mess)}>View menu</button>
-              <button type="button" className="dash-button" onClick={() => handleTakeMeThere(mess)}>
-                <Navigation aria-hidden="true" /> Take me there
+              <button
+                type="submit"
+                className="dash-button dash-primary"
+                disabled={!session || !effectiveNewMessId || posting}
+              >
+                {!session ? 'Sign in to Sell Credits' : posting ? 'Posting...' : 'Post Sell Request'}
+              </button>
+              <button type="button" className="dash-button" onClick={() => setView('credits')}>
+                Cancel
               </button>
             </div>
-          </article>} />}
-        {view === 'credits' && <>
-          <div className="dash-row dash-between">
-            {session ? <button type="button" className="dash-button" onClick={() => setView('publish')}>Post a mess credit</button> :
-              <Link className="dash-button" to="/login">Sign in to post a credit</Link>}
-          </div>
-          <DashboardPages items={listings.data?.listings ?? []} label="Mess credit" limit={2}
-            empty={listings.loading ? 'Loading credits…' : listings.failed ? 'Mess credits are unavailable.' : 'No open credit listings.'}
-            renderItem={(item) => <article key={item.id} className="dash-card">
-              <div className="dash-row dash-between"><h2>{item.mess.name} · {item.mealType.toLowerCase()}</h2><strong className="dash-money">₹{item.askingPriceInr}</strong></div>
-              <p className="dash-meta">{item.seller.fullName} · {item.creditsCount} {item.creditsCount === 1 ? 'credit' : 'credits'} · {item._count.inquiries} inquiries</p>
-              {item.notes && <p>{item.notes}</p>}
-              {session && session.user.id !== item.seller.id && (inquiry === item.id ? (
-                <form className="dash-form" onSubmit={(event) => void sendInquiry(event, item.id)}>
-                  <label>Message <input name="message" required maxLength={500} /></label>
-                  <div className="dash-row"><button className="dash-button dash-primary" disabled={Boolean(pending)}>Send</button>
-                    <button className="dash-button" type="button" onClick={() => setInquiry('')}>Cancel</button></div>
-                </form>
-              ) : <button className="dash-button" type="button" onClick={() => setInquiry(item.id)}>Message seller</button>)}
-            </article>} />
-        </>}
-        {view === 'publish' && <form className="dash-form dash-card" onSubmit={(event) => void createListing(event)}>
-          <h2>Post unused mess credit</h2>
-          <div className="dash-form-fields">
-            <label>Mess <select name="mess" required>{messes.data?.messes.map((mess) => <option key={mess.id} value={mess.id}>{mess.name}</option>)}</select></label>
-            <label>Meal <select name="meal" defaultValue="DINNER"><option>BREAKFAST</option><option>LUNCH</option><option>SNACKS</option><option>DINNER</option></select></label>
-            <label>Asking price (₹) <input name="price" type="number" min={0} max={1000} defaultValue={75} required /></label>
-            <label>Coordination note <input name="notes" /></label>
-          </div>
-          <div className="dash-row"><button className="dash-button dash-primary" disabled={!session || !messes.data?.messes.length || Boolean(pending)}>Publish listing</button>
-            <button className="dash-button" type="button" onClick={() => setView('credits')}>Cancel</button></div>
-        </form>}
+          </form>
+        )}
       </div>
 
       {selectedMess && (
@@ -194,10 +619,10 @@ export function DiningPage() {
                     setSelectedDay(idx);
                     void loadMessMenu(selectedMess.id, idx);
                   }}
-                  className={`cursor-pointer rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`cursor-pointer rounded px-2.5 py-1 text-xs font-medium ${
                     selectedDay === idx
-                      ? 'bg-[#d9772c] text-[#1a1714] font-bold'
-                      : 'bg-[#241f1a] text-[#c4b6a6] hover:bg-[#322b24]'
+                      ? 'bg-[#e3a857] text-[#1a1714]'
+                      : 'bg-[#2a241e] text-[#c4b6a6] hover:bg-[#362e26]'
                   }`}
                 >
                   {label}
@@ -205,28 +630,21 @@ export function DiningPage() {
               ))}
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto p-5">
+            <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs">
               {menuLoading ? (
-                <div className="space-y-2">
-                  <div className="h-16 animate-pulse rounded border border-[#3d342b] bg-[#1a1714]" />
-                  <div className="h-16 animate-pulse rounded border border-[#3d342b] bg-[#1a1714]" />
-                </div>
+                <p className="text-[#a69888]">Loading menu...</p>
               ) : menuEntries.length === 0 ? (
-                <p className="text-xs text-[#a69888]">No menu items available for this day.</p>
+                <p className="text-[#a69888]">No menu items published for this day.</p>
               ) : (
                 menuEntries.map((entry) => (
-                  <div key={entry.id} className="rounded border border-[#3d342b] bg-[#1a1714] p-3.5">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#d9772c]">
-                      {entry.mealType}
-                    </h3>
-                    <ul className="mt-2 flex flex-wrap gap-1.5">
-                      {(Array.isArray(entry.items) ? entry.items : []).map((item) => (
-                        <li
-                          key={item}
-                          className="rounded border border-[#3d342b] bg-[#241f1a] px-2.5 py-1 text-xs text-[#f3ece3]"
-                        >
-                          {String(item)}
-                        </li>
+                  <div
+                    key={entry.id}
+                    className="rounded border border-[#3d342b] bg-[#1a1714] p-3"
+                  >
+                    <h3 className="font-bold text-[#e3a857]">{entry.mealType}</h3>
+                    <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[#f3ece3]">
+                      {entry.items.map((dish, i) => (
+                        <li key={i}>{dish}</li>
                       ))}
                     </ul>
                   </div>
@@ -234,14 +652,21 @@ export function DiningPage() {
               )}
             </div>
 
-            <div className="border-t border-[#3d342b] bg-[#1a1714] px-5 py-3.5">
+            <div className="flex items-center justify-end gap-2 border-t border-[#3d342b] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setSelectedMess(null)}
+                className="h-9 cursor-pointer rounded border border-[#3d342b] px-3 text-xs font-medium text-[#c4b6a6] hover:bg-[#322b24]"
+              >
+                Close
+              </button>
               <button
                 type="button"
                 onClick={() => handleTakeMeThere(selectedMess)}
-                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded bg-[#d9772c] px-4 text-sm font-bold text-[#1a1714] transition-colors hover:bg-[#e5883e]"
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded bg-[#e3a857] px-3.5 text-xs font-bold text-[#1a1714] hover:bg-[#eab870]"
               >
-                <Navigation className="h-4 w-4" aria-hidden="true" />
-                <span>Take me there</span>
+                <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Take Me There</span>
               </button>
             </div>
           </div>

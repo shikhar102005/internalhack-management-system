@@ -14,6 +14,8 @@ export interface StoredSession {
     branch?: string | null;
     semester?: number | null;
     hostelBlock?: string | null;
+    roomNumber?: string | null;
+    phone?: string | null;
   };
 }
 
@@ -49,6 +51,33 @@ export function isAllowedCampusEmail(email: string, allowedDomains: readonly str
   return allowedDomains.map((d) => d.trim().toLowerCase().replace(/^@+/, '')).includes(parts[1]);
 }
 
+async function tryRefreshSession(): Promise<StoredSession | null> {
+  const session = getStoredSession();
+  if (!session?.refreshToken) return null;
+  try {
+    const res = await fetch('/api/v1/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: session.refreshToken }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      accessToken?: string;
+      refreshToken?: string;
+    };
+    if (!data.accessToken) return null;
+    const updated: StoredSession = {
+      ...session,
+      accessToken: data.accessToken,
+      refreshToken: data.refreshToken ?? session.refreshToken,
+    };
+    saveStoredSession(updated);
+    return updated;
+  } catch {
+    return null;
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit & { token?: string } = {}
@@ -65,10 +94,21 @@ export async function apiRequest<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(path, {
+  let res = await fetch(path, {
     ...options,
     headers,
   });
+
+  if (res.status === 401 && !options.token && path !== '/api/v1/auth/refresh') {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      headers.set('Authorization', `Bearer ${refreshed.accessToken}`);
+      res = await fetch(path, {
+        ...options,
+        headers,
+      });
+    }
+  }
 
   const text = await res.text();
   let parsed: Record<string, unknown> = {};
@@ -89,6 +129,40 @@ export async function apiRequest<T>(
   }
 
   return parsed as T;
+}
+
+const HOSTEL_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const HOSTEL_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+
+export async function uploadHostelMaintenancePhoto(file: File): Promise<string> {
+  if (!HOSTEL_PHOTO_TYPES.includes(file.type.toLowerCase())) {
+    throw new Error('Photo must be a JPEG, PNG, or WebP image.');
+  }
+  if (file.size < 1 || file.size > HOSTEL_PHOTO_MAX_BYTES) {
+    throw new Error('Photo must be no larger than 5 MB.');
+  }
+
+  const signed = await apiRequest<{ path: string; signedUrl: string }>(
+    '/api/v1/utilities/storage/signed-upload',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        folder: 'hostel',
+        fileName: file.name,
+      }),
+    }
+  );
+
+  const uploadRes = await fetch(signed.signedUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': file.type },
+    body: file,
+  });
+  if (!uploadRes.ok) {
+    throw new Error(`Photo upload failed (${uploadRes.status}).`);
+  }
+
+  return signed.path;
 }
 
 export interface NavigationConfigResponse {
@@ -184,6 +258,28 @@ export interface MessCreditListingRecord {
   mess: { id: string; name: string; block: string; type: string };
   seller: { id: string; fullName: string; regNo: string | null };
   _count: { inquiries: number };
+}
+
+export interface MessCreditBalanceRecord {
+  id?: string;
+  messId: string;
+  messCode?: string;
+  messName?: string;
+  block?: string;
+  type?: string;
+  remainingCredits: number;
+  mess?: { id: string; code?: string; name: string; block: string; type: string };
+}
+
+export interface MessCreditTransactionRecord {
+  id: string;
+  listingId: string;
+  creditsCount: number;
+  amountInr: number;
+  status: 'PENDING' | 'COMPLETED' | 'CANCELLED';
+  mess: { id: string; name: string; block: string };
+  seller: { id: string; fullName: string; phone?: string | null };
+  buyer: { id: string; fullName: string };
 }
 
 export interface SharedNoteRecord {

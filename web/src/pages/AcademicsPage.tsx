@@ -1,260 +1,259 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Clock, RefreshCw, Users } from 'lucide-react';
-import {
-  apiRequest,
-  getStoredSession,
-  type SharedNoteRecord,
-  type StudyGroupRecord,
-} from '../lib/api.ts';
-import { StatusBadge } from '../components/StatusBadge.tsx';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Clock3, MapPin, Search, Users } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { DashboardPages } from '../components/DashboardPage.tsx';
+import { apiRequest, getStoredSession } from '../lib/api.ts';
+import { CourseOptions, ShareNoteForm, StudyGroupForm } from './academics/AcademicForms.tsx';
+import { AcademicTimetable } from './academics/AcademicTimetable.tsx';
+import { academicsApi, clockTime, days, messageFrom, safeNoteLink, useAcademicRequest, type Course, type Group, type Note } from './academics/data.ts';
+import './academics/academics.css';
 
-interface FreeSlotRecommendation {
-  dayOfWeek: number;
-  startLabel: string;
-  endLabel: string;
-  durationMinutes: number;
-  suggestedStudyGroups: StudyGroupRecord[];
-  suggestedFacilities: Array<{ id: string; name: string; locationText: string }>;
-}
+const views = [
+  { id: 'notes', label: 'Shared notes', icon: BookOpen },
+  { id: 'groups', label: 'Study groups', icon: Users },
+  { id: 'timetable', label: 'Timetable', icon: CalendarDays },
+] as const;
+type AcademicView = typeof views[number]['id'];
+
+interface Feedback { text: string; error?: boolean }
 
 export function AcademicsPage() {
-  const [notes, setNotes] = useState<SharedNoteRecord[]>([]);
-  const [groups, setGroups] = useState<StudyGroupRecord[]>([]);
-  const [freeSlots, setFreeSlots] = useState<FreeSlotRecommendation[]>([]);
-  const [courseFilter, setCourseFilter] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const session = getStoredSession();
-
-  async function loadAcademics(filterCode = '') {
-    setLoading(true);
-    setError('');
-    try {
-      const qs = filterCode ? `?courseCode=${encodeURIComponent(filterCode.trim())}` : '';
-      const [n, g] = await Promise.all([
-        apiRequest<{ notes: SharedNoteRecord[] }>(`/api/v1/academics/notes${qs}`),
-        apiRequest<{ groups: StudyGroupRecord[] }>(`/api/v1/academics/study-groups${qs}`),
-      ]);
-      setNotes(n.notes);
-      setGroups(g.groups);
-
-      if (session) {
-        const fs = await apiRequest<{ freeSlots: FreeSlotRecommendation[] }>(
-          '/api/v1/academics/timetable/free-slots?dayOfWeek=1'
-        );
-        setFreeSlots(fs.freeSlots);
-      }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to load academic records');
-    } finally {
-      setLoading(false);
-    }
-  }
+  const [params, setParams] = useSearchParams();
+  const view = views.find(({ id }) => id === params.get('view'))?.id ?? 'notes';
+  const selectedGroup = view === 'groups' ? params.get('group') : null;
+  const [session, setSession] = useState(getStoredSession);
+  const [search, setSearch] = useState('');
+  const [course, setCourse] = useState('');
+  const [faculty, setFaculty] = useState('');
+  const [openForm, setOpenForm] = useState<'notes' | 'groups'>();
+  const [pending, setPending] = useState<string>();
+  const [feedback, setFeedback] = useState<Feedback>();
+  const [revision, setRevision] = useState(0);
+  const token = session?.accessToken;
 
   useEffect(() => {
-    let active = true;
-    Promise.all([
-      apiRequest<{ notes: SharedNoteRecord[] }>('/api/v1/academics/notes'),
-      apiRequest<{ groups: StudyGroupRecord[] }>('/api/v1/academics/study-groups'),
-    ])
-      .then(async ([n, g]) => {
-        if (!active) return;
-        setNotes(n.notes);
-        setGroups(g.groups);
-        if (getStoredSession()) {
-          const fs = await apiRequest<{ freeSlots: FreeSlotRecommendation[] }>(
-            '/api/v1/academics/timetable/free-slots?dayOfWeek=1'
-          );
-          if (active) setFreeSlots(fs.freeSlots);
-        }
-      })
-      .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load academic records');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const syncSession = () => setSession(getStoredSession());
+    window.addEventListener('vit-auth-changed', syncSession);
+    window.addEventListener('storage', syncSession);
     return () => {
-      active = false;
+      window.removeEventListener('vit-auth-changed', syncSession);
+      window.removeEventListener('storage', syncSession);
     };
   }, []);
 
-  async function handleDemoVtopSync() {
-    setNotice('');
-    setError('');
+  const notesFeed = useAcademicRequest<{ notes: Note[] }>(academicsApi + '/notes', token, revision);
+  const groupsFeed = useAcademicRequest<{ groups: Group[] }>(academicsApi + '/study-groups', token, revision);
+  const coursesFeed = useAcademicRequest<{ courses: Course[] }>(academicsApi + '/courses', token, revision);
+
+  function changeView(next: AcademicView) {
+    setParams(next === 'notes' ? {} : { view: next });
+    setSearch('');
+    setCourse('');
+    setFaculty('');
+    setOpenForm(undefined);
+    setFeedback(undefined);
+  }
+
+  async function runAction(key: string, action: () => Promise<unknown>, confirmation: string) {
+    if (pending || !session) return;
+    setPending(key);
+    setFeedback(undefined);
     try {
-      const res = await apiRequest<{ coursesImported: number; slotsImported: number }>(
-        '/api/v1/integration/vtop/import',
-        {
-          method: 'POST',
-          body: JSON.stringify({ mode: 'DEMO' }),
-        }
-      );
-      setNotice(
-        `Synced ${res.coursesImported} courses and ${res.slotsImported} timetable slots from VTOP.`
-      );
-      await loadAcademics(courseFilter);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to sync VTOP timetable');
+      await action();
+      if (key === 'create') setOpenForm(undefined);
+      setFeedback({ text: confirmation });
+      setRevision((value) => value + 1);
+    } catch (failure) {
+      setFeedback({ text: messageFrom(failure, 'That action could not be completed. Try again.'), error: true });
+    } finally {
+      setPending(undefined);
     }
   }
 
+  const normal = (value?: string | null) => value?.toLowerCase() ?? '';
+  const matchesCourse = (entry: Course) => normal(entry.code).includes(normal(course.trim()));
+  const matchesSearch = (...fields: (string | null | undefined)[]) =>
+    fields.some((value) => normal(value).includes(normal(search.trim())));
+  const courses = coursesFeed.data?.courses ?? [];
+  const notes = (notesFeed.data?.notes ?? []).filter((note) => matchesCourse(note.course) &&
+    normal(note.facultyName).includes(normal(faculty.trim())) &&
+    matchesSearch(note.title, note.moduleTag, note.course.title, note.course.code));
+  const groups = (groupsFeed.data?.groups ?? []).filter((group) => selectedGroup ? group.id === selectedGroup :
+    matchesCourse(group.course) && matchesSearch(group.name, group.description, group.course.title, group.course.code));
+  const activeFeed = view === 'notes' ? notesFeed : groupsFeed;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl text-white">
-            Academics, Notes &amp; Free-Slot Detector
-          </h1>
-          <p className="mt-1 text-sm text-[#d4d4dc]">
-            Multi-faculty shared notes, course study squads, and Monday–Friday timetable gap analysis.
-          </p>
-        </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void loadAcademics(courseFilter);
-          }}
-          className="flex gap-2"
-        >
-          <input
-            type="text"
-            value={courseFilter}
-            onChange={(e) => setCourseFilter(e.target.value)}
-            placeholder="Course code (e.g., BCSE302L)"
-            aria-label="Filter by course code"
-            className="h-9 w-48 rounded border border-[#272730] bg-[#0c0c0f] px-3 font-mono-tabular text-xs text-white placeholder:text-[#9e9eae]"
-          />
-          <button
-            type="submit"
-            className="h-9 cursor-pointer rounded bg-[#2b6be0] px-3.5 text-xs font-semibold text-white hover:bg-[#2258bf]"
-          >
-            Filter
-          </button>
-        </form>
-      </div>
-
-      {error && (
-        <div role="alert" className="rounded border vitsy-slide-down border-[#ff4d5a]/60 bg-[#2a0c10] px-4 py-2.5 text-xs text-[#ff9aa2]">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="rounded border vitsy-slide-down border-[#55d89a]/60 bg-[#0b2619] px-4 py-2.5 text-xs text-[#67f5ae]">
-          {notice}
-        </div>
-      )}
-
-      {/* Free Slot Detector */}
-      <section className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#272730] pb-3">
-          <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
-            <h2 className="text-sm font-bold text-white">Timetable Free-Slot Detector</h2>
+    <div className="vitsy academics-workspace">
+      <div className="academic-stage">
+        <header className="academic-header">
+          <div className="academic-title-panel">
+            <h1>Academics</h1>
+            <p>Study together at VIT</p>
           </div>
-          {session && (
-            <button
-              type="button"
-              onClick={() => void handleDemoVtopSync()}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded border border-[#3f3f4d] bg-black px-3 text-xs font-medium text-white hover:bg-[#16161c]"
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Sync VTOP Demo Snapshot</span>
-            </button>
-          )}
-        </div>
+          <div className="academic-plan-panel">
+            <h2><CalendarDays aria-hidden="true" /> Weekly planner</h2>
+            <p>See your classes and find a free window to study.</p>
+            <button type="button" className="academic-button" onClick={() => {
+              changeView('timetable');
+              document.getElementById('academic-tools')?.scrollIntoView({ block: 'start' });
+            }}>Open timetable <ArrowDown aria-hidden="true" /></button>
+          </div>
+        </header>
 
-        {!session ? (
-          <p className="mt-3 text-xs text-[#d4d4dc]">
-            Sign in under Alerts &amp; Account to import your VTOP timetable and detect open study windows.
-          </p>
-        ) : freeSlots.length === 0 ? (
-          <p className="mt-3 text-xs text-[#d4d4dc]">
-            No gaps found for Monday yet—click &ldquo;Sync VTOP Demo Snapshot&rdquo; to load sample slots.
-          </p>
-        ) : (
-          <div className="mt-4 grid gap-3 md:grid-cols-2">
-            {freeSlots.map((slot) => (
-              <div
-                key={`${slot.dayOfWeek}-${slot.startLabel}`}
-                className="rounded border border-[#272730] bg-black p-3.5 text-xs"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono-tabular font-bold text-white">
-                    {slot.startLabel} – {slot.endLabel}
-                  </span>
-                  <StatusBadge label={`${slot.durationMinutes} min free`} tone="good" />
+        <section id="academic-tools" className="academic-tools" aria-label="Academic tools">
+          <nav className="academic-tabs" aria-label="Academics sections">
+            {views.map(({ id, label, icon: Icon }) => (
+              <button type="button" key={id} className={`academic-tab academic-tab-${id}`}
+                aria-current={view === id ? 'page' : undefined} onClick={() => changeView(id)}>
+                <Icon aria-hidden="true" />{label}
+              </button>
+            ))}
+          </nav>
+
+          <div className={`academic-board academic-board-${view}`}>
+            <CourseOptions courses={courses} />
+            {view === 'timetable' ? (
+              <AcademicTimetable key={session?.user.id ?? 'guest'} token={token} courses={courses} />
+            ) : (
+              <>
+                <div className="academic-toolbar">
+                  {selectedGroup ? (
+                    <button className="academic-button academic-secondary" type="button" onClick={() => changeView('groups')}>
+                      Browse all study groups
+                    </button>
+                  ) : (
+                    <>
+                      <label className="academic-search">
+                        <Search aria-hidden="true" />
+                        <span className="sr-only">Search {view === 'notes' ? 'notes' : 'study groups'}</span>
+                        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+                          placeholder={view === 'notes' ? 'Search notes or topics…' : 'Search study groups…'} />
+                      </label>
+                      <label className="academic-filter">
+                        <span className="sr-only">Filter by course code</span>
+                        <input list="academic-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="Course code" />
+                      </label>
+                      {view === 'notes' && (
+                        <label className="academic-filter">
+                          <span className="sr-only">Filter by faculty</span>
+                          <input value={faculty} onChange={(event) => setFaculty(event.target.value)} placeholder="Faculty" />
+                        </label>
+                      )}
+                      {session ? (
+                        <button type="button" className="academic-button" aria-expanded={openForm === view}
+                          onClick={() => setOpenForm(openForm === view ? undefined : view)}>
+                          {view === 'notes' ? 'Share notes' : 'Create group'}
+                        </button>
+                      ) : (
+                        <Link to="/login" className="academic-button">
+                          {view === 'notes' ? 'Sign in to share' : 'Sign in to create a group'}
+                        </Link>
+                      )}
+                    </>
+                  )}
                 </div>
-                {slot.suggestedStudyGroups.length > 0 && (
-                  <p className="mt-2 text-[#d4d4dc]">
-                    Matching study group: {slot.suggestedStudyGroups[0]?.name}
+
+                {session && openForm === 'notes' && view === 'notes' && (
+                  <ShareNoteForm busy={Boolean(pending)}
+                    run={(action, confirmation) => void runAction('create', action, confirmation)} />
+                )}
+                {session && openForm === 'groups' && view === 'groups' && (
+                  <StudyGroupForm busy={Boolean(pending)}
+                    run={(action, confirmation) => void runAction('create', action, confirmation)} />
+                )}
+                {feedback && (
+                  <p className={`academic-feedback${feedback.error ? ' academic-error' : ''}`} role={feedback.error ? 'alert' : 'status'}>
+                    {feedback.text}
                   </p>
                 )}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 text-[#4ca1fe]" aria-hidden="true" />
-            <h2 className="font-anton text-lg tracking-wide text-white">Multi-Faculty Shared Notes</h2>
-          </div>
-          {loading ? (
-            <div className="h-24 animate-pulse vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f]" />
-          ) : (
-            notes.map((note) => (
-              <article
-                key={note.id}
-                className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="font-mono-tabular text-[#fdd633]">{note.course.code}</span>
-                    <h3 className="mt-1 text-sm font-bold text-white">{note.title}</h3>
-                    <p className="mt-1 text-[#9e9eae]">
-                      Faculty: {note.facultyName} · Uploaded by {note.uploader.fullName}
-                    </p>
+                {activeFeed.loading ? (
+                  <p className="academic-state" role="status">Loading {view === 'notes' ? 'notes' : 'study groups'}…</p>
+                ) : activeFeed.failed ? (
+                  <div className="academic-state" role="status">
+                    <p>Couldn’t load {view === 'notes' ? 'notes' : 'study groups'}.</p>
+                    <button type="button" className="academic-button academic-secondary" onClick={() => setRevision((value) => value + 1)}>Try again</button>
                   </div>
-                  <StatusBadge label={`${note.upvoteCount} upvotes`} tone="neutral" />
-                </div>
-              </article>
-            ))
-          )}
-        </section>
-
-        <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Users className="h-4 w-4 text-[#55d89a]" aria-hidden="true" />
-            <h2 className="font-anton text-lg tracking-wide text-white">Course Study Groups</h2>
-          </div>
-          {loading ? (
-            <div className="h-24 animate-pulse vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f]" />
-          ) : (
-            groups.map((grp) => (
-              <article
-                key={grp.id}
-                className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
+                ) : (
                   <div>
-                    <span className="font-mono-tabular text-[#4ca1fe]">{grp.course.code}</span>
-                    <h3 className="mt-1 text-sm font-bold text-white">{grp.name}</h3>
+                    {view === 'notes' && notes.length === 0 &&
+                      <p className="academic-state academic-wide">{search || course || faculty ? 'No notes match your filters.' : 'No notes have been shared yet.'}</p>}
+                    {view === 'groups' && groups.length === 0 &&
+                      <p className="academic-state academic-wide">
+                        {selectedGroup ? 'This study group is no longer listed.' : search || course ? 'No groups match your filters.' : 'No study groups have been posted yet.'}
+                      </p>}
+                    {!openForm && view === 'notes' && <DashboardPages key={search + course + faculty} items={notes} label="Note" limit={2} renderItem={(note) => {
+                      const href = safeNoteLink(note.fileUrl);
+                      const upvoted = Boolean(session && note.upvoted);
+                      return (
+                        <article className="academic-card" key={note.id}>
+                          <div className="academic-card-header">
+                            <div className="academic-card-icon"><BookOpen aria-hidden="true" /></div>
+                            <div>
+                              <span className="academic-course">{note.course.code} · {note.course.title}</span>
+                              <h2>{note.title}</h2>
+                            </div>
+                          </div>
+                          <p><strong>Faculty</strong> {note.facultyName}</p>
+                          {note.moduleTag && <p><strong>Topic</strong> {note.moduleTag}</p>}
+                          <p className="academic-muted">Shared by {note.uploader.fullName}</p>
+                          <footer className="academic-row academic-spread">
+                            {href ? (
+                              <a className="academic-button" href={href} target="_blank" rel="noopener noreferrer">
+                                {href.startsWith('/') ? 'Download PDF' : 'Open notes'} <ArrowUpRight aria-hidden="true" />
+                              </a>
+                            ) : <span>Attachment unavailable</span>}
+                            {session ? (
+                              <button className="academic-button academic-secondary" type="button" aria-pressed={upvoted}
+                                aria-label={`${upvoted ? 'Remove upvote for' : 'Upvote'} ${note.title}`}
+                                disabled={Boolean(pending)} onClick={() => void runAction(note.id, () =>
+                                  apiRequest(`${academicsApi}/notes/${note.id}/upvote`, {
+                                    method: 'POST', body: JSON.stringify({ upvoted: !upvoted }),
+                                  }), upvoted ? 'Upvote removed.' : 'Note upvoted.')}>
+                                <ArrowUp aria-hidden="true" />{pending === note.id ? 'Saving…' : note.upvoteCount}
+                              </button>
+                            ) : <span className="academic-muted">{note.upvoteCount} {note.upvoteCount === 1 ? 'upvote' : 'upvotes'}</span>}
+                          </footer>
+                        </article>
+                      );
+                    }} />}
+                    {!openForm && view === 'groups' && <DashboardPages key={search + course + (selectedGroup ?? '')} items={groups} label="Study group" limit={2} renderItem={(group) => {
+                      const joined = session && (group.hasJoined || session.user.id === group.creator?.id);
+                      const full = group._count.members >= group.maxMembers;
+                      return (
+                        <article className="academic-card academic-group" key={group.id}>
+                          <div className="academic-card-header">
+                            <div className="academic-card-icon"><Users aria-hidden="true" /></div>
+                            <div>
+                              <span className="academic-course">{group.course.code} · {group.course.title}</span>
+                              <h2>{group.name}</h2>
+                            </div>
+                          </div>
+                          <p>{group.description}</p>
+                          <p className="academic-meta"><Clock3 aria-hidden="true" />
+                            {group.dayOfWeek && group.startMinute !== null && group.endMinute !== null
+                              ? `${days[group.dayOfWeek - 1]} · ${clockTime(group.startMinute)}–${clockTime(group.endMinute)} IST`
+                              : 'Meeting time to be decided'}
+                          </p>
+                          {group.location && <p className="academic-meta"><MapPin aria-hidden="true" />{group.location}</p>}
+                          <footer className="academic-row academic-spread">
+                            <span className="academic-muted">{group._count.members} of {group.maxMembers} members</span>
+                            {joined ? <span className="academic-confirmed">Joined</span> : full ? <span className="academic-muted">Group full</span> : session ? (
+                              <button className="academic-button" type="button" disabled={Boolean(pending)}
+                                onClick={() => void runAction(group.id, () =>
+                                  apiRequest(`${academicsApi}/study-groups/${group.id}/join`, { method: 'POST' }),
+                                'You joined the group.')}>
+                                {pending === group.id ? 'Joining…' : 'Join group'}
+                              </button>
+                            ) : <Link to="/login" className="academic-button">Sign in to join</Link>}
+                          </footer>
+                        </article>
+                      );
+                    }} />}
                   </div>
-                  <StatusBadge
-                    label={`${grp._count.members}/${grp.maxMembers} members`}
-                    tone="accent"
-                  />
-                </div>
-                <p className="mt-2 text-[#d4d4dc]">{grp.description}</p>
-                {grp.location && <p className="mt-1.5 text-[#9e9eae]">Venue: {grp.location}</p>}
-              </article>
-            ))
-          )}
+                )}
+              </>
+            )}
+          </div>
         </section>
       </div>
     </div>

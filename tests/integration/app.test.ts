@@ -984,6 +984,8 @@ describe('Fastify App Integration & Contracts', () => {
     });
     expect(listRes.statusCode).toBe(200);
     expect(listRes.json().transactions).toHaveLength(1);
+  });
+
   it('connects VTOP with 2-step CAPTCHA, saves encrypted credentials, syncs events, and pushes registration to VTOP', async () => {
     const { setVtopLiveAdapterForTest } = await import('../../src/modules/integration/vtop-live.service.js');
     const { encryptVtopSecret } = await import('../../src/modules/integration/vtop-crypto.js');
@@ -1108,6 +1110,8 @@ describe('Fastify App Integration & Contracts', () => {
         title: 'VTOP Live Hackathon',
         venue: 'Anna Auditorium',
         capacity: 200,
+        endsAt: new Date(Date.now() + 97200000),
+        isInternalRegistration: true,
         externalSource: 'VTOP',
         externalEventId: 'vtop-EVT-901',
         registrationUrl: 'https://vtop.vit.ac.in/vtop/events/register',

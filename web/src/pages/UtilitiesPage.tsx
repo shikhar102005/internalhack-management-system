@@ -1,233 +1,222 @@
 import { useEffect, useState } from 'react';
-import { PackageSearch, ShoppingBag, Users2 } from 'lucide-react';
+import { ArrowDown, PackageSearch, Search, ShoppingBag, UsersRound } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { DashboardPages } from '../components/DashboardPage.tsx';
+import { getStoredSession } from '../lib/api.ts';
+import { ListingCard, ProjectCard, ReportCard } from './utilities/UtilityCards.tsx';
+import { createLabels, UtilityCreateForm, type UtilitySection } from './utilities/UtilityForms.tsx';
 import {
-  apiRequest,
-  getStoredSession,
-  type CollaboratorRecord,
-  type LostFoundRecord,
-  type MarketplaceRecord,
-} from '../lib/api.ts';
-import { StatusBadge } from '../components/StatusBadge.tsx';
+  categories, marketStatuses, requestError, useUtilityRequest, utilityApi, writeUtility,
+  type Listing, type Project, type Report, type RunUtilityAction,
+} from './utilities/data.ts';
+import './utilities/utilities.css';
+
+const sections = [
+  { id: 'lost-found', name: 'Lost & Found', icon: PackageSearch, about: 'Report a missing or found item and get alerts when a report looks like a match.' },
+  { id: 'marketplace', name: 'Marketplace', icon: ShoppingBag, about: 'List an item for sale, exchange, or giveaway on campus.' },
+  { id: 'collaborators', name: 'Collaborators', icon: UsersRound, about: 'Find teammates by project interests and skills.' },
+] as const;
 
 export function UtilitiesPage() {
-  const [lostFound, setLostFound] = useState<LostFoundRecord[]>([]);
-  const [marketplace, setMarketplace] = useState<MarketplaceRecord[]>([]);
-  const [collaborators, setCollaborators] = useState<CollaboratorRecord[]>([]);
-  const [kind, setKind] = useState<'LOST' | 'FOUND'>('FOUND');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('ELECTRONICS');
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const session = getStoredSession();
-
-  async function refreshAll() {
-    const [lf, mp, cb] = await Promise.all([
-      apiRequest<{ items: LostFoundRecord[] }>('/api/v1/utilities/lost-found'),
-      apiRequest<{ items: MarketplaceRecord[] }>('/api/v1/utilities/marketplace'),
-      apiRequest<{ posts: CollaboratorRecord[] }>('/api/v1/utilities/collaborators'),
-    ]);
-    setLostFound(lf.items);
-    setMarketplace(mp.items);
-    setCollaborators(cb.posts);
-  }
+  const [params, setParams] = useSearchParams();
+  const selected = sections.find((section) => section.id === params.get('view')) ?? sections[0];
+  const { id: view, icon: SectionIcon } = selected;
+  const [session, setSession] = useState(getStoredSession);
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('');
+  const [kind, setKind] = useState('');
+  const [status, setStatus] = useState('');
+  const [mine, setMine] = useState(false);
+  const [compose, setCompose] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([
-      apiRequest<{ items: LostFoundRecord[] }>('/api/v1/utilities/lost-found'),
-      apiRequest<{ items: MarketplaceRecord[] }>('/api/v1/utilities/marketplace'),
-      apiRequest<{ posts: CollaboratorRecord[] }>('/api/v1/utilities/collaborators'),
-    ])
-      .then(([lf, mp, cb]) => {
-        if (!active) return;
-        setLostFound(lf.items);
-        setMarketplace(mp.items);
-        setCollaborators(cb.posts);
-      })
-      .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load utilities');
-      });
+    const syncSession = () => {
+      const current = getStoredSession();
+      setSession(current);
+      if (!current) {
+        setMine(false);
+        setCompose(false);
+      }
+    };
+    window.addEventListener('vit-auth-changed', syncSession);
+    window.addEventListener('storage', syncSession);
     return () => {
-      active = false;
+      window.removeEventListener('vit-auth-changed', syncSession);
+      window.removeEventListener('storage', syncSession);
     };
   }, []);
 
-  async function handlePostLostFound(e: React.FormEvent) {
-    e.preventDefault();
-    setNotice('');
-    setError('');
-    try {
-      const res = await apiRequest<{ matches: unknown[] }>('/api/v1/utilities/lost-found', {
-        method: 'POST',
-        body: JSON.stringify({ kind, title, description, category }),
-      });
-      setTitle('');
-      setDescription('');
-      setNotice(
-        `Report submitted. Automatic matcher found ${res.matches.length} candidate match(es).`
-      );
-      await refreshAll();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to post lost & found item');
-    }
+  const filters = new URLSearchParams();
+  if (mine && session) filters.set('mine', 'true');
+  if (view !== 'collaborators') {
+    if (query) filters.set('q', query);
+    if (category) filters.set('category', category);
+    if (kind) filters.set('kind', kind);
+    if (status) filters.set('status', status);
+  }
+  const endpoint = utilityApi + '/' + view + (filters.size ? '?' + filters : '');
+  const token = session?.accessToken;
+  const reports = useUtilityRequest<{ items: Report[] }>(view === 'lost-found' ? endpoint : null, token, revision);
+  const listings = useUtilityRequest<{ items: Listing[] }>(view === 'marketplace' ? endpoint : null, token, revision);
+  const projects = useUtilityRequest<{ posts: Project[] }>(view === 'collaborators' ? endpoint : null, token, revision);
+  const feed = view === 'lost-found' ? reports : view === 'marketplace' ? listings : projects;
+
+  function clearFilters() {
+    setSearch('');
+    setQuery('');
+    setCategory('');
+    setKind('');
+    setStatus('');
   }
 
+  function changeSection(section: UtilitySection) {
+    setParams(section === 'lost-found' ? {} : { view: section });
+    clearFilters();
+    setMine(false);
+    setCompose(false);
+    setFeedback(undefined);
+  }
+
+  const run: RunUtilityAction = (action, finish) => {
+    if (!session || busy) return;
+    setBusy(true);
+    setFeedback(undefined);
+    void action().then((text) => {
+      finish?.();
+      setFeedback({ text });
+      setRevision((value) => value + 1);
+    }).catch((error) => {
+      setFeedback({ error: true, text: requestError(error, 'Could not complete that action. Try again.') });
+    }).finally(() => setBusy(false));
+  };
+
+  function create(data: object) {
+    run(async () => {
+      const result = await writeUtility<{ matches?: unknown[] }>('/' + view, 'POST', data);
+      if (view === 'lost-found') {
+        const count = result.matches?.length ?? 0;
+        return count
+          ? `Report posted. Found ${count} possible ${count === 1 ? 'match' : 'matches'} to review.`
+          : 'Report posted. We’ll alert you when a possible match is found.';
+      }
+      return view === 'marketplace' ? 'Your listing is live.' : 'Your project is open for applications.';
+    }, () => {
+      clearFilters();
+      setMine(true);
+      setCompose(false);
+    });
+  }
+
+  const visibleProjects = (projects.data?.posts ?? []).filter((post) =>
+    [post.title, post.description, post.domain, ...post.skillsNeeded].some((part) => part.toLowerCase().includes(query.toLowerCase())));
+  const hasResults = view === 'lost-found' ? reports.data?.items.length :
+    view === 'marketplace' ? listings.data?.items.length : visibleProjects.length;
+  const cardControls = { session, busy, revision, run };
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-3xl text-white">
-          Lost &amp; Found, Marketplace &amp; Collaborators
-        </h1>
-        <p className="mt-1 text-sm text-[#d4d4dc]">
-          Automatic cross-matching for lost/found reports, student resale listings, and project teams.
-        </p>
-      </div>
-
-      {error && (
-        <div role="alert" className="rounded border vitsy-slide-down border-[#ff4d5a]/60 bg-[#2a0c10] px-4 py-2.5 text-xs text-[#ff9aa2]">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="rounded border vitsy-slide-down border-[#55d89a]/60 bg-[#0b2619] px-4 py-2.5 text-xs text-[#67f5ae]">
-          {notice}
-        </div>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-12">
-        <section className="space-y-3 lg:col-span-7">
-          <div className="flex items-center gap-2">
-            <PackageSearch className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
-            <h2 className="font-anton text-lg tracking-wide text-white">Lost &amp; Found Feed</h2>
+    <div className="vitsy utilities-workspace">
+      <div className="utility-stage">
+        <header className="utility-hero">
+          <div className="utility-title">
+            <h1>Student <br />Utilities</h1>
           </div>
-          {lostFound.map((item) => (
-            <article
-              key={item.id}
-              className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <StatusBadge
-                      label={item.kind}
-                      tone={item.kind === 'LOST' ? 'danger' : 'good'}
-                    />
-                    <span className="font-mono-tabular text-[#9e9eae]">{item.category}</span>
-                  </div>
-                  <h3 className="mt-1.5 text-sm font-bold text-white">{item.title}</h3>
+          <div className="utility-hero-action">
+            <h2><SectionIcon aria-hidden="true" /> {selected.name}</h2>
+            <p>{selected.about}</p>
+            {session ? (
+              <button type="button" className="utility-button utility-white" aria-expanded={compose} onClick={() => {
+                setCompose(true);
+                document.getElementById('utility-content')?.scrollIntoView({ block: 'start' });
+              }}>{createLabels[view]} <ArrowDown aria-hidden="true" /></button>
+            ) : <Link to="/login" className="utility-button utility-white">Sign in to post</Link>}
+          </div>
+        </header>
+
+        <section id="utility-content" aria-label="Utilities tools">
+          <nav className="utility-tabs" aria-label="Utilities sections">
+            {sections.map(({ id, name, icon: Icon }) => (
+              <button type="button" className={`utility-tab utility-tab-${id}`} key={id} disabled={busy} onClick={() => changeSection(id)}
+                aria-current={view === id ? 'page' : undefined}><Icon aria-hidden="true" />{name}</button>
+            ))}
+          </nav>
+
+          <div className={`utility-board utility-board-${view}`}>
+            {compose && session && <UtilityCreateForm key={view} section={view} pending={busy} submit={create} cancel={() => setCompose(false)} />}
+            <form className="utility-toolbar" aria-label={`Search ${selected.name}`} onSubmit={(event) => {
+              event.preventDefault();
+              setQuery(search.trim());
+            }}>
+              <label className="utility-search">
+                <Search aria-hidden="true" />
+                <span className="sr-only">Search term</span>
+                <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+                  maxLength={120} placeholder={view === 'collaborators' ? 'Projects or skills' : 'Search items…'} />
+              </label>
+              <button className="utility-button utility-white" type="submit">Search</button>
+              {view !== 'collaborators' && <>
+                <label className="utility-select">
+                  <span className="sr-only">Category</span>
+                  <select value={category} onChange={(event) => setCategory(event.target.value)}>
+                    <option value="">All categories</option>
+                    {categories.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                  </select>
+                </label>
+                <label className="utility-select">
+                  <span className="sr-only">{view === 'lost-found' ? 'Report type' : 'Listing type'}</span>
+                  <select value={kind} onChange={(event) => setKind(event.target.value)}>
+                    <option value="">All types</option>
+                    {view === 'lost-found' ? <>
+                      <option value="LOST">Lost</option><option value="FOUND">Found</option>
+                    </> : <><option value="SALE">Sale or giveaway</option><option value="EXCHANGE">Exchange</option></>}
+                  </select>
+                </label>
+              </>}
+              {view === 'lost-found' && <label className="utility-select">
+                <span className="sr-only">Report status</span>
+                <select value={status} onChange={(event) => setStatus(event.target.value)}>
+                  <option value="">All statuses</option><option value="OPEN">Open</option>
+                  <option value="MATCHED">Matched</option><option value="RESOLVED">Resolved</option>
+                </select>
+              </label>}
+              {view === 'marketplace' && mine && <label className="utility-select">
+                <span className="sr-only">Listing status</span>
+                <select value={status} onChange={(event) => setStatus(event.target.value)}>
+                  <option value="">All statuses</option>
+                  {marketStatuses.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                </select>
+              </label>}
+              {session && <label className="utility-own">
+                <input type="checkbox" checked={mine} onChange={(event) => { setMine(event.target.checked); setStatus(''); }} />
+                {view === 'lost-found' ? 'My reports' : view === 'marketplace' ? 'My listings' : 'My projects'}
+              </label>}
+            </form>
+
+            {feedback && <p className={`utility-feedback${feedback.error ? ' utility-error' : ''}`}
+              role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+
+            {feed.loading ? <p className="utility-state" role="status">Loading {selected.name.toLowerCase()}…</p> :
+              feed.failed ? (
+                <div className="utility-state" role="status">
+                  <p>Couldn’t load {selected.name.toLowerCase()}.</p>
+                  <button type="button" className="utility-button utility-white" onClick={() => setRevision((value) => value + 1)}>Try again</button>
                 </div>
-                <StatusBadge label={item.status} tone="neutral" />
-              </div>
-              <p className="mt-2 text-[#d4d4dc]">{item.description}</p>
-              <p className="mt-1.5 text-[#9e9eae]">
-                Reporter: {item.reporter.fullName}
-                {item.building ? ` · ${item.building.code}` : ''}
-              </p>
-            </article>
-          ))}
-        </section>
-
-        <section className="lg:col-span-5">
-          <form
-            onSubmit={handlePostLostFound}
-            className="space-y-3 vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-5"
-          >
-            <h2 className="text-sm font-bold text-white">Report Lost or Found Item</h2>
-            <div className="grid grid-cols-2 gap-3">
-              <select
-                aria-label="Report kind"
-                value={kind}
-                onChange={(e) => setKind(e.target.value as 'LOST' | 'FOUND')}
-                className="h-9 rounded border border-[#272730] bg-black px-2.5 text-xs text-white"
-              >
-                <option value="LOST">LOST</option>
-                <option value="FOUND">FOUND</option>
-              </select>
-              <input
-                type="text"
-                aria-label="Item category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                placeholder="Category"
-                className="h-9 rounded border border-[#272730] bg-black px-2.5 text-xs text-white"
-              />
-            </div>
-            <input
-              type="text"
-              required
-              minLength={3}
-              aria-label="Item title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Title (e.g., Black Sony Headphone Case)"
-              className="h-9 w-full rounded border border-[#272730] bg-black px-3 text-xs text-white placeholder:text-[#9e9eae]"
-            />
-            <textarea
-              required
-              minLength={5}
-              rows={3}
-              aria-label="Item description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Where and when it was lost/found…"
-              className="w-full rounded border border-[#272730] bg-black p-2.5 text-xs text-white placeholder:text-[#9e9eae]"
-            />
-            <button
-              type="submit"
-              disabled={!session}
-              className="inline-flex h-9 w-full cursor-pointer items-center justify-center rounded bg-white text-xs font-bold text-black hover:bg-[#e8e8ee] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {session ? 'Submit & Run Auto-Matcher' : 'Sign in to Report Item'}
-            </button>
-          </form>
-        </section>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <ShoppingBag className="h-4 w-4 text-[#55d89a]" aria-hidden="true" />
-            <h2 className="font-anton text-lg tracking-wide text-white">Campus Marketplace</h2>
-          </div>
-          {marketplace.map((m) => (
-            <div
-              key={m.id}
-              className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-white">{m.title}</h3>
-                  <p className="mt-1 text-[#d4d4dc]">{m.description}</p>
+              ) : !hasResults ? (
+                <div className="utility-state" role="status">
+                  <p>{query || category || kind || status ? 'Nothing matches your filters.' : mine ? 'You haven’t posted here yet.' : 'No posts yet.'}</p>
+                  {(query || category || kind || status) && <button type="button" className="utility-link-button" onClick={clearFilters}>Clear filters</button>}
                 </div>
-                <StatusBadge label={`₹${m.priceInr}`} tone="good" />
-              </div>
-            </div>
-          ))}
-        </section>
-
-        <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Users2 className="h-4 w-4 text-[#4ca1fe]" aria-hidden="true" />
-            <h2 className="font-anton text-lg tracking-wide text-white">Collaborator &amp; Teammate Finder</h2>
+              ) : (
+                <div>
+                  {!compose && view === 'lost-found' && <DashboardPages key={endpoint} items={reports.data?.items ?? []} label="Report" limit={2} renderItem={(item) => <ReportCard key={item.id} item={item} {...cardControls} />} />}
+                  {!compose && view === 'marketplace' && <DashboardPages key={endpoint} items={listings.data?.items ?? []} label="Listing" limit={2} renderItem={(item) => <ListingCard key={item.id} item={item} {...cardControls} />} />}
+                  {!compose && view === 'collaborators' && <DashboardPages key={endpoint + query} items={visibleProjects} label="Project" limit={2} renderItem={(post) => <ProjectCard key={post.id} post={post} {...cardControls} />} />}
+                </div>
+              )}
           </div>
-          {collaborators.map((c) => (
-            <div
-              key={c.id}
-              className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <h3 className="text-sm font-bold text-white">{c.title}</h3>
-                <StatusBadge label={c.domain} tone="accent" />
-              </div>
-              <p className="mt-1.5 text-[#d4d4dc]">{c.description}</p>
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {c.skillsNeeded.map((skill) => (
-                  <StatusBadge key={skill} label={skill} tone="neutral" />
-                ))}
-              </div>
-            </div>
-          ))}
         </section>
       </div>
     </div>

@@ -64,6 +64,14 @@ A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** bac
    - Navigation Dashboard (self-hosted interactive 3D campus map): [http://localhost:5173/dashboard/navigation](http://localhost:5173/dashboard/navigation)
    - Swagger API Docs: [http://localhost:3000/docs](http://localhost:3000/docs)
 
+### Check the database connection
+
+Use the connection strings from your project’s **Connect** panel for the root `.env`. `DATABASE_URL` is what Fastify uses through Prisma at runtime. `DIRECT_URL` is used by the Prisma migration and seed commands when set. For a local PostgreSQL instance, both can point to the same development database. [Supabase Prisma connection guide](https://supabase.com/docs/guides/database/prisma)
+
+After starting the backend, open [database readiness](http://localhost:3000/health/db). `200` means Prisma reached PostgreSQL and the Academics and Utilities tables exist. `503` with `schema_missing` means PostgreSQL is reachable and the required tables are missing. `503` with `unavailable` means the database check failed. The regular `/health` checks the API process independently.
+
+Check the actual page endpoints with `GET /api/v1/academics/notes` and `GET /api/v1/utilities/lost-found`. These should return `200` with JSON, including when the database has no posts. Write operations require a bearer token. Configure Supabase Auth for sign-in and Supabase Storage for PDF uploads.
+
 ---
 
 ## Verification Commands

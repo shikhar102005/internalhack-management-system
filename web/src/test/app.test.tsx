@@ -129,6 +129,30 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(screen.queryByRole('link', { name: /open in new tab/i })).not.toBeInTheDocument();
   });
 
+  it('slides the campus map sidebar closed and restores keyboard focus when it reopens', async () => {
+    render(
+      <MemoryRouter initialEntries={['/dashboard/navigation']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    const sidebar = screen.getByRole('complementary', { name: 'Dashboard menu' });
+    const frame = await screen.findByTitle('VIT Map - Vellore campus');
+    fireEvent.click(screen.getByRole('button', { name: 'Close dashboard menu' }));
+    expect(sidebar).toHaveAttribute('inert');
+
+    const opener = screen.getByRole('button', { name: 'Open dashboard menu' });
+    expect(opener).toHaveFocus();
+    fireEvent.click(opener);
+
+    const closer = screen.getByRole('button', { name: 'Close dashboard menu' });
+    expect(closer).toHaveFocus();
+    expect(sidebar).not.toHaveAttribute('inert');
+    fireEvent.keyDown(closer, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Open dashboard menu' })).toHaveFocus();
+    expect(screen.getByTitle('VIT Map - Vellore campus')).toBe(frame);
+  });
+
   it('redirects unauthenticated Alerts & Account visits directly to /login and shows Sign in button in sidebar', async () => {
     render(
       <MemoryRouter initialEntries={['/dashboard/notifications']}>
@@ -146,15 +170,15 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(await screen.findByRole('link', { name: /^sign in$/i })).toHaveAttribute('href', '/login');
   });
 
-  it('includes a Hostel button in the dashboard that opens Hostel Cleaning & Maintenance', async () => {
+  it('includes Hostel in the dashboard sidebar and opens Hostel Cleaning & Maintenance', async () => {
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AppRoutes />
       </MemoryRouter>
     );
 
-    const hostelBtn = await screen.findByRole('link', { name: /hostel desk/i });
-    fireEvent.click(hostelBtn);
+    const hostelLink = await screen.findByRole('link', { name: /^hostel$/i });
+    fireEvent.click(hostelLink);
 
     expect(
       await screen.findByRole('heading', { name: /hostel cleaning & maintenance/i })
@@ -555,26 +579,15 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       </MemoryRouter>
     );
 
+    const creditsTab = await screen.findByRole('button', { name: /^mess credits$/i });
+    fireEvent.click(creditsTab);
+
     expect(await screen.findByRole('heading', { name: /credits available/i })).toBeInTheDocument();
     expect(screen.getByText(/which paid mess do you want\?/i)).toBeInTheDocument();
     expect(screen.getByText(/Rohan Verma/i)).toBeInTheDocument();
     expect(screen.getByText(/3 MRP credit\(s\)/i)).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/coordinate meetup/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/coordination note/i)).not.toBeInTheDocument();
-
-    const paidMessSelect = screen.getByLabelText(/^paid mess$/i) as HTMLSelectElement;
-    expect(Array.from(paidMessSelect.options).map((o) => o.value)).toEqual(['m-paid-l']);
-
-    fireEvent.change(screen.getByLabelText(/mrp credits/i), { target: { value: '500' } });
-    fireEvent.change(screen.getByLabelText(/price \(₹\)/i), { target: { value: '450' } });
-    fireEvent.click(screen.getByRole('button', { name: /post sell request/i }));
-
-    expect(await screen.findByText(/mrp credit sell request published/i)).toBeInTheDocument();
-    expect(postedBodies[0]).toMatchObject({
-      messId: 'm-paid-l',
-      creditsCount: 500,
-      askingPriceInr: 450,
-    });
 
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
@@ -588,6 +601,21 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     fireEvent.click(getConnectedBtn);
     expect(writeText).toHaveBeenCalledWith('+91 9876500001');
     expect(await screen.findByRole('button', { name: /^copied$/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /post sell request/i }));
+    const paidMessSelect = (await screen.findByLabelText(/^paid mess$/i)) as HTMLSelectElement;
+    expect(Array.from(paidMessSelect.options).map((o) => o.value)).toEqual(['m-paid-l']);
+
+    fireEvent.change(screen.getByLabelText(/mrp credits/i), { target: { value: '500' } });
+    fireEvent.change(screen.getByLabelText(/price \(₹\)/i), { target: { value: '450' } });
+    fireEvent.click(screen.getByRole('button', { name: /post sell request/i }));
+
+    expect(await screen.findByText(/mrp credit sell request published/i)).toBeInTheDocument();
+    expect(postedBodies[0]).toMatchObject({
+      messId: 'm-paid-l',
+      creditsCount: 500,
+      askingPriceInr: 450,
+    });
 
     localStorage.removeItem('vit_campus_session');
   });

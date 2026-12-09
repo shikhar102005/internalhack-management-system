@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Bell, ShieldCheck } from 'lucide-react';
+import { DashboardPage, DashboardPages, DashboardTabs } from '../components/DashboardPage.tsx';
+import { VtopConnectPanel } from '../components/VtopConnectPanel.tsx';
 import {
   apiRequest,
   getStoredSession,
@@ -8,8 +10,13 @@ import {
   type NotificationRecord,
   type StoredSession,
 } from '../lib/api.ts';
-import { StatusBadge } from '../components/StatusBadge.tsx';
-import { VtopConnectPanel } from '../components/VtopConnectPanel.tsx';
+import { isDashboardPreview } from '../lib/dashboard-preview.ts';
+
+const tabs = [{ id: 'alerts', label: 'Alerts' }, { id: 'account', label: 'Account' }] as const;
+const previewAlerts = [
+  { id: 'preview-alert-1', title: 'Possible match for your notebook', body: 'A found item was reported near the Central Library. Review it in Lost & Found.', tier: 1, module: 'UTILITIES', isRead: false },
+  { id: 'preview-alert-2', title: 'Campus Innovation Showcase', body: 'Upcoming student projects and live demos at PRP Auditorium.', tier: 2, module: 'EVENTS', isRead: false },
+];
 
 function readOAuthCallbackParams() {
   const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
@@ -31,6 +38,8 @@ export function NotificationsPage() {
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [tab, setTab] = useState<typeof tabs[number]['id']>('alerts');
+
   const callbackRef = useRef<ReturnType<typeof readOAuthCallbackParams> | null>(null);
   if (callbackRef.current === null) {
     callbackRef.current = readOAuthCallbackParams();
@@ -47,9 +56,7 @@ export function NotificationsPage() {
   async function loadNotifications() {
     if (!getStoredSession()) return;
     try {
-      const res = await apiRequest<{ notifications: NotificationRecord[] }>(
-        '/api/v1/notifications'
-      );
+      const res = await apiRequest<{ notifications: NotificationRecord[] }>('/api/v1/notifications');
       setNotifications(res.notifications);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to load notifications');
@@ -141,137 +148,90 @@ export function NotificationsPage() {
     }
   }
 
-  // Redirect unauthenticated users straight to the unified VITSY /login page (unless finishing OAuth callback)
-  if (!session && !exchangingOAuth && !error) {
+  const preview = isDashboardPreview();
+
+  if (!session && !exchangingOAuth && !error && !preview) {
     return <Navigate to="/login" replace />;
   }
 
-  if (!session) {
+  if (!session && !preview) {
     return (
-      <div className="space-y-4">
-        <div className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-6 text-sm text-[#d4d4dc]">
-          {error ? (
-            <div className="space-y-3">
-              <p role="alert" className="text-[#ff9aa2]">
-                {error}
-              </p>
-              <button
-                type="button"
-                onClick={() => navigate('/login', { replace: true })}
-                className="vitsy-btn inline-flex h-9 cursor-pointer items-center rounded bg-[#2b6be0] px-4 text-xs font-bold text-white"
-              >
-                Back to Sign In
-              </button>
-            </div>
-          ) : (
-            <p>Completing Google Sign-In…</p>
-          )}
+      <DashboardPage title="Alerts & Account" icon={Bell} color="pink">
+        <div className="dash-panel">
+          <div className="dash-card">
+            {error ? (
+              <div className="space-y-3">
+                <p role="alert" className="dash-feedback dash-error">{error}</p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/login', { replace: true })}
+                  className="dash-button"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+            ) : (
+              <p>Completing Google Sign-In…</p>
+            )}
+          </div>
         </div>
-      </div>
+      </DashboardPage>
     );
   }
 
+  const alerts = preview && !session ? previewAlerts : notifications;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-display text-3xl text-white">
-            VTOP Credentials &amp; Smart Alerts
-          </h1>
-          <p className="mt-1 text-sm text-[#d4d4dc]">
-            Store your VTOP credentials once so Events, Academics, and Hostel tabs can fetch and
-            sync live portal data automatically.
-          </p>
-        </div>
-      </div>
-
-      {error && (
-        <div role="alert" className="vitsy-slide-down rounded border border-[#ff4d5a]/60 bg-[#2a0c10] px-4 py-2.5 text-xs text-[#ff9aa2]">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="vitsy-slide-down rounded border border-[#55d89a]/60 bg-[#0b2619] px-4 py-2.5 text-xs text-[#67f5ae]">
-          {notice}
-        </div>
-      )}
-
-      {/* Primary VTOP Credential Vault when logged in */}
-      <VtopConnectPanel onSynced={() => void loadNotifications()} />
-
-      <div className="grid gap-6 lg:grid-cols-12">
-        <section className="lg:col-span-5">
-          <div className="vitsy-card space-y-3 rounded-lg border border-[#272730] bg-[#0c0c0f] p-5 text-xs">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-[#55d89a]" aria-hidden="true" />
-              <h2 className="font-anton text-base tracking-wide text-white">Authenticated Session</h2>
-            </div>
-            <div className="space-y-1.5 rounded border border-[#272730] bg-black p-3">
-              <p className="font-semibold text-white">{session.user.fullName}</p>
-              <p className="font-mono-tabular text-[#d4d4dc]">{session.user.vitEmail}</p>
-              <p className="font-mono-tabular text-[#9e9eae]">
-                Role: {session.user.role}
-                {session.user.regNo ? ` · ${session.user.regNo}` : ''}
-              </p>
-            </div>
+    <DashboardPage title="Alerts & Account" icon={Bell} color="pink">
+      <DashboardTabs tabs={tabs} selected={tab} onSelect={setTab} label="Alerts and account sections" />
+      <div className="dash-panel">
+        {error && <p className="dash-feedback dash-error" role="alert">{error}</p>}
+        {notice && <p className="dash-feedback" role="status">{notice}</p>}
+        {session && <VtopConnectPanel onSynced={() => void loadNotifications()} />}
+        {tab === 'alerts' ? (
+          <DashboardPages
+            items={alerts}
+            label="Alert"
+            limit={2}
+            empty={session ? 'No notifications yet.' : 'Sign in to see your notifications.'}
+            renderItem={(alert) => (
+              <article key={alert.id} className="dash-card">
+                <div className="dash-row dash-between">
+                  <span className={`dash-chip${alert.tier === 1 ? ' dash-chip-warn' : ''}`}>
+                    {alert.tier === 1 ? 'Tier 1 · Personal' : 'Tier 2 · Module'}
+                  </span>
+                  <span className="dash-meta capitalize">{alert.module.toLowerCase()}</span>
+                </div>
+                <h2>{alert.title}</h2>
+                <p className="dash-notification-body">{alert.body}</p>
+                {!alert.isRead && session && (
+                  <button type="button" className="dash-button justify-self-start" onClick={() => void handleMarkRead(alert.id)}>
+                    Mark read
+                  </button>
+                )}
+              </article>
+            )}
+          />
+        ) : session ? (
+          <section className="dash-card">
+            <div className="dash-row"><ShieldCheck aria-hidden="true" /><h2>Signed-in account</h2></div>
+            <p><strong>{session.user.fullName}</strong> · {session.user.vitEmail}</p>
+            <p className="dash-meta">{session.user.role}{session.user.regNo ? ' · ' + session.user.regNo : ''}</p>
             <button
               type="button"
+              className="dash-button justify-self-start"
               onClick={() => {
                 saveStoredSession(null);
                 setSession(null);
                 setNotifications([]);
                 navigate('/login', { replace: true });
               }}
-              className="vitsy-btn inline-flex h-9 w-full cursor-pointer items-center justify-center rounded border border-[#3f3f4d] bg-black text-xs font-semibold text-white hover:border-[#ff4d5a] hover:text-[#ff9aa2]"
             >
               Sign Out
             </button>
-          </div>
-        </section>
-
-        <section className="space-y-3 lg:col-span-7">
-          <div className="flex items-center gap-2">
-            <Bell className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
-            <h2 className="font-anton text-lg tracking-wide text-white">Ranked Notification Feed</h2>
-          </div>
-
-          {notifications.length === 0 ? (
-            <div className="rounded-lg border border-[#272730] bg-[#0c0c0f] p-5 text-xs text-[#d4d4dc]">
-              No notifications yet. Connecting VTOP, posting a Lost &amp; Found item, or registering
-              for an event triggers ranked alerts here.
-            </div>
-          ) : (
-            notifications.map((n, idx) => (
-              <article
-                key={n.id}
-                className="vitsy-card vitsy-stagger space-y-2 rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs"
-                style={{ '--stagger': idx } as React.CSSProperties}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <StatusBadge
-                      label={n.tier === 1 ? 'Tier 1 · Requirement' : 'Tier 2 · Module'}
-                      tone={n.tier === 1 ? 'warn' : 'neutral'}
-                    />
-                    <span className="font-mono-tabular text-[#9e9eae]">{n.module}</span>
-                  </div>
-                  {!n.isRead && (
-                    <button
-                      type="button"
-                      onClick={() => void handleMarkRead(n.id)}
-                      className="cursor-pointer text-[#4ca1fe] hover:underline"
-                    >
-                      Mark read
-                    </button>
-                  )}
-                </div>
-                <h3 className="text-sm font-bold text-white">{n.title}</h3>
-                <p className="text-[#d4d4dc]">{n.body}</p>
-              </article>
-            ))
-          )}
-        </section>
+          </section>
+        ) : null}
       </div>
-    </div>
+    </DashboardPage>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { BedDouble, Bell, BookOpen, CalendarDays, Car, Compass, LayoutGrid, LogOut, MapPin, Menu, PackageSearch, PanelLeftClose, UserCheck, UtensilsCrossed, WashingMachine } from 'lucide-react';
+import { BedDouble, Bell, BookOpen, CalendarDays, Car, Clock, Compass, LayoutGrid, LogOut, MapPin, Menu, PackageSearch, PanelLeftClose, UserCheck, UtensilsCrossed, WashingMachine } from 'lucide-react';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
 import { getStoredSession, saveStoredSession } from '../lib/api.ts';
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
@@ -10,7 +10,7 @@ import './dashboard.css';
 const navIcons = {
   navigation: Compass, overview: LayoutGrid, dining: UtensilsCrossed, academics: BookOpen,
   utilities: PackageSearch, transport: Car, events: CalendarDays, services: WashingMachine,
-  hostel: BedDouble, notifications: Bell,
+  hostel: BedDouble, 'ns-autofill': Clock, notifications: Bell,
 };
 
 interface DashboardLayoutProps {

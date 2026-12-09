@@ -7,8 +7,13 @@ import { createRequireAuth } from '../../plugins/auth.js';
 import { buildPrivacyScopedAutofill, importVtopData } from './integration.service.js';
 import {
   connectVtopAccount,
+  getLiveVtopSession,
   syncVtopEventsForUser,
 } from './vtop-live.service.js';
+import {
+  fillNsFormWithPlaywright,
+  scanNsNoticeImage,
+} from './ns-autofill.service.js';
 
 /**
  * Registers Unified VTOP integration and privacy-scoped Form Autofill routes.
@@ -157,6 +162,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
       const user = request.currentUser!;
       return {
         connected: Boolean(user.vtopCookiesEncrypted || user.vtopPasswordEncrypted),
+        hasActiveSession: Boolean(user.vtopCookiesEncrypted || getLiveVtopSession(user.id)),
         savedCredentials: Boolean(user.vtopUsername && user.vtopPasswordEncrypted),
         vtopUsername: user.vtopUsername ?? null,
         portal: user.vtopPortal ?? 'VTOP',
@@ -223,6 +229,50 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
         },
       });
       return { cleared: true };
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/integration/ns/scan',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'],
+      summary: 'Scan a notice or poster photo and extract NS / Late-Hour form fields for preview',
+      body: z.object({
+        imageDataUrl: z.string().min(20),
+      }),
+    },
+    handler: async (request) => {
+      const preview = await scanNsNoticeImage(request.body.imageDataUrl);
+      return { preview };
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/integration/ns/fill',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'],
+      summary: 'Execute fast Playwright NS / Late-Hour form autofill and dispatch notification',
+      body: z.object({
+        school: z.string().trim().max(80).optional(),
+        faculty: z.string().trim().min(2).max(120),
+        venueType: z.enum(['ACADEMIC', 'LAB', 'AUDITORIUM', 'LIBRARY', 'OTHER']),
+        venue: z.string().trim().max(120).optional(),
+        workRelatedTo: z.string().trim().min(2).max(150),
+        briefDetail: z.string().trim().min(2).max(500),
+        fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        fromTime: z.string().regex(/^\d{2}:\d{2}$/),
+        toTime: z.string().regex(/^\d{2}:\d{2}$/),
+        targetUrl: z.string().url().optional(),
+        submit: z.boolean().default(true),
+      }),
+    },
+    handler: async (request) => {
+      return await fillNsFormWithPlaywright(request.currentUser!, request.body);
     },
   });
 }

@@ -63,6 +63,12 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
     description: 'Hostel room cleaning & maintenance dispatch',
   },
   {
+    id: 'ns-autofill',
+    label: 'NS Autofill',
+    to: '/dashboard/ns-autofill',
+    description: 'Scan notice photos and autofill NS late-hour forms via Playwright',
+  },
+  {
     id: 'notifications',
     label: 'Alerts & Account',
     to: '/dashboard/notifications',

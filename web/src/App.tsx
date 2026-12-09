@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage.tsx';
 import { LandingPage } from './pages/LandingPage.tsx';
 import { NavigationPage } from './pages/NavigationPage.tsx';
 import { NotificationsPage } from './pages/NotificationsPage.tsx';
+import { NsAutofillPage } from './pages/NsAutofillPage.tsx';
 import { OverviewPage } from './pages/OverviewPage.tsx';
 import { ServicesPage } from './pages/ServicesPage.tsx';
 import { TransportPage } from './pages/TransportPage.tsx';
@@ -84,6 +85,14 @@ export function AppRoutes() {
         element={
           <DashboardLayout>
             <HostelPage />
+          </DashboardLayout>
+        }
+      />
+      <Route
+        path="/dashboard/ns-autofill"
+        element={
+          <DashboardLayout>
+            <NsAutofillPage />
           </DashboardLayout>
         }
       />

@@ -127,7 +127,13 @@ export function DominoRun({
             {ring ? (
               <span className="ring-tile" aria-hidden="true" />
             ) : green ? (
-              <span className="green-tile" aria-hidden="true" />
+              <>
+                <span className="domino-upright" aria-hidden="true" />
+                <span className="domino-fallen" aria-hidden="true">
+                  <span className="domino-fallen-face" />
+                  <span className="domino-fallen-edge" />
+                </span>
+              </>
             ) : (
               <span
                 className={layout === 'vertical' ? 'yellow-tile' : color + '-tile'}

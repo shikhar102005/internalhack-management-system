@@ -5,7 +5,6 @@ import {
   Utensils, WashingMachine, type LucideIcon,
 } from 'lucide-react';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
-import { DominoRun } from '../components/landing/DominoRun.tsx';
 import './late-hour.css';
 
 const icons: Record<string, LucideIcon> = {
@@ -16,6 +15,62 @@ const icons: Record<string, LucideIcon> = {
 const fields = ['Faculty', 'Venue Type', 'Work Related to', 'Brief Detail'];
 const schedule = ['From Date', 'To Date', 'From Time', 'To Time'];
 
+interface ChainNode {
+  left: string;
+  top: string;
+  angle: number;
+}
+
+const S_CURVE_NODES: ChainNode[] = (() => {
+  const nodes: ChainNode[] = [];
+  const step = 4.62;
+  const r = 8.8;
+  const topY = 4.5;
+  const corner1Cx = 41.2; // 41.2 + 8.8 = 50.0 vertical corridor
+  const corner1Cy = topY + r; // 13.3
+  const vertX = corner1Cx + r; // 50.0
+  const vertCount = 8;
+  const corner2Cy = corner1Cy + (vertCount + 1) * step; // 54.88
+  const corner2Cx = vertX + r; // 58.8
+  const botY = corner2Cy + r; // 59.06
+
+  // 1. Top horizontal run (left to right, uniform 4.62cqw spacing)
+  for (let i = 0; i < 9; i++) {
+    const x = corner1Cx - (8 - i) * step;
+    nodes.push({ left: `${x.toFixed(2)}%`, top: `${topY.toFixed(2)}cqw`, angle: 0 });
+  }
+
+  // 2. Top-center quarter-circle arc (3 equal arc-length steps)
+  for (const deg of [-60, -30, 0]) {
+    const rad = (deg * Math.PI) / 180;
+    const x = corner1Cx + r * Math.cos(rad);
+    const y = corner1Cy + r * Math.sin(rad);
+    nodes.push({ left: `${x.toFixed(2)}%`, top: `${y.toFixed(2)}cqw`, angle: deg + 90 });
+  }
+
+  // 3. Vertical corridor between yellow menu and blue form
+  for (let i = 1; i <= vertCount; i++) {
+    const y = corner1Cy + i * step;
+    nodes.push({ left: `${vertX.toFixed(2)}%`, top: `${y.toFixed(2)}cqw`, angle: 90 });
+  }
+
+  // 4. Bottom-center quarter-circle arc turning smoothly rightward (includes entry at 180°)
+  for (const deg of [180, 150, 120, 90]) {
+    const rad = (deg * Math.PI) / 180;
+    const x = corner2Cx + r * Math.cos(rad);
+    const y = corner2Cy + r * Math.sin(rad);
+    nodes.push({ left: `${x.toFixed(2)}%`, top: `${y.toFixed(2)}cqw`, angle: deg - 90 });
+  }
+
+  // 5. Bottom horizontal run (below blue form, uniform 4.62cqw spacing)
+  for (let i = 1; i <= 7; i++) {
+    const x = corner2Cx + i * step;
+    nodes.push({ left: `${x.toFixed(2)}%`, top: `${botY.toFixed(2)}cqw`, angle: 0 });
+  }
+
+  return nodes;
+})();
+
 function lerpHex(a: string, b: string, t: number): string {
   const pa = [parseInt(a.slice(1, 3), 16), parseInt(a.slice(3, 5), 16), parseInt(a.slice(5, 7), 16)];
   const pb = [parseInt(b.slice(1, 3), 16), parseInt(b.slice(3, 5), 16), parseInt(b.slice(5, 7), 16)];
@@ -23,95 +78,99 @@ function lerpHex(a: string, b: string, t: number): string {
   return `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
-function ScrollDominoes({
-  forceTrigger = false,
-  onComplete,
-}: {
-  forceTrigger?: boolean;
-  onComplete?: () => void;
-}) {
+function getChainColor(index: number, total: number): { edge: string; face: string } {
+  const stops = ['#55d89a', '#78c7d4', '#fd8df1', '#fb6600', '#fdb933'];
+  const scaled = (index / Math.max(1, total - 1)) * (stops.length - 1);
+  const seg = Math.min(stops.length - 2, Math.floor(scaled));
+  const edge = lerpHex(stops[seg]!, stops[seg + 1]!, scaled - seg);
+  const face = lerpHex(edge, '#ffffff', 0.36);
+  return { edge, face };
+}
+
+function ConnectedDominoChain({ forceTrigger = false }: { forceTrigger?: boolean }) {
   const run = useRef<HTMLDivElement>(null);
-  const [fallen, setFallen] = useState(0);
-  const count = 10;
-  const completedRef = useRef(false);
-  const targetRef = useRef(0);
-  const shownRef = useRef(0);
-  const timerRef = useRef<number | undefined>(undefined);
+  const [fallen, setFallen] = useState<ReadonlySet<number>>(new Set());
+  const pending = useRef(new Map<number, number>());
+
+  useEffect(() => {
+    const timers = pending.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+    };
+  }, []);
+
+  function topple(start: number) {
+    const count = S_CURVE_NODES.length;
+    const immediate = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    for (let step = 0; step < count - start; step++) {
+      const i = start + step;
+      if (fallen.has(i) || pending.current.has(i)) continue;
+      const delay = immediate ? 0 : step * 72;
+      const timer = window.setTimeout(() => {
+        pending.current.delete(i);
+        setFallen((prev) => new Set(prev).add(i));
+      }, delay);
+      pending.current.set(i, timer);
+    }
+  }
 
   useEffect(() => {
     const el = run.current;
     if (!el) return;
-    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-
-    function advance() {
-      timerRef.current = undefined;
-      if (shownRef.current >= targetRef.current) return;
-      shownRef.current = motion?.matches ? targetRef.current : shownRef.current + 1;
-      setFallen(shownRef.current);
-      if (shownRef.current >= count && !completedRef.current) {
-        completedRef.current = true;
-        onComplete?.();
+    const checkScroll = () => {
+      const { top } = el.getBoundingClientRect();
+      if (top < window.innerHeight * 0.72) {
+        topple(0);
       }
-      timerRef.current = window.setTimeout(advance, 86);
-    }
-
-    const measure = () => {
-      const { top, height } = el.getBoundingClientRect();
-      const spacing = (height * 66.59) / 674;
-      if (!spacing) return;
-      const visible = Math.floor((window.innerHeight * 0.89 - top) / spacing) + 1;
-      targetRef.current = Math.max(targetRef.current, Math.min(count, visible));
-      if (timerRef.current === undefined) advance();
     };
-
-    measure();
-    window.addEventListener('scroll', measure, { passive: true });
-    window.addEventListener('resize', measure);
-    return () => {
-      window.clearTimeout(timerRef.current);
-      window.removeEventListener('scroll', measure);
-      window.removeEventListener('resize', measure);
-    };
-  }, [onComplete]);
+    checkScroll();
+    window.addEventListener('scroll', checkScroll, { passive: true });
+    return () => window.removeEventListener('scroll', checkScroll);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
-    if (!forceTrigger) return;
-    targetRef.current = count;
-    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    function step() {
-      timerRef.current = undefined;
-      if (shownRef.current >= targetRef.current) return;
-      shownRef.current = motion?.matches ? targetRef.current : shownRef.current + 1;
-      setFallen(shownRef.current);
-      if (shownRef.current >= count && !completedRef.current) {
-        completedRef.current = true;
-        onComplete?.();
-      }
-      timerRef.current = window.setTimeout(step, 86);
-    }
-    if (timerRef.current === undefined) step();
-  }, [forceTrigger, onComplete]);
+    if (forceTrigger) topple(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [forceTrigger]);
 
   return (
-    <div ref={run} className="domino-run pink" aria-hidden="true">
-      {Array.from({ length: count }, (_, index) => {
-        const edge = lerpHex('#fd8df1', '#fb6600', index / (count - 1));
-        const face = lerpHex(edge, '#ffffff', 0.36);
+    <div
+      ref={run}
+      className="domino-run connected-chain"
+      role="group"
+      aria-label="Connected green to pink to orange domino chain"
+    >
+      {S_CURVE_NODES.map((node, index) => {
+        const { edge, face } = getChainColor(index, S_CURVE_NODES.length);
         return (
-          <span
+          <button
+            type="button"
             key={index}
-            className="domino"
-            data-fallen={index < fallen}
+            className="domino chain-domino"
+            data-fallen={fallen.has(index)}
             style={
               {
-                '--i': index,
+                left: node.left,
+                top: node.top,
+                '--angle': `${node.angle}deg`,
                 '--tile-edge': edge,
                 '--tile-face': face,
+                zIndex: S_CURVE_NODES.length - index,
               } as CSSProperties
             }
+            aria-label={`Topple connected domino ${index + 1}`}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== 'touch') topple(index);
+            }}
+            onClick={() => topple(index)}
           >
-            <span className="yellow-tile" />
-          </span>
+            <span className="domino-upright" aria-hidden="true" />
+            <span className="domino-fallen" aria-hidden="true">
+              <span className="domino-fallen-face" />
+              <span className="domino-fallen-edge" />
+            </span>
+          </button>
         );
       })}
     </div>
@@ -121,7 +180,6 @@ function ScrollDominoes({
 export function LateHourSection({ chainFromGreen = false }: { chainFromGreen?: boolean }) {
   const [filename, setFilename] = useState('');
   const [error, setError] = useState('');
-  const [orangeChainTriggered, setOrangeChainTriggered] = useState(false);
   const section = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -154,10 +212,7 @@ export function LateHourSection({ chainFromGreen = false }: { chainFromGreen?: b
             })}
           </div>
         </nav>
-        <ScrollDominoes
-          forceTrigger={chainFromGreen}
-          onComplete={() => setOrangeChainTriggered(true)}
-        />
+        <ConnectedDominoChain forceTrigger={chainFromGreen} />
         <div className="late-request">
           <h2 id="late-hour-heading">Late Hour Request</h2>
           <label className="late-upload">
@@ -173,11 +228,6 @@ export function LateHourSection({ chainFromGreen = false }: { chainFromGreen?: b
             <button disabled title="Submission will be available when the campus request service is connected.">APPLY</button>
           </div>
         </div>
-        <DominoRun
-          color="orange"
-          direction="ltr"
-          externalTrigger={orangeChainTriggered}
-        />
       </div>
     </section>
   );

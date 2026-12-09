@@ -145,18 +145,18 @@
 .domino {
   position: absolute; appearance: none; background: none; padding: 0; border: 0;
   cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
-  filter: drop-shadow(1.5px 0 0 #000) drop-shadow(-1.5px 0 0 #000) drop-shadow(0 1.5px 0 #000) drop-shadow(0 -1.5px 0 #000);
+  filter: drop-shadow(2px 0 0 #000) drop-shadow(-2px 0 0 #000) drop-shadow(0 2px 0 #000) drop-shadow(0 -2px 0 #000);
 }
 .green .domino { left: calc(var(--i) * 9.79%); width: 4.96%; height: 100%; z-index: calc(10 - var(--i)); }
 .yellow .domino { top: calc(var(--i) * 19.186%); width: 87.8%; height: 9.799%; z-index: calc(5 - var(--i)); }
 
-/* Both faces share one outline + pencil corner hatch strokes, matching the hand-drawn sketch. */
+/* Hatchings stay strictly on the initially-visible edge/top face; inner 3D crease gets a crisp black edge. */
 .yellow-tile {
   position: absolute; inset: 0 0 auto; height: 100%; pointer-events: none;
   background-color: var(--tile-edge, #fdd633);
   background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.82) 3px 4.5px, transparent 4.5px 8.5px),
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.82) 3px 4.5px, transparent 4.5px 8.5px);
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px);
   background-size: 38% 45%, 38% 45%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
@@ -166,12 +166,7 @@
 .yellow-tile::before {
   content: ''; display: block; width: 100%; height: 0;
   background-color: var(--tile-face, #ffe98b);
-  background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.75) 3px 4.5px, transparent 4.5px 8.5px),
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.75) 3px 4.5px, transparent 4.5px 8.5px);
-  background-size: 38% 36%, 38% 36%;
-  background-position: top left, bottom right;
-  background-repeat: no-repeat;
+  box-shadow: inset 0 -2px 0 #000;
   transition: height var(--fall);
 }
 .domino[data-fallen=true] .yellow-tile {
@@ -180,34 +175,50 @@
 }
 .domino[data-fallen=true] .yellow-tile::before { height: 81.63%; }
 
-.green-tile {
-  position: absolute; inset: 0 auto 0 0; width: 100%; pointer-events: none;
+.domino-upright, .domino-fallen {
+  position: absolute; top: 0; left: 0; display: block; pointer-events: none;
+  transform-origin: left center;
+  transition: transform var(--fall), opacity 260ms ease;
+}
+.domino-upright {
+  inset: 0;
   background-color: var(--tile-edge, #55d89a);
   background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px),
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.85) 3px 4.5px, transparent 4.5px 8.5px);
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.88) 3px 4.5px, transparent 4.5px 8.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.88) 3px 4.5px, transparent 4.5px 8.5px);
   background-size: 52% 28%, 52% 28%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 100%, 0 0);
-  transition: width var(--fall), clip-path var(--fall);
 }
-.green-tile::before {
-  content: ''; position: absolute; top: 0; left: 0; height: 100%; width: 0;
+.green .domino-fallen {
+  display: flex; width: 218%; height: 100%; opacity: 0;
+  transform: scaleX(.25) skewY(-5deg);
+}
+.domino-fallen-face {
+  width: 81.63%; height: 100%;
   background-color: var(--tile-face, #9af0c8);
+  box-shadow: inset -2px 0 0 #000;
+  clip-path: polygon(0 9.46%, 100% 0, 100% 100%, 0 85.14%);
+}
+.domino-fallen-edge {
+  width: 18.37%; height: 100%;
+  background-color: var(--tile-edge, #55d89a);
   background-image:
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.78) 3px 4.5px, transparent 4.5px 8.5px),
-    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.78) 3px 4.5px, transparent 4.5px 8.5px);
-  background-size: 40% 30%, 40% 30%;
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.88) 3px 4.5px, transparent 4.5px 8.5px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,0.88) 3px 4.5px, transparent 4.5px 8.5px);
+  background-size: 95% 28%, 95% 28%;
   background-position: top left, bottom right;
   background-repeat: no-repeat;
-  transition: width var(--fall);
+  clip-path: polygon(0 0, 100% 6.02%, 100% 90.74%, 0 100%);
 }
-.green .domino[data-fallen=true] .green-tile {
-  width: 218%;
-  clip-path: polygon(0 9.46%, 0 85.14%, 81.63% 100%, 100% 90.74%, 100% 6.02%, 81.63% 0);
+.green .domino[data-fallen=true] .domino-upright {
+  opacity: 0;
+  transform: translateX(60%) scaleX(.45) skewY(-9deg);
 }
-.green .domino[data-fallen=true] .green-tile::before { width: 81.63%; }
+.green .domino[data-fallen=true] .domino-fallen {
+  opacity: 1;
+  transform: none;
+}
 @media (max-width: 720px) {
   .landing-grid { width: max(100%, 115svh); }
   .landing-map .launch-map { font-size: max(3.8cqw, 11px); }

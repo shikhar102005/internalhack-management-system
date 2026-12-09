@@ -239,4 +239,63 @@ describe('Academics page', () => {
     expect(await screen.findByText('Saved 1 class to your timetable.')).toBeInTheDocument();
     expect(screen.getByText('10:00–10:50')).toBeInTheDocument();
   });
+
+  it('allows typing any course code without a datalist dropdown and exposes VTOP courses in filter and forms', async () => {
+    signIn();
+    let createdNoteBody: Record<string, unknown> | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (url === vtopFeedsEndpoint) {
+        return json({
+          timetable: {
+            state: 'ready',
+            snapshot: {
+              source: 'VTOP',
+              semester: 'Winter Semester 2026-27',
+              capturedAt: '2026-12-09T08:00:00Z',
+              slots: [
+                { courseCode: 'BCSE401L', courseTitle: 'Internet of Things', dayOfWeek: 1, startTime: '09:00', endTime: '09:50' },
+              ],
+            },
+          },
+        });
+      }
+      if (url === api + '/notes' && init?.method === 'POST') {
+        createdNoteBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return json({
+          note: {
+            id: 'n1', ...createdNoteBody, fileUrl: 'https://example.com/iot-notes.pdf',
+            course: { id: 'c-vtop', code: 'BCSE401L', title: 'Internet of Things' },
+            uploader: { id: 'u1', fullName: 'Test Student' }, upvoteCount: 0,
+          },
+        }, 201);
+      }
+      return json({ notes: [], courses: [course] });
+    });
+
+    renderAcademics();
+    expect(screen.queryByRole('button', { name: 'Study groups' })).toBeNull();
+    const filterInput = await screen.findByPlaceholderText('Course code');
+    expect(filterInput).not.toHaveAttribute('list');
+    fireEvent.change(filterInput, { target: { value: 'BCSE999L' } });
+    expect(filterInput).toHaveValue('BCSE999L');
+
+    const vtopFilterChip = await screen.findByRole('button', { name: 'BCSE401L' });
+    fireEvent.click(vtopFilterChip);
+    expect(filterInput).toHaveValue('BCSE401L');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Share notes' }));
+    const noteFormEl = screen.getByRole('form', { name: 'Share notes' });
+    const noteForm = within(noteFormEl);
+    expect(noteForm.getByLabelText('Course code')).not.toHaveAttribute('list');
+    fireEvent.change(noteForm.getByLabelText('Note title'), { target: { value: 'IoT Lab Notes' } });
+    fireEvent.change(noteForm.getByLabelText('Faculty name'), { target: { value: 'Prof. Rao' } });
+    fireEvent.click(noteForm.getByRole('button', { name: 'BCSE401L' }));
+    expect(noteForm.getByLabelText('Course code')).toHaveValue('BCSE401L');
+    fireEvent.change(noteForm.getByLabelText('Source'), { target: { value: 'link' } });
+    fireEvent.change(noteForm.getByLabelText('Notes link'), { target: { value: 'https://example.com/iot-notes.pdf' } });
+    fireEvent.submit(noteFormEl);
+
+    expect(await screen.findByText('Your notes are shared.')).toBeInTheDocument();
+    expect(createdNoteBody).toMatchObject({ courseCode: 'BCSE401L', courseTitle: 'Internet of Things' });
+  });
 });

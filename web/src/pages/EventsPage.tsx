@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUpRight, CalendarDays, Clock3, MapPin, Search, Users, X } from 'lucide-react';
+import { ArrowDown, CalendarDays, Clock3, MapPin, Search, Users } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
-import { apiRequest, getStoredSession, type CampusEventRecord, type MeetupRecord } from '../lib/api.ts';
+import { apiRequest, getStoredSession, type MeetupRecord } from '../lib/api.ts';
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
-import { EventForm, MeetupForm } from './events/CommunityForms.tsx';
+import { MeetupForm } from './events/CommunityForms.tsx';
 import { meetupCategories, type ClubRecord } from './events/types.ts';
 import { VtopEvents } from './events/VtopEvents.tsx';
 import './events/events.css';
 
-type Event = CampusEventRecord & { isRegistered?: boolean; isInternalRegistration?: boolean };
 type Meetup = MeetupRecord & { hasJoined?: boolean };
 
 type Feed<T> = { items: T[]; loading: boolean; failed: boolean; loadedAt?: number };
@@ -23,7 +22,6 @@ interface ActivityAction {
 const emptyFeed = { items: [], loading: true, failed: false };
 const api = '/api/v1/events';
 const sections = [
-  { id: 'events', label: 'Campus events' },
   { id: 'vtop', label: 'VTOP events' },
   { id: 'clubs', label: 'Clubs & communities' },
   { id: 'meetups', label: 'Student meetups' },
@@ -55,16 +53,6 @@ function readableCategory(value: string) {
   return value.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function registrationLink(value: string | null) {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return ['https:', 'http:'].includes(url.protocol) ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 function EventDate({ date }: { date: string }) {
   const parts = dayMonthFormat.formatToParts(new Date(date));
   return (
@@ -77,20 +65,17 @@ function EventDate({ date }: { date: string }) {
 
 export function EventsPage() {
   const [params, setParams] = useSearchParams();
-  const section = sections.find(({ id }) => id === params.get('view'))?.id ?? 'events';
-  const clubId = params.get('club');
+  const section = sections.find(({ id }) => id === params.get('view'))?.id ?? 'vtop';
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [session, setSession] = useState(getStoredSession);
-  const [events, setEvents] = useState<Feed<Event>>(emptyFeed);
   const [clubs, setClubs] = useState<Feed<ClubRecord>>(emptyFeed);
   const [meetups, setMeetups] = useState<Feed<Meetup>>(emptyFeed);
   const [version, setVersion] = useState(0);
   const [pending, setPending] = useState('');
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
-  const [form, setForm] = useState<'publish' | 'meetup'>();
+  const [formOpen, setFormOpen] = useState(false);
   const account = session?.accessToken;
-  const canPublish = session?.user.role === 'ADMIN' || session?.user.role === 'CLUB_ADMIN';
 
   useEffect(() => {
     const syncSession = () => setSession(getStoredSession());
@@ -116,22 +101,20 @@ export function EventsPage() {
           if (!signal.aborted) update({ items: [], loading: false, failed: true });
         });
     }
-    load<Event>(api, (data) => data.events, setEvents);
     load<ClubRecord>(api + '/clubs', (data) => data.clubs, setClubs);
     load<Meetup>(api + '/meetups', (data) => data.meetups, setMeetups);
     return () => controller.abort();
   }, [account, version]);
 
-  function changeSection(view: string, club?: string) {
+  function changeSection(view: string) {
     setQuery('');
     setCategory('');
-    setForm(undefined);
+    setFormOpen(false);
     setNotice(undefined);
-    setParams(club ? { club } : view === 'events' ? {} : { view });
+    setParams(view === 'vtop' ? {} : { view });
   }
 
   function retry() {
-    if (events.failed) setEvents(emptyFeed);
     if (clubs.failed) setClubs(emptyFeed);
     if (meetups.failed) setMeetups(emptyFeed);
     setVersion((previous) => previous + 1);
@@ -147,7 +130,7 @@ export function EventsPage() {
         body: body && JSON.stringify(body),
       });
       onSuccess?.();
-      setForm(undefined);
+      setFormOpen(false);
       setNotice({ text: response.vtopSyncMessage ?? success });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
@@ -159,18 +142,6 @@ export function EventsPage() {
       setPending('');
       setVersion((previous) => previous + 1);
     }
-  }
-
-  function reserveSeat(eventId: string) {
-    return act({
-      key: eventId,
-      path: `${api}/${eventId}/register`,
-      success: 'Your seat is confirmed.',
-      onSuccess: () => setEvents((feed) => ({
-        ...feed,
-        items: feed.items.map((event) => event.id === eventId ? { ...event, isRegistered: true } : event),
-      })),
-    });
   }
 
   function joinMeetup(meetupId: string) {
@@ -185,18 +156,15 @@ export function EventsPage() {
     });
   }
 
-  const featured = events.items.find((event) => Date.parse(event.startsAt) >= (events.loadedAt ?? 0));
-  const currentFeed = { events, clubs, meetups }[section === 'vtop' ? 'events' : section];
-  const activeClub = clubs.items.find((club) => club.id === clubId);
+  const nextMeetup = meetups.items.find((meetup) => Date.parse(meetup.meetupAt) >= (meetups.loadedAt ?? 0));
+  const currentFeed = { clubs, meetups }[section === 'vtop' ? 'meetups' : section];
   const term = query.trim().toLowerCase();
   const matches = (...values: (string | null | undefined)[]) =>
     values.some((value) => value?.toLowerCase().includes(term));
-  const visibleEvents = events.items.filter((event) =>
-    (!clubId || event.club?.id === clubId) && matches(event.title, event.description, event.venue, event.club?.name));
   const visibleClubs = clubs.items.filter((club) => matches(club.name, club.category, club.description));
   const visibleMeetups = meetups.items.filter((meetup) =>
     (!category || meetup.category === category) && matches(meetup.title, meetup.location, meetup.notes, meetup.creator.fullName));
-  const visible = { events: visibleEvents, clubs: visibleClubs, meetups: visibleMeetups }[section === 'vtop' ? 'events' : section];
+  const visible = { clubs: visibleClubs, meetups: visibleMeetups }[section === 'vtop' ? 'meetups' : section];
 
   return (
     <div className="vitsy events-hub">
@@ -207,23 +175,23 @@ export function EventsPage() {
             <p>Find what’s happening at VIT.</p>
           </div>
           <section className="events-hero-side" aria-labelledby="next-on-campus">
-            <h2 id="next-on-campus"><CalendarDays aria-hidden="true" /> Next on campus</h2>
-            {featured ? (
+            <h2 id="next-on-campus"><CalendarDays aria-hidden="true" /> Next meetup</h2>
+            {nextMeetup ? (
               <div className="events-hero-feature">
-                <EventDate date={featured.startsAt} />
+                <EventDate date={nextMeetup.meetupAt} />
                 <div>
-                  <h3>{featured.title}</h3>
-                  <p>{clockFormat.format(new Date(featured.startsAt))} IST · {featured.venue}</p>
+                  <h3>{nextMeetup.title}</h3>
+                  <p>{clockFormat.format(new Date(nextMeetup.meetupAt))} IST · {nextMeetup.location}</p>
                 </div>
               </div>
             ) : (
               <p className="events-hero-status">
-                {events.loading ? 'Loading upcoming events…' : events.failed ? 'The event feed is unavailable.' : 'No upcoming campus events.'}
+                {meetups.loading ? 'Loading upcoming meetups…' : meetups.failed ? 'The meetup feed is unavailable.' : 'No upcoming student meetups.'}
               </p>
             )}
             <a href="#campus-activity"
-              onClick={() => { if (section !== 'events' || clubId) changeSection('events'); }}>
-              Browse events <ArrowDown aria-hidden="true" />
+              onClick={() => { if (section !== 'meetups') changeSection('meetups'); }}>
+              Browse meetups <ArrowDown aria-hidden="true" />
             </a>
           </section>
         </header>
@@ -260,29 +228,14 @@ export function EventsPage() {
                 </label>
               )}
               {section === 'meetups' && (session ? (
-                <button className="events-button events-secondary" type="button" aria-expanded={form === 'meetup'}
-                  onClick={() => setForm(form === 'meetup' ? undefined : 'meetup')}>Create meetup</button>
+                <button className="events-button events-secondary" type="button" aria-expanded={formOpen}
+                  onClick={() => setFormOpen((open) => !open)}>Create meetup</button>
               ) : <Link className="events-button events-secondary" to="/login">Sign in to create a meetup</Link>)}
-              {section === 'events' && canPublish && (
-                <button className="events-button events-secondary" type="button" aria-expanded={form === 'publish'}
-                  onClick={() => setForm(form === 'publish' ? undefined : 'publish')}>Publish event</button>
-              )}
             </div>
 
-            {section === 'events' && clubId && (
-              <div className="events-filter">
-                <span>{activeClub?.name ?? visibleEvents[0]?.club?.name ?? 'Filtered by club'}</span>
-                <button type="button" onClick={() => changeSection('events')} aria-label="Clear club filter"><X /></button>
-              </div>
-            )}
-            {form === 'meetup' && session && section === 'meetups' && (
+            {formOpen && session && section === 'meetups' && (
               <MeetupForm pending={pending === 'create'}
                 submit={(body) => act({ key: 'create', path: api + '/meetups', success: 'Meetup created.', body })} />
-            )}
-            {form === 'publish' && canPublish && section === 'events' && (
-              <EventForm pending={pending === 'publish'}
-                clubs={clubs.items.filter((club) => session.user.role === 'ADMIN' || club.admin.id === session.user.id)}
-                submit={(body) => act({ key: 'publish', path: api, success: 'Event published.', body })} />
             )}
             {notice && (
               <p className={`events-feedback${notice.error ? ' events-error' : ''}`} role={notice.error ? 'alert' : 'status'}>
@@ -298,76 +251,23 @@ export function EventsPage() {
               <p className="events-empty" role="status">Loading {section}…</p>
             ) : visible.length === 0 ? (
               <p className="events-empty" role="status">
-                {term || category || clubId ? 'Nothing matches your filters.' : section === 'clubs' ? 'No clubs have been listed yet.' : `No upcoming ${section}.`}
+                {term || category ? 'Nothing matches your filters.' : section === 'clubs' ? 'No clubs have been listed yet.' : `No upcoming ${section}.`}
               </p>
             ) : (
               <div>
-                {!form && section === 'events' && <DashboardPages key={term + (clubId ?? '')} items={visibleEvents} label="Event" limit={2} renderItem={(event) => {
-                  const url = registrationLink(event.registrationUrl);
-                  const internal = event.isInternalRegistration !== false;
-                  return (
-                    <article className="events-card" key={event.id}>
-                      <div className="events-card-heading">
-                        <EventDate date={event.startsAt} />
-                        <div>
-                          {event.club && (
-                            <button className="events-text-link" type="button" onClick={() => changeSection('events', event.club?.id)}>
-                              {event.club.name}
-                            </button>
-                          )}
-                          <h2>{event.title}</h2>
-                        </div>
-                      </div>
-                      <p className="events-meta"><Clock3 aria-hidden="true" /><time dateTime={event.startsAt}>{timeRange(event.startsAt, event.endsAt)}</time></p>
-                      <p className="events-meta"><MapPin aria-hidden="true" />{event.venue}</p>
-                      <p className="events-description">{event.description}</p>
-                      <div className="events-card-footer">
-                        <span className="events-capacity">
-                          {internal ? `${event.seatsRemaining} of ${event.capacity} seats left` : `Capacity: ${event.capacity}`}
-                        </span>
-                        <div className="events-actions">
-                          {internal && (session && event.isRegistered ? (
-                            <span className="events-confirmed">Registered</span>
-                          ) : event.seatsRemaining === 0 ? (
-                            <span className="events-capacity">Event full</span>
-                          ) : session ? (
-                            <button type="button" className="events-button" disabled={Boolean(pending)} onClick={() => void reserveSeat(event.id)}>
-                              {pending === event.id ? 'Registering…' : 'Reserve seat'}
-                            </button>
-                          ) : <Link className="events-button" to="/login">Sign in to register</Link>)}
-                          {url && (
-                            <a className={`events-button${internal ? ' events-secondary' : ''}`}
-                              href={url} target="_blank" rel="noopener noreferrer">
-                              {internal ? 'Registration link' : 'Register externally'} <ArrowUpRight aria-hidden="true" />
-                            </a>
-                          )}
-                          {!internal && !url && <span className="events-capacity">Registration link unavailable</span>}
-                        </div>
-                      </div>
-                    </article>
-                  );
-                }} />}
-                {section === 'clubs' && <DashboardPages key={term} items={visibleClubs} label="Club" limit={2} renderItem={(club) => {
-                  const upcoming = events.items.filter((event) => event.club?.id === club.id);
-                  return (
-                    <article className="events-card" key={club.id}>
-                      <div className="events-card-heading">
-                        <div className="events-card-icon"><Users aria-hidden="true" /></div>
-                        <div><span className="events-category">{readableCategory(club.category)}</span><h2>{club.name}</h2></div>
-                      </div>
-                      <p className="events-description">{club.description}</p>
-                      <div className="events-card-footer">
-                        <span className="events-capacity">
-                          {upcoming.length ? `Next: ${upcoming[0].title}` : events.failed || events.loading ? '' : 'No upcoming club events'}
-                        </span>
-                        <button className="events-button" type="button" onClick={() => changeSection('events', club.id)}>
-                          View club events <ArrowUpRight aria-hidden="true" />
-                        </button>
-                      </div>
-                    </article>
-                  );
-                }} />}
-                {!form && section === 'meetups' && <DashboardPages key={term + category} items={visibleMeetups} label="Meetup" limit={2} renderItem={(meetup) => {
+                {section === 'clubs' && <DashboardPages key={term} items={visibleClubs} label="Club" limit={2} renderItem={(club) => (
+                  <article className="events-card" key={club.id}>
+                    <div className="events-card-heading">
+                      <div className="events-card-icon"><Users aria-hidden="true" /></div>
+                      <div><span className="events-category">{readableCategory(club.category)}</span><h2>{club.name}</h2></div>
+                    </div>
+                    <p className="events-description">{club.description}</p>
+                    <div className="events-card-footer">
+                      <span className="events-capacity">Lead: {club.admin.fullName}</span>
+                    </div>
+                  </article>
+                )} />}
+                {!formOpen && section === 'meetups' && <DashboardPages key={term + category} items={visibleMeetups} label="Meetup" limit={2} renderItem={(meetup) => {
                   const full = meetup._count.participants >= meetup.maxPeople;
                   return (
                     <article className="events-card events-meetup" key={meetup.id}>

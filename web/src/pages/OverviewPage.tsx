@@ -2,18 +2,16 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarDays, Car, LayoutGrid, UtensilsCrossed, WashingMachine } from 'lucide-react';
 import { DashboardPage } from '../components/DashboardPage.tsx';
 import { useDashboardResource } from '../lib/dashboard-resource.ts';
-import type { CampusEventRecord, LaundryFacilityRecord, MessRecord, TransportRouteRecord } from '../lib/api.ts';
+import type { LaundryFacilityRecord, MeetupRecord, MessRecord } from '../lib/api.ts';
 
 export function OverviewPage() {
   const dining = useDashboardResource<{ messes: MessRecord[] }>('/api/v1/dining/messes');
   const services = useDashboardResource<{ facilities: LaundryFacilityRecord[] }>('/api/v1/services/laundry');
-  const calendar = useDashboardResource<{ events: CampusEventRecord[] }>('/api/v1/events');
-  const transport = useDashboardResource<{ routes: TransportRouteRecord[] }>('/api/v1/transport/routes');
+  const meetupsFeed = useDashboardResource<{ meetups: MeetupRecord[] }>('/api/v1/events/meetups');
 
   const mess = dining.data?.messes[0];
   const laundry = services.data?.facilities[0];
-  const event = calendar.data?.events[0];
-  const route = transport.data?.routes[0];
+  const meetup = meetupsFeed.data?.meetups[0];
   const tiles = [
     { title: 'Mess queues', Icon: UtensilsCrossed, to: '/dashboard/dining', link: 'View dining',
       name: mess?.name, detail: mess ? `About ${mess.queue.estimatedWaitMinutes} min wait` : undefined,
@@ -21,12 +19,11 @@ export function OverviewPage() {
     { title: 'Laundry status', Icon: WashingMachine, to: '/dashboard/services', link: 'View laundry',
       name: laundry?.name, detail: laundry ? `${laundry.availableMachines} of ${laundry.totalMachines} machines free` : undefined,
       empty: services.loading ? 'Loading laundry…' : services.failed ? 'Laundry data is unavailable.' : 'No laundry rooms listed.' },
-    { title: 'Upcoming events', Icon: CalendarDays, to: '/dashboard/events', link: 'Browse events',
-      name: event?.title, detail: event?.venue,
-      empty: calendar.loading ? 'Loading events…' : calendar.failed ? 'Events are unavailable.' : 'No upcoming events.' },
-    { title: 'Campus transport', Icon: Car, to: '/dashboard/transport', link: 'View transport',
-      name: route?.name, detail: route ? `${route.origin} → ${route.destination}` : undefined,
-      empty: transport.loading ? 'Loading routes…' : transport.failed ? 'Routes are unavailable.' : 'No campus routes listed.' },
+    { title: 'Student meetups', Icon: CalendarDays, to: '/dashboard/events?view=meetups', link: 'Browse meetups',
+      name: meetup?.title, detail: meetup?.location,
+      empty: meetupsFeed.loading ? 'Loading meetups…' : meetupsFeed.failed ? 'Meetups are unavailable.' : 'No upcoming meetups.' },
+    { title: 'Cab fares', Icon: Car, to: '/dashboard/transport', link: 'Compare fares',
+      name: 'VIT Main Gate fares', detail: 'Maya Call Taxi · Red Taxi · Rapido', empty: '' },
   ];
 
   return (

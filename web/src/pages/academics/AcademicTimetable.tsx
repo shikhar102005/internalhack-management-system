@@ -164,7 +164,7 @@ function TimetableEditor({ initialSlots, courses, token, finish }: EditorProps) 
       <form key={editing ?? 'new'} onSubmit={addClass} aria-label={current ? 'Edit class' : 'Add class'}>
         <fieldset className="academic-fields" disabled={busy}>
           <legend>{current ? 'Edit class' : 'Add a class'}</legend>
-          <label>Course code <input name="courseCode" list="academic-course-options" required minLength={3} maxLength={30} defaultValue={current?.courseCode} /></label>
+          <label>Course code <input name="courseCode" placeholder="e.g., BCSE302L" required minLength={3} maxLength={30} defaultValue={current?.courseCode} /></label>
           <label>Course title (optional) <input name="courseTitle" maxLength={160} defaultValue={current?.courseTitle} /></label>
           <label>Day
             <select name="dayOfWeek" defaultValue={current?.dayOfWeek ?? 1}>
@@ -274,7 +274,7 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
                 );
               }
               const { slot } = entry;
-              const suggestions = slot.suggestedStudyGroups.length || slot.suggestedFacilities.length;
+              const suggestions = slot.suggestedFacilities.length;
               return (
                 <article className="academic-slot academic-free" key={`free-${slot.dayOfWeek}-${slot.startMinute}`}>
                   <span className="academic-slot-time"><Clock3 aria-hidden="true" />{slot.startLabel}–{slot.endLabel}</span>
@@ -283,9 +283,6 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
                     {Boolean(suggestions) && <details>
                       <summary>Study suggestions</summary>
                       <ul>
-                        {slot.suggestedStudyGroups.map((group) => (
-                          <li key={group.id}><Link to={`?view=groups&group=${encodeURIComponent(group.id)}`}>{group.name}</Link></li>
-                        ))}
                         {slot.suggestedFacilities.map((place) => (
                           <li key={place.id}><MapPin aria-hidden="true" />{place.name} · {place.locationText}</li>
                         ))}

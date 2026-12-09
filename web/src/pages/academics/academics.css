@@ -168,7 +168,9 @@
 }
 
 .academic-search input:focus-visible,
-.academic-filter input:focus-visible { outline-offset: -3px; }
+.academic-filter input:focus-visible { outline: none; }
+.academic-search:focus-within,
+.academic-filter:focus-within { outline: 3px solid #172780; outline-offset: 2px; }
 
 .academic-button,
 .academic-confirmed {
@@ -420,6 +422,28 @@
 
 .academic-import summary,
 .academic-slot summary { cursor: pointer; font-weight: 700; }
+
+.academic-vtop-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .38rem;
+}
+
+.academic-chip-button {
+  min-height: 1.9rem;
+  padding: .2rem .55rem;
+  border: var(--academic-outline);
+  background: var(--academic-paper);
+  color: var(--academic-ink);
+  cursor: pointer;
+  font: 700 .78rem/1 var(--font-mono);
+}
+
+.academic-chip-button.is-active,
+.academic-chip-button:hover {
+  background: var(--academic-yellow);
+}
 
 @media (max-width: 720px) {
   .academic-header, .academic-cards, .academic-week { grid-template-columns: 1fr; }

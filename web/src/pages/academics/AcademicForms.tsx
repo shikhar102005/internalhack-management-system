@@ -4,24 +4,56 @@ import { academicsApi, days, textField, timeInMinutes, type Course } from './dat
 
 const maxPdfBytes = 8 * 1024 * 1024;
 
-export function CourseOptions({ courses }: { courses: Course[] }) {
-  return (
-    <datalist id="academic-course-options">
-      {courses.map((course) => <option key={course.id} value={course.code}>{course.title}</option>)}
-    </datalist>
-  );
-}
-
 interface FormProps {
   busy: boolean;
+  courses?: Course[];
+  vtopCourses?: Course[];
   run: (action: () => Promise<unknown>, confirmation: string) => void;
 }
 
-export function ShareNoteForm({ busy, run }: FormProps) {
+function VtopCourseQuickPick({
+  vtopCourses,
+  onSelect,
+}: {
+  vtopCourses: Course[];
+  onSelect: (course: Course) => void;
+}) {
+  if (!vtopCourses.length) return null;
+  return (
+    <div className="academic-vtop-picks academic-wide" aria-label="Courses from VTOP">
+      <span className="academic-muted">From VTOP:</span>
+      {vtopCourses.map((course) => (
+        <button
+          key={course.code}
+          type="button"
+          className="academic-chip-button"
+          title={course.title}
+          onClick={() => onSelect(course)}
+        >
+          {course.code}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ShareNoteForm({ busy, courses = [], vtopCourses = [], run }: FormProps) {
   const [source, setSource] = useState('pdf');
+  const [courseCode, setCourseCode] = useState('');
+  const [courseTitle, setCourseTitle] = useState('');
   const [error, setError] = useState('');
   const uploaded = useRef<{ file: File; path: string } | null>(null);
   const attachment = useRef<HTMLInputElement>(null);
+
+  function handleCodeChange(next: string) {
+    setCourseCode(next);
+    const match = [...vtopCourses, ...courses].find(
+      (entry) => entry.code.toUpperCase() === next.trim().toUpperCase()
+    );
+    if (match && !courseTitle.trim()) {
+      setCourseTitle(match.title);
+    }
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -59,8 +91,8 @@ export function ShareNoteForm({ busy, run }: FormProps) {
         method: 'POST',
         body: JSON.stringify({
           title: textField(data, 'title'),
-          courseCode: textField(data, 'courseCode'),
-          courseTitle: textField(data, 'courseTitle') || undefined,
+          courseCode: courseCode.trim(),
+          courseTitle: courseTitle.trim() || undefined,
           facultyName: textField(data, 'facultyName'),
           moduleTag: textField(data, 'moduleTag') || undefined,
           fileUrl: source === 'link' ? textField(data, 'fileUrl') : undefined,
@@ -76,8 +108,33 @@ export function ShareNoteForm({ busy, run }: FormProps) {
       <div className="academic-fields">
         <label>Note title <input name="title" required minLength={3} maxLength={160} /></label>
         <label>Faculty name <input name="facultyName" required minLength={2} maxLength={120} /></label>
-        <label>Course code <input name="courseCode" list="academic-course-options" required minLength={3} maxLength={30} /></label>
-        <label>Course title (optional) <input name="courseTitle" minLength={2} maxLength={160} /></label>
+        <label>Course code
+          <input
+            name="courseCode"
+            value={courseCode}
+            onChange={(event) => handleCodeChange(event.target.value)}
+            placeholder="e.g., BCSE302L"
+            required
+            minLength={3}
+            maxLength={30}
+          />
+        </label>
+        <label>Course title (optional)
+          <input
+            name="courseTitle"
+            value={courseTitle}
+            onChange={(event) => setCourseTitle(event.target.value)}
+            minLength={2}
+            maxLength={160}
+          />
+        </label>
+        <VtopCourseQuickPick
+          vtopCourses={vtopCourses}
+          onSelect={(course) => {
+            setCourseCode(course.code);
+            setCourseTitle(course.title);
+          }}
+        />
         <label>Module or topic (optional) <input name="moduleTag" maxLength={40} /></label>
         <label>Source
           <select value={source} onChange={(event) => { setSource(event.target.value); setError(''); }}>
@@ -101,8 +158,10 @@ export function ShareNoteForm({ busy, run }: FormProps) {
   );
 }
 
-export function StudyGroupForm({ busy, run }: FormProps) {
+export function StudyGroupForm({ busy, courses = [], vtopCourses = [], run }: FormProps) {
+  const [courseCode, setCourseCode] = useState('');
   const [error, setError] = useState('');
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -114,11 +173,16 @@ export function StudyGroupForm({ busy, run }: FormProps) {
       return;
     }
     setError('');
+    const normalized = courseCode.trim().toUpperCase();
+    const matched = [...vtopCourses, ...courses].find(
+      (entry) => entry.code.toUpperCase() === normalized
+    );
     run(() => apiRequest(academicsApi + '/study-groups', {
       method: 'POST',
       body: JSON.stringify({
         name: textField(data, 'name'),
-        courseCode: textField(data, 'courseCode'),
+        courseCode: courseCode.trim(),
+        courseTitle: matched?.title,
         description: textField(data, 'description'),
         location: textField(data, 'location') || undefined,
         maxMembers: Number(textField(data, 'maxMembers')),
@@ -128,12 +192,27 @@ export function StudyGroupForm({ busy, run }: FormProps) {
       }),
     }), 'Your study group is posted.');
   }
+
   return (
     <form className="academic-form" onSubmit={submit} aria-labelledby="academic-group-form">
       <h2 id="academic-group-form">Create a study group</h2>
       <div className="academic-fields">
         <label>Group name <input name="name" required minLength={3} maxLength={120} /></label>
-        <label>Course code <input name="courseCode" list="academic-course-options" required minLength={3} maxLength={30} /></label>
+        <label>Course code
+          <input
+            name="courseCode"
+            value={courseCode}
+            onChange={(event) => setCourseCode(event.target.value)}
+            placeholder="e.g., BCSE302L"
+            required
+            minLength={3}
+            maxLength={30}
+          />
+        </label>
+        <VtopCourseQuickPick
+          vtopCourses={vtopCourses}
+          onSelect={(course) => setCourseCode(course.code)}
+        />
         <label>Meeting place (optional) <input name="location" maxLength={120} /></label>
         <label>Group size (including you) <input type="number" name="maxMembers" min={2} max={50} defaultValue={10} required /></label>
         <label>Day (optional)

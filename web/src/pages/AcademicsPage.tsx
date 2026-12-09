@@ -1,17 +1,16 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Clock3, MapPin, Search, Users } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Search } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
-import { apiRequest, getStoredSession } from '../lib/api.ts';
-import { CourseOptions, ShareNoteForm, StudyGroupForm } from './academics/AcademicForms.tsx';
+import { apiRequest, getStoredSession, vtopFeedsEndpoint } from '../lib/api.ts';
+import { ShareNoteForm } from './academics/AcademicForms.tsx';
 import { AcademicTimetable } from './academics/AcademicTimetable.tsx';
 import { AttachVtopTimetable, usePrivateTimetable, VtopTimetable } from './academics/VtopTimetable.tsx';
-import { academicsApi, clockTime, days, messageFrom, safeNoteLink, useAcademicRequest, type Course, type Group, type Note } from './academics/data.ts';
+import { academicsApi, messageFrom, safeNoteLink, useAcademicRequest, type Course, type Note } from './academics/data.ts';
 import './academics/academics.css';
 
 const views = [
   { id: 'notes', label: 'Shared notes', icon: BookOpen },
-  { id: 'groups', label: 'Study groups', icon: Users },
   { id: 'timetable', label: 'Timetable', icon: CalendarDays },
 ] as const;
 type AcademicView = typeof views[number]['id'];
@@ -37,12 +36,11 @@ interface Feedback { text: string; error?: boolean }
 export function AcademicsPage() {
   const [params, setParams] = useSearchParams();
   const view = views.find(({ id }) => id === params.get('view'))?.id ?? 'notes';
-  const selectedGroup = view === 'groups' ? params.get('group') : null;
   const [session, setSession] = useState(getStoredSession);
   const [search, setSearch] = useState('');
   const [course, setCourse] = useState('');
   const [faculty, setFaculty] = useState('');
-  const [openForm, setOpenForm] = useState<'notes' | 'groups'>();
+  const [openForm, setOpenForm] = useState(false);
   const [pending, setPending] = useState<string>();
   const [feedback, setFeedback] = useState<Feedback>();
   const [revision, setRevision] = useState(0);
@@ -59,15 +57,21 @@ export function AcademicsPage() {
   }, []);
 
   const notesFeed = useAcademicRequest<{ notes: Note[] }>(academicsApi + '/notes', token, revision);
-  const groupsFeed = useAcademicRequest<{ groups: Group[] }>(academicsApi + '/study-groups', token, revision);
   const coursesFeed = useAcademicRequest<{ courses: Course[] }>(academicsApi + '/courses', token, revision);
+  const vtopFeed = useAcademicRequest<{
+    timetable?: {
+      snapshot?: {
+        slots?: Array<{ courseCode?: string; courseTitle?: string }>;
+      } | null;
+    };
+  }>(token && view !== 'timetable' ? vtopFeedsEndpoint : null, token, revision);
 
   function changeView(next: AcademicView) {
     setParams(next === 'notes' ? {} : { view: next });
     setSearch('');
     setCourse('');
     setFaculty('');
-    setOpenForm(undefined);
+    setOpenForm(false);
     setFeedback(undefined);
   }
 
@@ -77,7 +81,7 @@ export function AcademicsPage() {
     setFeedback(undefined);
     try {
       await action();
-      if (key === 'create') setOpenForm(undefined);
+      if (key === 'create') setOpenForm(false);
       setFeedback({ text: confirmation });
       setRevision((value) => value + 1);
     } catch (failure) {
@@ -91,13 +95,28 @@ export function AcademicsPage() {
   const matchesCourse = (entry: Course) => normal(entry.code).includes(normal(course.trim()));
   const matchesSearch = (...fields: (string | null | undefined)[]) =>
     fields.some((value) => normal(value).includes(normal(search.trim())));
-  const courses = coursesFeed.data?.courses ?? [];
+  const catalogCourses = coursesFeed.data?.courses ?? [];
+  const vtopCourses: Course[] = (() => {
+    const slots = vtopFeed.data?.timetable?.snapshot?.slots ?? [];
+    const seen = new Map<string, Course>();
+    for (const slot of slots) {
+      const code = slot.courseCode?.trim().toUpperCase();
+      if (!code || seen.has(code)) continue;
+      seen.set(code, { id: `vtop-${code}`, code, title: slot.courseTitle?.trim() || code });
+    }
+    return [...seen.values()];
+  })();
+  const courses = (() => {
+    const merged = new Map<string, Course>();
+    for (const entry of [...catalogCourses, ...vtopCourses]) {
+      const code = entry.code.toUpperCase();
+      if (!merged.has(code)) merged.set(code, entry);
+    }
+    return [...merged.values()];
+  })();
   const notes = (notesFeed.data?.notes ?? []).filter((note) => matchesCourse(note.course) &&
     normal(note.facultyName).includes(normal(faculty.trim())) &&
     matchesSearch(note.title, note.moduleTag, note.course.title, note.course.code));
-  const groups = (groupsFeed.data?.groups ?? []).filter((group) => selectedGroup ? group.id === selectedGroup :
-    matchesCourse(group.course) && matchesSearch(group.name, group.description, group.course.title, group.course.code));
-  const activeFeed = view === 'notes' ? notesFeed : groupsFeed;
 
   return (
     <div className="vitsy academics-workspace">
@@ -128,54 +147,56 @@ export function AcademicsPage() {
           </nav>
 
           <div className={`academic-board academic-board-${view}`}>
-            <CourseOptions courses={courses} />
             {view === 'timetable' ? (
               <TimetableTab key={session?.user.id ?? 'guest'} accountId={session?.user.id ?? 'guest'} token={token} courses={courses} />
             ) : (
               <>
                 <div className="academic-toolbar">
-                  {selectedGroup ? (
-                    <button className="academic-button academic-secondary" type="button" onClick={() => changeView('groups')}>
-                      Browse all study groups
+                  <label className="academic-search">
+                    <Search aria-hidden="true" />
+                    <span className="sr-only">Search notes</span>
+                    <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+                      placeholder="Search notes or topics…" />
+                  </label>
+                  <label className="academic-filter">
+                    <span className="sr-only">Filter by course code</span>
+                    <input value={course} onChange={(event) => setCourse(event.target.value)} placeholder="Course code" />
+                  </label>
+                  <label className="academic-filter">
+                    <span className="sr-only">Filter by faculty</span>
+                    <input value={faculty} onChange={(event) => setFaculty(event.target.value)} placeholder="Faculty" />
+                  </label>
+                  {session ? (
+                    <button type="button" className="academic-button" aria-expanded={openForm}
+                      onClick={() => setOpenForm((value) => !value)}>
+                      Share notes
                     </button>
                   ) : (
-                    <>
-                      <label className="academic-search">
-                        <Search aria-hidden="true" />
-                        <span className="sr-only">Search {view === 'notes' ? 'notes' : 'study groups'}</span>
-                        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
-                          placeholder={view === 'notes' ? 'Search notes or topics…' : 'Search study groups…'} />
-                      </label>
-                      <label className="academic-filter">
-                        <span className="sr-only">Filter by course code</span>
-                        <input list="academic-course-options" value={course} onChange={(event) => setCourse(event.target.value)} placeholder="Course code" />
-                      </label>
-                      {view === 'notes' && (
-                        <label className="academic-filter">
-                          <span className="sr-only">Filter by faculty</span>
-                          <input value={faculty} onChange={(event) => setFaculty(event.target.value)} placeholder="Faculty" />
-                        </label>
-                      )}
-                      {session ? (
-                        <button type="button" className="academic-button" aria-expanded={openForm === view}
-                          onClick={() => setOpenForm(openForm === view ? undefined : view)}>
-                          {view === 'notes' ? 'Share notes' : 'Create group'}
-                        </button>
-                      ) : (
-                        <Link to="/login" className="academic-button">
-                          {view === 'notes' ? 'Sign in to share' : 'Sign in to create a group'}
-                        </Link>
-                      )}
-                    </>
+                    <Link to="/login" className="academic-button">
+                      Sign in to share
+                    </Link>
                   )}
                 </div>
 
-                {session && openForm === 'notes' && view === 'notes' && (
-                  <ShareNoteForm busy={Boolean(pending)}
-                    run={(action, confirmation) => void runAction('create', action, confirmation)} />
+                {vtopCourses.length > 0 && !openForm && (
+                  <div className="academic-vtop-picks" aria-label="Filter by your VTOP courses">
+                    <span className="academic-muted">VTOP courses:</span>
+                    {vtopCourses.map((entry) => (
+                      <button
+                        key={entry.code}
+                        type="button"
+                        className={`academic-chip-button${course.trim().toUpperCase() === entry.code ? ' is-active' : ''}`}
+                        title={entry.title}
+                        onClick={() => setCourse(course.trim().toUpperCase() === entry.code ? '' : entry.code)}
+                      >
+                        {entry.code}
+                      </button>
+                    ))}
+                  </div>
                 )}
-                {session && openForm === 'groups' && view === 'groups' && (
-                  <StudyGroupForm busy={Boolean(pending)}
+
+                {session && openForm && (
+                  <ShareNoteForm busy={Boolean(pending)} courses={courses} vtopCourses={vtopCourses}
                     run={(action, confirmation) => void runAction('create', action, confirmation)} />
                 )}
                 {feedback && (
@@ -183,22 +204,18 @@ export function AcademicsPage() {
                     {feedback.text}
                   </p>
                 )}
-                {activeFeed.loading ? (
-                  <p className="academic-state" role="status">Loading {view === 'notes' ? 'notes' : 'study groups'}…</p>
-                ) : activeFeed.failed ? (
+                {notesFeed.loading ? (
+                  <p className="academic-state" role="status">Loading notes…</p>
+                ) : notesFeed.failed ? (
                   <div className="academic-state" role="status">
-                    <p>Couldn’t load {view === 'notes' ? 'notes' : 'study groups'}.</p>
+                    <p>Couldn’t load notes.</p>
                     <button type="button" className="academic-button academic-secondary" onClick={() => setRevision((value) => value + 1)}>Try again</button>
                   </div>
                 ) : (
                   <div>
-                    {view === 'notes' && notes.length === 0 &&
+                    {notes.length === 0 &&
                       <p className="academic-state academic-wide">{search || course || faculty ? 'No notes match your filters.' : 'No notes have been shared yet.'}</p>}
-                    {view === 'groups' && groups.length === 0 &&
-                      <p className="academic-state academic-wide">
-                        {selectedGroup ? 'This study group is no longer listed.' : search || course ? 'No groups match your filters.' : 'No study groups have been posted yet.'}
-                      </p>}
-                    {!openForm && view === 'notes' && <DashboardPages key={search + course + faculty} items={notes} label="Note" limit={2} renderItem={(note) => {
+                    {!openForm && <DashboardPages key={search + course + faculty} items={notes} label="Note" limit={2} renderItem={(note) => {
                       const href = safeNoteLink(note.fileUrl);
                       const upvoted = Boolean(session && note.upvoted);
                       return (
@@ -229,39 +246,6 @@ export function AcademicsPage() {
                                 <ArrowUp aria-hidden="true" />{pending === note.id ? 'Saving…' : note.upvoteCount}
                               </button>
                             ) : <span className="academic-muted">{note.upvoteCount} {note.upvoteCount === 1 ? 'upvote' : 'upvotes'}</span>}
-                          </footer>
-                        </article>
-                      );
-                    }} />}
-                    {!openForm && view === 'groups' && <DashboardPages key={search + course + (selectedGroup ?? '')} items={groups} label="Study group" limit={2} renderItem={(group) => {
-                      const joined = session && (group.hasJoined || session.user.id === group.creator?.id);
-                      const full = group._count.members >= group.maxMembers;
-                      return (
-                        <article className="academic-card academic-group" key={group.id}>
-                          <div className="academic-card-header">
-                            <div className="academic-card-icon"><Users aria-hidden="true" /></div>
-                            <div>
-                              <span className="academic-course">{group.course.code} · {group.course.title}</span>
-                              <h2>{group.name}</h2>
-                            </div>
-                          </div>
-                          <p>{group.description}</p>
-                          <p className="academic-meta"><Clock3 aria-hidden="true" />
-                            {group.dayOfWeek && group.startMinute !== null && group.endMinute !== null
-                              ? `${days[group.dayOfWeek - 1]} · ${clockTime(group.startMinute)}–${clockTime(group.endMinute)} IST`
-                              : 'Meeting time to be decided'}
-                          </p>
-                          {group.location && <p className="academic-meta"><MapPin aria-hidden="true" />{group.location}</p>}
-                          <footer className="academic-row academic-spread">
-                            <span className="academic-muted">{group._count.members} of {group.maxMembers} members</span>
-                            {joined ? <span className="academic-confirmed">Joined</span> : full ? <span className="academic-muted">Group full</span> : session ? (
-                              <button className="academic-button" type="button" disabled={Boolean(pending)}
-                                onClick={() => void runAction(group.id, () =>
-                                  apiRequest(`${academicsApi}/study-groups/${group.id}/join`, { method: 'POST' }),
-                                'You joined the group.')}>
-                                {pending === group.id ? 'Joining…' : 'Join group'}
-                              </button>
-                            ) : <Link to="/login" className="academic-button">Sign in to join</Link>}
                           </footer>
                         </article>
                       );

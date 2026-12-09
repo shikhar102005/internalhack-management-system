@@ -76,6 +76,9 @@ export async function createMessCreditListing(params: {
   const prisma = getPrisma();
   const mess = await prisma.mess.findUnique({ where: { id: params.messId } });
   if (!mess) throw Errors.notFound('Mess');
+  if (mess.type && mess.type !== 'PAID') {
+    throw Errors.badRequest('MRP credits are only usable in Paid Messes.');
+  }
 
   const sellerBalance = await prisma.messCreditBalance.findUnique({
     where: { userId_messId: { userId: params.sellerId, messId: params.messId } },
@@ -123,8 +126,8 @@ export async function createMessCreditListing(params: {
         userId: watcherUserId,
         module: 'DINING',
         eventType: 'MESS_CREDIT_LISTING',
-        title: `Mess Credit Available: ${mess.name} (₹${params.askingPriceInr})`,
-        body: `${listing.seller.fullName} listed ${params.creditsCount} ${params.mealType} credit(s). Open inquiry chat to coordinate.`,
+        title: `MRP Credits Available: ${mess.name} (₹${params.askingPriceInr})`,
+        body: `${listing.seller.fullName} is selling ${params.creditsCount} MRP credit(s) for ${mess.name} (${params.mealType}) at ₹${params.askingPriceInr}.`,
         contextIds: { messId: params.messId, askingPriceInr: params.askingPriceInr },
         payload: { listingId: listing.id, messId: mess.id, askingPriceInr: params.askingPriceInr },
       })
@@ -379,7 +382,7 @@ export async function buyMessCreditListing(params: {
       },
       include: {
         mess: { select: { id: true, code: true, name: true, block: true } },
-        seller: { select: { id: true, fullName: true, regNo: true } },
+        seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
         buyer: { select: { id: true, fullName: true, regNo: true } },
       },
     });
@@ -460,7 +463,7 @@ export async function completeMessCreditTransaction(params: {
       data: { status: 'COMPLETED', transferredAt: new Date() },
       include: {
         mess: { select: { id: true, code: true, name: true, block: true } },
-        seller: { select: { id: true, fullName: true, regNo: true } },
+        seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
         buyer: { select: { id: true, fullName: true, regNo: true } },
       },
     });
@@ -517,7 +520,7 @@ export async function cancelMessCreditTransaction(params: {
       data: { status: 'CANCELLED' },
       include: {
         mess: { select: { id: true, code: true, name: true, block: true } },
-        seller: { select: { id: true, fullName: true, regNo: true } },
+        seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
         buyer: { select: { id: true, fullName: true, regNo: true } },
       },
     });
@@ -551,7 +554,7 @@ export async function listMessCreditTransactions(userId: string) {
     },
     include: {
       mess: { select: { id: true, code: true, name: true, block: true } },
-      seller: { select: { id: true, fullName: true, regNo: true } },
+      seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
       buyer: { select: { id: true, fullName: true, regNo: true } },
       listing: { select: { id: true, validDate: true, status: true } },
     },

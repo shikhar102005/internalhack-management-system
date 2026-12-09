@@ -25,6 +25,41 @@ function json(data: object, status = 200) {
 afterEach(() => saveStoredSession(null));
 
 describe('Events & communities page', () => {
+  it('refreshes the local VTOP feed and keeps the last events when sync needs sign-in', async () => {
+    const entry = (title: string) => ({
+      id: 'test-event', title, registrationUrl: 'https://untrusted.test/', studentName: 'Synthetic student name',
+    });
+    const feed = (title: string, hour: string) => ({ state: 'ready', snapshot: {
+      source: 'VTOP', version: 1, capturedAt: `2026-12-09T${hour}:00:00Z`, events: [entry(title)],
+    } });
+    let response: object = { state: 'not-connected', snapshot: null };
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      json(input === '/__vitsy/vtop-events' ? response : {}));
+    render(<MemoryRouter initialEntries={['/dashboard/events?view=vtop&preview=1']}><EventsPage /></MemoryRouter>);
+
+    expect(screen.getByText('Sample data')).toBeInTheDocument();
+    const sample = screen.getByRole('heading', { name: 'Robotics Open Lab' }).closest('article')!;
+    const portal = within(sample).getByRole('link', { name: 'Open VTOP to register' });
+    expect(portal).toHaveAttribute('href', 'https://vtop.vit.ac.in/');
+    expect(portal).toHaveAttribute('target', '_blank');
+
+    response = feed('Synced event', '08');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh view' }));
+    expect(await screen.findByRole('heading', { name: 'Synced event' })).toBeInTheDocument();
+    expect(screen.getByText('Last synced')).toBeInTheDocument();
+    expect(screen.queryByText('Synthetic student name')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/');
+
+    response = feed('Rescheduled event', '09');
+    fireEvent.focus(window);
+    expect(await screen.findByRole('heading', { name: 'Rescheduled event' })).toBeInTheDocument();
+    response = { state: 'needs-sign-in', snapshot: null };
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh view' }));
+    expect(await screen.findByText(/VTOP needs a new sign-in/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Rescheduled event' })).toBeInTheDocument();
+    expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
+  });
+
   it('shows sign-in and external registration paths and filters events from the club directory', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       if (input === '/api/v1/events/clubs') return json({ clubs: [club] });

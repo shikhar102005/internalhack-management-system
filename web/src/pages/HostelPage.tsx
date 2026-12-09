@@ -4,8 +4,15 @@ import { BedDouble, Sparkles, Wrench } from 'lucide-react';
 import {
   apiRequest,
   getStoredSession,
+  uploadHostelMaintenancePhoto,
   type HostelRequestRecord,
 } from '../lib/api.ts';
+import {
+  HostelRoomSetupCard,
+  hasSavedHostelLocation,
+  useSyncedHostelSession,
+} from '../components/HostelRoomSetupCard.tsx';
+import { MaintenancePhotoPicker } from '../components/MaintenancePhotoPicker.tsx';
 import { DashboardPage, DashboardPages, dashboardError } from '../components/DashboardPage.tsx';
 
 type MaintenanceCategory = 'ELECTRICAL' | 'PLUMBING' | 'CARPENTRY' | 'INTERNET' | 'OTHER';
@@ -14,11 +21,13 @@ export function HostelPage() {
   const [hostelRequests, setHostelRequests] = useState<HostelRequestRecord[]>([]);
   const [maintCategory, setMaintCategory] = useState<MaintenanceCategory>('ELECTRICAL');
   const [maintDescription, setMaintDescription] = useState('');
+  const [maintPhoto, setMaintPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(getStoredSession()));
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const session = getStoredSession();
+  const [session, setSession] = useSyncedHostelSession();
+  const hasHostelLocation = hasSavedHostelLocation(session);
 
   async function loadHostelRequests() {
     if (!getStoredSession()) return;
@@ -64,6 +73,9 @@ export function HostelPage() {
     setNotice('');
     setError('');
     try {
+      const photoPath = maintPhoto
+        ? await uploadHostelMaintenancePhoto(maintPhoto)
+        : undefined;
       const res = await apiRequest<{ request: HostelRequestRecord; deliveryStatus: string }>(
         '/api/v1/hostel/maintenance',
         {
@@ -71,10 +83,12 @@ export function HostelPage() {
           body: JSON.stringify({
             category: maintCategory,
             description: maintDescription.trim(),
+            ...(photoPath ? { photoPath } : {}),
           }),
         }
       );
       setMaintDescription('');
+      setMaintPhoto(null);
       setNotice(
         `Maintenance ticket queued for room ${res.request.roomNumber} (${res.deliveryStatus}).`
       );
@@ -106,6 +120,16 @@ export function HostelPage() {
       )}
       {notice && <div className="dash-feedback">{notice}</div>}
 
+      <HostelRoomSetupCard
+        session={session}
+        onSaved={(next) => {
+          setSession(next);
+          setNotice(
+            `Saved ${next.user.hostelBlock} · Room ${next.user.roomNumber}. It will be reused for all future requests.`
+          );
+        }}
+      />
+
       <div className="dash-panel">
         <div className="dash-cards">
           <section className="dash-card">
@@ -114,23 +138,33 @@ export function HostelPage() {
                 <Sparkles aria-hidden="true" />
                 <h2>Room Cleaning Dispatch</h2>
               </div>
-              <span className="dash-chip dash-chip-good">
-                {session?.user.hostelBlock ? `Block ${session.user.hostelBlock}` : 'VTOP Room'}
+              <span className={`dash-chip ${hasHostelLocation ? 'dash-chip-good' : 'dash-chip-warn'}`}>
+                {hasHostelLocation
+                  ? `${session?.user.hostelBlock} · Room ${session?.user.roomNumber}`
+                  : session
+                    ? 'Setup Required'
+                    : 'Sign in Required'}
               </span>
             </header>
             <p className="dash-meta">
-              Queues an instant cleaning notice for your VTOP-linked hostel room to the block WhatsApp
-              housekeeping desk.
+              Queues an instant cleaning notice for your saved hostel block and room to the block
+              WhatsApp housekeeping desk.
             </p>
             <div className="dash-form-actions">
               <button
                 type="button"
-                disabled={!session || busy}
+                disabled={!session || !hasHostelLocation || busy}
                 onClick={() => void handleCleaningRequest()}
                 className="dash-button dash-primary"
               >
                 <BedDouble aria-hidden="true" />
-                <span>{session ? 'Request Room Cleaning' : 'Sign in to Request'}</span>
+                <span>
+                  {!session
+                    ? 'Sign in to Request'
+                    : !hasHostelLocation
+                      ? 'Save Block & Room Above'
+                      : 'Request Room Cleaning'}
+                </span>
               </button>
             </div>
           </section>
@@ -167,13 +201,18 @@ export function HostelPage() {
                 />
               </label>
             </div>
+            <MaintenancePhotoPicker photo={maintPhoto} onChange={setMaintPhoto} />
             <div className="dash-form-actions">
               <button
                 type="submit"
-                disabled={!session || busy || !maintDescription.trim()}
+                disabled={!session || !hasHostelLocation || busy || !maintDescription.trim()}
                 className="dash-button dash-primary"
               >
-                {session ? 'Submit Maintenance Ticket' : 'Sign in to Submit'}
+                {!session
+                  ? 'Sign in to Submit'
+                  : !hasHostelLocation
+                    ? 'Save Block & Room Above'
+                    : 'Submit Maintenance Ticket'}
               </button>
             </div>
           </form>

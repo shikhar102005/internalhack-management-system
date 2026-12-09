@@ -29,9 +29,12 @@ export function buildHostelNotification(params: {
     };
   }
 
+  const location = params.hostelBlock
+    ? `${params.hostelBlock}, Room ${params.roomNumber}`
+    : `Room ${params.roomNumber}`;
   const message: HostelNotificationMessage = {
     target: 'maintenance',
-    text: `Maintenance required | Room ${params.roomNumber} | Issue: ${params.category} | Details: ${params.description}`,
+    text: `Maintenance required | ${location} | Issue: ${params.category} | Details: ${params.description}`,
   };
   if (params.imageUrl) message.imageUrl = params.imageUrl;
   return message;
@@ -47,10 +50,10 @@ export async function createHostelRequest(params: {
   notification: HostelNotificationMessage;
 }) {
   const prisma = getPrisma();
-  const now = new Date();
 
   return prisma.$transaction(async (transaction) => {
     if (params.type === 'CLEANING') {
+      // Serialize check-and-create for a student's cleaning requests.
       await transaction.$queryRaw`
         SELECT id FROM user_profiles WHERE id = ${params.userId}::uuid FOR UPDATE
       `;
@@ -58,7 +61,7 @@ export async function createHostelRequest(params: {
         where: {
           userId: params.userId,
           type: 'CLEANING',
-          createdAt: { gte: new Date(now.getTime() - CLEANING_COOLDOWN_MS) },
+          createdAt: { gte: new Date(Date.now() - CLEANING_COOLDOWN_MS) },
         },
         select: { id: true },
       });
@@ -87,5 +90,5 @@ export async function createHostelRequest(params: {
     });
 
     return request;
-  });
+  }, { isolationLevel: 'ReadCommitted' });
 }

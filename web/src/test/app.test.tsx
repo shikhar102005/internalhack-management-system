@@ -185,7 +185,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     ).toBeInTheDocument();
   });
 
-  it('hides sidebar Sign in button and shows VTOP Credential Vault on Alerts & Account when logged in', async () => {
+  it('shows the VTOP connector in Alerts for signed-in students', async () => {
     localStorage.setItem(
       'vit_campus_session',
       JSON.stringify({
@@ -209,15 +209,6 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
-      if (url.includes('/api/v1/integration/vtop/status')) {
-        return okJson({
-          connected: false,
-          savedCredentials: false,
-          vtopUsername: null,
-          portal: 'VTOP',
-          lastSyncedAt: null,
-        });
-      }
       if (url.includes('/api/v1/notifications')) {
         return okJson({ notifications: [] });
       }
@@ -230,12 +221,12 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       </MemoryRouter>
     );
 
-    expect(
-      await screen.findByRole('heading', { name: /vtop live portal connector/i })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByLabelText(/permanently save vtop credentials/i)
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'VTOP Live Portal Connector' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open my VTOP timetable' }))
+      .toHaveAttribute('href', '/dashboard/academics?view=timetable');
+    expect(await screen.findByRole('link', { name: 'Open private VTOP events' }))
+      .toHaveAttribute('href', '/dashboard/events?view=vtop');
+    expect(screen.queryByLabelText(/vtop password/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^sign in$/i })).not.toBeInTheDocument();
 
     localStorage.removeItem('vit_campus_session');
@@ -263,15 +254,6 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
           session: { accessToken: 'oauth-jwt', refreshToken: 'ref1' },
         });
       }
-      if (url.includes('/api/v1/integration/vtop/status')) {
-        return okJson({
-          connected: false,
-          savedCredentials: false,
-          vtopUsername: null,
-          portal: 'VTOP',
-          lastSyncedAt: null,
-        });
-      }
       if (url.includes('/api/v1/notifications')) {
         return okJson({ notifications: [] });
       }
@@ -287,8 +269,337 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     );
 
     expect(await screen.findByText(/signed in with google as shikhar pandey/i)).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: /vtop live portal connector/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+    expect(await screen.findByRole('link', { name: 'Open private VTOP events' })).toBeInTheDocument();
     localStorage.removeItem('vit_campus_session');
     window.history.replaceState(null, '', '/');
+  });
+
+  it('asks for hostel block and room number once, saves it, and never asks again', async () => {
+    localStorage.setItem(
+      'vit_campus_session',
+      JSON.stringify({
+        accessToken: 'tok',
+        refreshToken: 'ref',
+        user: {
+          id: 'u1',
+          vitEmail: 'aarav@vitstudent.ac.in',
+          fullName: 'Aarav Sharma',
+          role: 'STUDENT',
+        },
+      })
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const okJson = (data: unknown, status = 200) =>
+        new Response(JSON.stringify(data), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+      if (url.includes('/api/v1/auth/me') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as {
+          hostelBlock: string;
+          roomNumber: string;
+          phone: string;
+        };
+        return okJson({
+          user: {
+            id: 'u1',
+            vitEmail: 'aarav@vitstudent.ac.in',
+            fullName: 'Aarav Sharma',
+            role: 'STUDENT',
+            hostelBlock: body.hostelBlock,
+            roomNumber: body.roomNumber,
+            phone: body.phone,
+          },
+        });
+      }
+      if (url.includes('/api/v1/auth/me')) {
+        return okJson({
+          user: {
+            id: 'u1',
+            vitEmail: 'aarav@vitstudent.ac.in',
+            fullName: 'Aarav Sharma',
+            role: 'STUDENT',
+            hostelBlock: null,
+            roomNumber: null,
+            phone: null,
+          },
+        });
+      }
+      if (url.includes('/api/v1/hostel/requests')) {
+        return okJson({ requests: [] });
+      }
+      return okJson({});
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/hostel']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('heading', { name: /one-time hostel room setup/i })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/hostel block/i), { target: { value: 'MH-Q' } });
+    fireEvent.change(screen.getByLabelText(/room number/i), { target: { value: '412' } });
+    fireEvent.change(screen.getByLabelText(/whatsapp phone number/i), {
+      target: { value: '+91 9876543210' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^save block & room$/i }));
+
+    expect(await screen.findByText(/^MH-Q · Room 412$/i)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /one-time hostel room setup/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /request room cleaning/i })).not.toBeDisabled();
+
+    localStorage.removeItem('vit_campus_session');
+  });
+
+  it('submits maintenance with an optional photo and also works without a photo', async () => {
+    localStorage.setItem(
+      'vit_campus_session',
+      JSON.stringify({
+        accessToken: 'tok',
+        refreshToken: 'ref',
+        user: {
+          id: 'u1',
+          vitEmail: 'aarav@vitstudent.ac.in',
+          fullName: 'Aarav Sharma',
+          role: 'STUDENT',
+          hostelBlock: 'MH-Q',
+          roomNumber: '412',
+          phone: '+91 9876543210',
+        },
+      })
+    );
+
+    const maintenanceBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const okJson = (data: unknown, status = 200) =>
+        new Response(JSON.stringify(data), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+      if (url.includes('/api/v1/auth/me')) {
+        return okJson({
+          user: { hostelBlock: 'MH-Q', roomNumber: '412', phone: '+91 9876543210' },
+        });
+      }
+      if (url.includes('/api/v1/hostel/requests')) {
+        return okJson({ requests: [] });
+      }
+      if (url.includes('/api/v1/utilities/storage/signed-upload')) {
+        return okJson({
+          path: 'hostel/u1/123-leak.png',
+          signedUrl: 'https://storage.example/upload/123-leak.png',
+        });
+      }
+      if (url.startsWith('https://storage.example/upload/')) {
+        return new Response(null, { status: 200 });
+      }
+      if (url.includes('/api/v1/hostel/maintenance')) {
+        maintenanceBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return okJson(
+          {
+            request: {
+              id: 'm1',
+              type: 'MAINTENANCE',
+              roomNumber: '412',
+              deliveryStatus: 'PENDING',
+            },
+            deliveryStatus: 'PENDING',
+          },
+          201
+        );
+      }
+      return okJson({});
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/hostel']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    const descInput = await screen.findByLabelText(/maintenance issue description/i);
+    fireEvent.change(descInput, { target: { value: 'Fan not working' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit maintenance ticket/i }));
+    expect(await screen.findByText(/maintenance ticket queued for room 412/i)).toBeInTheDocument();
+    expect(maintenanceBodies[0]).toEqual({
+      category: 'ELECTRICAL',
+      description: 'Fan not working',
+    });
+
+    const fileInput = screen.getByLabelText(/choose maintenance photo from gallery/i);
+    expect(screen.getByRole('button', { name: /take photo/i })).toBeInTheDocument();
+    const file = new File(['png-bytes'], 'leak.png', { type: 'image/png' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    fireEvent.change(descInput, { target: { value: 'Pipe leaking' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit maintenance ticket/i }));
+
+    expect(await screen.findByText(/pipe leaking|maintenance ticket queued for room 412/i)).toBeInTheDocument();
+    expect(maintenanceBodies[1]).toEqual({
+      category: 'ELECTRICAL',
+      description: 'Pipe leaking',
+      photoPath: 'hostel/u1/123-leak.png',
+    });
+
+    localStorage.removeItem('vit_campus_session');
+  });
+
+  it('shows Credits Available filtered by Paid Messes with seller credits count and no coordination message', async () => {
+    localStorage.setItem(
+      'vit_campus_session',
+      JSON.stringify({
+        accessToken: 'tok',
+        refreshToken: 'ref',
+        user: {
+          id: 'u1',
+          vitEmail: 'aarav@vitstudent.ac.in',
+          fullName: 'Aarav Sharma',
+          role: 'STUDENT',
+        },
+      })
+    );
+
+    const postedBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const okJson = (data: unknown, status = 200) =>
+        new Response(JSON.stringify(data), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+      if (url.includes('/api/v1/dining/messes')) {
+        return okJson({
+          messes: [
+            {
+              id: 'm-veg',
+              name: 'Darling Veg Mess',
+              block: 'MH-D',
+              type: 'VEG',
+              timings: { dinner: '7:00 PM - 9:00 PM' },
+              queue: { crowdLevel: 'LOW', estimatedWaitMinutes: 5, reviewCount: 1 },
+            },
+            {
+              id: 'm-paid-l',
+              name: 'L-Block Paid Mess',
+              block: 'MH-L Block',
+              type: 'PAID',
+              timings: { dinner: '7:00 PM - 9:30 PM' },
+              queue: { crowdLevel: 'LOW', estimatedWaitMinutes: 4, reviewCount: 2 },
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/dining/mess-credits/listings/l1/buy') && init?.method === 'POST') {
+        return okJson(
+          {
+            transaction: {
+              id: 'tx1',
+              listingId: 'l1',
+              creditsCount: 300,
+              amountInr: 120,
+              status: 'PENDING',
+              mess: { id: 'm-paid-l', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+              seller: { id: 'u2', fullName: 'Rohan Verma', phone: '+91 9876500001' },
+              buyer: { id: 'u1', fullName: 'Aarav Sharma' },
+            },
+          },
+          201
+        );
+      }
+      if (url.includes('/api/v1/dining/mess-credits/listings') && init?.method === 'POST') {
+        postedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return okJson({ listing: { id: 'l-new' } }, 201);
+      }
+      if (url.includes('/api/v1/dining/mess-credits/listings')) {
+        return okJson({
+          listings: [
+            {
+              id: 'l1',
+              mealType: 'DINNER',
+              validDate: '2026-12-10T14:00:00Z',
+              creditsCount: 3,
+              askingPriceInr: 120,
+              notes: null,
+              contactHint: null,
+              status: 'OPEN',
+              mess: { id: 'm-paid-l', name: 'L-Block Paid Mess', block: 'MH-L Block', type: 'PAID' },
+              seller: { id: 'u2', fullName: 'Rohan Verma', regNo: '23BCE1001' },
+              _count: { inquiries: 0 },
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/dining/mess-credits/balances')) {
+        return okJson({
+          balances: [
+            {
+              messId: 'm-paid-l',
+              messCode: 'L-PAID',
+              messName: 'L-Block Paid Mess',
+              block: 'MH-L Block',
+              type: 'PAID',
+              remainingCredits: 1200,
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/dining/mess-credits/transactions')) {
+        return okJson({ transactions: [] });
+      }
+      return okJson({});
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/dining']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    const creditsTab = await screen.findByRole('button', { name: /^mess credits$/i });
+    fireEvent.click(creditsTab);
+
+    expect(await screen.findByRole('heading', { name: /credits available/i })).toBeInTheDocument();
+    expect(screen.getByText(/which paid mess do you want\?/i)).toBeInTheDocument();
+    expect(screen.getByText(/Rohan Verma/i)).toBeInTheDocument();
+    expect(screen.getByText(/3 MRP credit\(s\)/i)).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/coordinate meetup/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/coordination note/i)).not.toBeInTheDocument();
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: /buy credits/i }));
+    const getConnectedBtn = await screen.findByRole('button', {
+      name: /^get connected$/i,
+    });
+    fireEvent.click(getConnectedBtn);
+    expect(writeText).toHaveBeenCalledWith('+91 9876500001');
+    expect(await screen.findByRole('button', { name: /^copied$/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /post sell request/i }));
+    const paidMessSelect = (await screen.findByLabelText(/^paid mess$/i)) as HTMLSelectElement;
+    expect(Array.from(paidMessSelect.options).map((o) => o.value)).toEqual(['m-paid-l']);
+
+    fireEvent.change(screen.getByLabelText(/mrp credits/i), { target: { value: '500' } });
+    fireEvent.change(screen.getByLabelText(/price \(₹\)/i), { target: { value: '450' } });
+    fireEvent.click(screen.getByRole('button', { name: /post sell request/i }));
+
+    expect(await screen.findByText(/mrp credit sell request published/i)).toBeInTheDocument();
+    expect(postedBodies[0]).toMatchObject({
+      messId: 'm-paid-l',
+      creditsCount: 500,
+      askingPriceInr: 450,
+    });
+
+    localStorage.removeItem('vit_campus_session');
   });
 });

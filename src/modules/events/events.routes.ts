@@ -84,7 +84,10 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
       const userId = request.currentUser?.id;
       reply.header('Cache-Control', 'private, no-store');
       const events = await prisma.campusEvent.findMany({
-        where: request.query.upcomingOnly ? { endsAt: { gte: new Date() } } : undefined,
+        where: {
+          OR: [{ externalSource: null }, { externalSource: { not: 'VTOP' } }],
+          ...(request.query.upcomingOnly ? { endsAt: { gte: new Date() } } : {}),
+        },
         include: {
           club: { select: { id: true, name: true, category: true } },
           building: { select: { id: true, code: true, name: true } },
@@ -182,9 +185,12 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
 
       const targetEvent = await prisma.campusEvent.findUnique({ where: { id: eventId } });
       if (!targetEvent) throw Errors.notFound('Campus event');
+      if (targetEvent.externalSource === 'VTOP') {
+        throw Errors.conflict('Open VTOP and use Events → Event Registration to manage this event.');
+      }
 
       let vtopSyncMessage: string | undefined;
-      if (targetEvent.externalSource === 'VTOP' || targetEvent.externalSource === 'VIT_EVENTS') {
+      if (targetEvent.externalSource === 'VIT_EVENTS') {
         const vtopRes = await registerOnExternalVtopEvent(request.currentUser!, targetEvent);
         vtopSyncMessage = vtopRes.message;
       }

@@ -3,8 +3,10 @@ import { ArrowDown, ArrowUpRight, CalendarDays, Clock3, MapPin, Search, Users, X
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
 import { apiRequest, getStoredSession, type CampusEventRecord, type MeetupRecord } from '../lib/api.ts';
+import { isDashboardPreview } from '../lib/dashboard-preview.ts';
 import { EventForm, MeetupForm } from './events/CommunityForms.tsx';
 import { meetupCategories, type ClubRecord } from './events/types.ts';
+import { VtopEvents } from './events/VtopEvents.tsx';
 import './events/events.css';
 
 type Event = CampusEventRecord & { isRegistered?: boolean; isInternalRegistration?: boolean };
@@ -22,6 +24,7 @@ const emptyFeed = { items: [], loading: true, failed: false };
 const api = '/api/v1/events';
 const sections = [
   { id: 'events', label: 'Campus events' },
+  { id: 'vtop', label: 'VTOP events' },
   { id: 'clubs', label: 'Clubs & communities' },
   { id: 'meetups', label: 'Student meetups' },
 ] as const;
@@ -183,7 +186,7 @@ export function EventsPage() {
   }
 
   const featured = events.items.find((event) => Date.parse(event.startsAt) >= (events.loadedAt ?? 0));
-  const currentFeed = { events, clubs, meetups }[section];
+  const currentFeed = { events, clubs, meetups }[section === 'vtop' ? 'events' : section];
   const activeClub = clubs.items.find((club) => club.id === clubId);
   const term = query.trim().toLowerCase();
   const matches = (...values: (string | null | undefined)[]) =>
@@ -193,7 +196,7 @@ export function EventsPage() {
   const visibleClubs = clubs.items.filter((club) => matches(club.name, club.category, club.description));
   const visibleMeetups = meetups.items.filter((meetup) =>
     (!category || meetup.category === category) && matches(meetup.title, meetup.location, meetup.notes, meetup.creator.fullName));
-  const visible = { events: visibleEvents, clubs: visibleClubs, meetups: visibleMeetups }[section];
+  const visible = { events: visibleEvents, clubs: visibleClubs, meetups: visibleMeetups }[section === 'vtop' ? 'events' : section];
 
   return (
     <div className="vitsy events-hub">
@@ -235,7 +238,11 @@ export function EventsPage() {
             ))}
           </nav>
 
-          <div className="events-board">
+          <div hidden={section !== 'vtop'}>
+            <VtopEvents key={session?.user.id ?? 'guest'} active={section === 'vtop'} demo={isDashboardPreview(params.toString())} />
+          </div>
+
+          {section !== 'vtop' && <div className="events-board">
             <div className="events-toolbar">
               <label className="events-search">
                 <Search aria-hidden="true" />
@@ -388,7 +395,7 @@ export function EventsPage() {
                 }} />}
               </div>
             )}
-          </div>
+          </div>}
         </section>
       </div>
     </div>

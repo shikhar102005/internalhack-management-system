@@ -77,3 +77,35 @@ export async function getWhatsAppGroupStatus(): Promise<{ cleaningConfigured: bo
   }
   return response.json() as Promise<{ cleaningConfigured: boolean }>;
 }
+
+export async function checkWhatsAppGroupMember(params: {
+  target: 'cleaning' | 'maintenance';
+  phone: string;
+}): Promise<{ inGroup: boolean }> {
+  if (!env.WHATSAPP_SENDER_URL || !env.WHATSAPP_SENDER_SECRET) {
+    throw new Error('WhatsApp sender is not configured.');
+  }
+
+  const response = await fetch(
+    `${env.WHATSAPP_SENDER_URL.replace(/\/+$/, '')}/groups/${params.target}/check-member`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-secret': env.WHATSAPP_SENDER_SECRET,
+      },
+      body: JSON.stringify({ phone: params.phone }),
+    }
+  );
+  if (!response.ok) {
+    let message = `WhatsApp sender returned HTTP ${response.status}.`;
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body?.error) message = body.error;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new Error(message);
+  }
+  return response.json() as Promise<{ inGroup: boolean }>;
+}

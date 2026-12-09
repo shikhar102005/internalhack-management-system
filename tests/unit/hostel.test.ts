@@ -34,6 +34,19 @@ describe('Hostel requests and notification outbox', () => {
       imageUrl: 'https://storage.example/photo.jpg',
     });
 
+    expect(
+      buildHostelNotification({
+        type: 'MAINTENANCE',
+        roomNumber: '312',
+        hostelBlock: 'Block A',
+        category: 'ELECTRICAL',
+        description: 'Broken light',
+      })
+    ).toEqual({
+      target: 'maintenance',
+      text: 'Maintenance required | Block A, Room 312 | Issue: ELECTRICAL | Details: Broken light',
+    });
+
     expect(buildHostelNotification({ type: 'CLEANING', roomNumber: '312' })).toEqual({
       target: 'cleaning',
       text: 'Room cleaning required: 312',

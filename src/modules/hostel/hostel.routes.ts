@@ -9,7 +9,11 @@ import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAdmin } from '../../lib/supabase.js';
 import { createRequireAuth, requireRole } from '../../plugins/auth.js';
 import { buildHostelNotification, createHostelRequest } from './hostel.service.js';
-import { configureWhatsAppGroup, createNotificationChannel } from './notification-channel.js';
+import {
+  checkWhatsAppGroupMember,
+  configureWhatsAppGroup,
+  createNotificationChannel,
+} from './notification-channel.js';
 import { hostelTestPage } from './hostel-test-page.js';
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
@@ -66,6 +70,42 @@ function hostelRequestRateLimit() {
   };
 }
 
+function hostelRequestResponse<T extends { room: string }>(request: T) {
+  return { ...request, roomNumber: request.room };
+}
+
+async function requireHostelMemberLocation(
+  user: { hostelBlock?: string | null; roomNumber?: string | null; phone?: string | null },
+  target: 'cleaning' | 'maintenance'
+): Promise<{ hostelBlock: string; roomNumber: string }> {
+  const hostelBlock = user.hostelBlock?.trim();
+  const roomNumber = user.roomNumber?.trim();
+  const phone = user.phone?.trim();
+  if (!hostelBlock || !roomNumber || !phone) {
+    throw Errors.conflict(
+      'Your hostel block, room number, and WhatsApp phone number are not set. Please save them first.'
+    );
+  }
+
+  if (env.WHATSAPP_SENDER_URL && env.WHATSAPP_SENDER_SECRET) {
+    let membership: { inGroup: boolean };
+    try {
+      membership = await checkWhatsAppGroupMember({ target, phone });
+    } catch (err) {
+      throw Errors.serviceUnavailable(
+        err instanceof Error ? err.message : 'Unable to verify WhatsApp group membership.'
+      );
+    }
+    if (!membership.inGroup) {
+      throw Errors.forbidden(
+        'Your phone number is not in the hostel WhatsApp group. Please join the group first.'
+      );
+    }
+  }
+
+  return { hostelBlock, roomNumber };
+}
+
 export async function registerHostelRoutes(app: FastifyInstance): Promise<void> {
   const requireAuth = createRequireAuth();
   const typed = app.withTypeProvider<ZodTypeProvider>();
@@ -88,15 +128,12 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
     },
     handler: async (request, reply) => {
       const user = request.currentUser!;
-      const roomNumber = user.roomNumber?.trim();
-      if (!roomNumber) {
-        throw Errors.conflict('Your room is not set. Import your VTOP profile or set your room in your profile first.');
-      }
+      const { hostelBlock, roomNumber } = await requireHostelMemberLocation(user, 'cleaning');
 
       const notification = buildHostelNotification({
         type: 'CLEANING',
         roomNumber,
-        hostelBlock: user.hostelBlock?.trim(),
+        hostelBlock,
       });
       const created = await createHostelRequest({
         type: 'CLEANING',
@@ -105,7 +142,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
         notification,
       });
       reply.code(201);
-      return { request: created, deliveryStatus: 'PENDING' as const };
+      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const };
     },
   });
 
@@ -121,10 +158,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
     },
     handler: async (request, reply) => {
       const user = request.currentUser!;
-      const roomNumber = user.roomNumber?.trim();
-      if (!roomNumber) {
-        throw Errors.conflict('Your room is not set. Import your VTOP profile or set your room in your profile first.');
-      }
+      const { hostelBlock, roomNumber } = await requireHostelMemberLocation(user, 'maintenance');
 
       const imageUrl = request.body.photoPath
         ? await getPhotoUrl(user.id, request.body.photoPath)
@@ -132,6 +166,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
       const notification = buildHostelNotification({
         type: 'MAINTENANCE',
         roomNumber,
+        hostelBlock,
         category: request.body.category,
         description: request.body.description,
         imageUrl,
@@ -146,7 +181,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
         notification,
       });
       reply.code(201);
-      return { request: created, deliveryStatus: 'PENDING' as const };
+      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const };
     },
   });
 
@@ -166,7 +201,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
       });
       return {
         requests: requests.map(({ outbox, ...hostelRequest }) => ({
-          ...hostelRequest,
+          ...hostelRequestResponse(hostelRequest),
           deliveryStatus: outbox?.status ?? 'PENDING',
         })),
       };

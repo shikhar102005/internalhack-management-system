@@ -20,3 +20,8 @@ Thumbs.db
 
 # Graphify local cache/temp
 graphify-out/.graphify_*
+
+# WhatsApp sender local session & group state (never commit)
+.wwebjs_auth/
+.wwebjs_cache/
+hostel-groups.json

@@ -3,7 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { getPrisma } from '../../lib/prisma.js';
 import { createOptionalAuth } from '../../plugins/auth.js';
-import { compareCabFares } from './cab-comparator.js';
+import { compareCabFaresLive } from './cab-comparator.js';
 
 /**
  * Registers Module 5 (Transportation: Cab Fare Comparison + Redirect & Static Routes).
@@ -19,7 +19,7 @@ export async function registerTransportRoutes(app: FastifyInstance): Promise<voi
     preHandler: [optionalAuth],
     schema: {
       tags: ['Transport'],
-      summary: 'Compare cab fares across Uber, Ola, and Rapido and generate direct booking redirects',
+      summary: 'Compare Vellore cab fares across Maya Call Taxi, Red Taxi, and Rapido with live website tariffs',
       security: [],
       body: z.object({
         pickup: z.object({
@@ -35,7 +35,7 @@ export async function registerTransportRoutes(app: FastifyInstance): Promise<voi
       }),
     },
     handler: async (request) => {
-      const comparison = compareCabFares(request.body.pickup, request.body.drop);
+      const comparison = await compareCabFaresLive(request.body.pickup, request.body.drop);
 
       const prisma = getPrisma();
       await prisma.cabFareQueryLog.create({

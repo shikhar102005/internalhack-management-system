@@ -19,6 +19,7 @@ export function LandingPage() {
   const [laundry, setLaundry] = useState<LaundryFacilityRecord[]>([]);
   const [events, setEvents] = useState<CampusEventRecord[]>([]);
   const [apiConnected, setApiConnected] = useState<boolean | null>(null);
+  const [pinkChainTriggered, setPinkChainTriggered] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -87,11 +88,11 @@ export function LandingPage() {
             )}
           </section>
           <DominoRun color="yellow" />
-          <DominoRun color="green" />
+          <DominoRun color="green" onComplete={() => setPinkChainTriggered(true)} />
           <DominoRun color="orange" />
         </main>
       </div>
-      <LateHourSection />
+      <LateHourSection chainFromGreen={pinkChainTriggered} />
     </div>
   );
 }

@@ -1,16 +1,56 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 
-type Pattern =
+type Pattern = (
   | { color: 'green' | 'yellow' | 'orange'; layout?: 'line' }
   | { color: 'pink' | 'green'; layout: 'ring' }
-  | { color: 'orange'; layout: 'vertical' };
+  | { color: 'orange'; layout: 'vertical' }
+) & {
+  externalTrigger?: boolean;
+  onComplete?: () => void;
+  direction?: 'ltr' | 'rtl';
+};
 
-export function DominoRun({ color, layout = 'line' }: Pattern) {
+function lerpHex(a: string, b: string, t: number): string {
+  const pa = [parseInt(a.slice(1, 3), 16), parseInt(a.slice(3, 5), 16), parseInt(a.slice(5, 7), 16)];
+  const pb = [parseInt(b.slice(1, 3), 16), parseInt(b.slice(3, 5), 16), parseInt(b.slice(5, 7), 16)];
+  const rgb = pa.map((v, i) => Math.round(v + (pb[i] - v) * t));
+  return `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function getTileColors(color: string, index: number, count: number): { edge: string; face: string } {
+  const t = count > 1 ? index / (count - 1) : 0;
+  if (color === 'green') {
+    const edge = t < 0.5 ? lerpHex('#55d89a', '#a8b7e8', t * 2) : lerpHex('#a8b7e8', '#fd8df1', (t - 0.5) * 2);
+    const face = lerpHex(edge, '#ffffff', 0.36);
+    return { edge, face };
+  }
+  if (color === 'orange') {
+    const edge = lerpHex('#fb6600', '#fdb933', t);
+    const face = lerpHex(edge, '#ffffff', 0.4);
+    return { edge, face };
+  }
+  if (color === 'yellow') {
+    const edge = lerpHex('#fdd633', '#fca632', t);
+    const face = lerpHex(edge, '#ffffff', 0.42);
+    return { edge, face };
+  }
+  return { edge: '#fd8df1', face: '#ffc0f8' };
+}
+
+export function DominoRun({
+  color,
+  layout = 'line',
+  externalTrigger = false,
+  onComplete,
+  direction,
+}: Pattern) {
   const ring = layout === 'ring';
   const green = color === 'green';
-  const count = ring ? 12 : green ? 10 : 5;
+  const isLtrOrange = color === 'orange' && direction === 'ltr';
+  const count = ring ? 12 : green ? 10 : isLtrOrange ? 8 : 5;
   const [fallen, setFallen] = useState<ReadonlySet<number>>(new Set());
   const pending = useRef(new Map<number, number>());
+  const completedRef = useRef(false);
 
   useEffect(() => {
     const timers = pending.current;
@@ -28,28 +68,81 @@ export function DominoRun({ color, layout = 'line' }: Pattern) {
       const delay = immediate ? 0 : step * 86;
       const timer = window.setTimeout(() => {
         pending.current.delete(i);
-        setFallen(previous => new Set(previous).add(i));
+        setFallen((previous) => {
+          const next = new Set(previous).add(i);
+          if (i === count - 1 && !completedRef.current) {
+            completedRef.current = true;
+            onComplete?.();
+          }
+          return next;
+        });
       }, delay);
       pending.current.set(i, timer);
     }
   }
 
-  return <div className={`domino-run ${ring ? 'ring ring-' + color : color} ${layout === 'vertical' ? 'vertical-run' : ''}`} role="group" aria-label={color + (ring ? ' domino ring' : ' dominoes')}>
-    {Array.from({ length: count }, (_, index) => (
-      <button type="button" key={index} className="domino" data-fallen={fallen.has(index)}
-        style={{ '--i': index } as CSSProperties}
-        aria-label={`Topple ${color} domino ${index + 1} and the following pieces`}
-        onPointerEnter={event => { if (color !== 'orange' && event.pointerType !== 'touch') topple(index); }}
-        onPointerMove={color === 'orange' ? event => { if (event.pointerType !== 'touch') topple(index); } : undefined}
-        onClick={() => topple(index)}>
-        {ring ? <span className="ring-tile" aria-hidden="true" /> : green ? <>
-          <span className="domino-upright" />
-          <span className="domino-fallen">
-            <img src="/landing/domino-face.svg" alt="" />
-            <img src="/landing/domino-edge.svg" alt="" />
-          </span>
-        </> : <span className={layout === 'vertical' ? 'yellow-tile' : color + '-tile'} aria-hidden="true" />}
-      </button>
-    ))}
-  </div>;
+  useEffect(() => {
+    if (externalTrigger) {
+      topple(0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalTrigger]);
+
+  return (
+    <div
+      className={`domino-run ${ring ? 'ring ring-' + color : color} ${
+        layout === 'vertical' ? 'vertical-run' : ''
+      } ${isLtrOrange ? 'orange-ltr' : ''}`}
+      role="group"
+      aria-label={color + (ring ? ' domino ring' : ' dominoes')}
+    >
+      {Array.from({ length: count }, (_, index) => {
+        const { edge, face } = getTileColors(color, index, count);
+        return (
+          <button
+            type="button"
+            key={index}
+            className="domino"
+            data-fallen={fallen.has(index)}
+            style={
+              {
+                '--i': index,
+                '--tile-edge': edge,
+                '--tile-face': face,
+              } as CSSProperties
+            }
+            aria-label={`Topple ${color} domino ${index + 1} and the following pieces`}
+            onPointerEnter={(event) => {
+              if (color !== 'orange' && event.pointerType !== 'touch') topple(index);
+            }}
+            onPointerMove={
+              color === 'orange'
+                ? (event) => {
+                    if (event.pointerType !== 'touch') topple(index);
+                  }
+                : undefined
+            }
+            onClick={() => topple(index)}
+          >
+            {ring ? (
+              <span className="ring-tile" aria-hidden="true" />
+            ) : green ? (
+              <>
+                <span className="domino-upright" aria-hidden="true" />
+                <span className="domino-fallen" aria-hidden="true">
+                  <span className="domino-fallen-face" />
+                  <span className="domino-fallen-edge" />
+                </span>
+              </>
+            ) : (
+              <span
+                className={layout === 'vertical' ? 'yellow-tile' : color + '-tile'}
+                aria-hidden="true"
+              />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
 }

@@ -10,7 +10,7 @@ import './late-hour.css';
 const icons: Record<string, LucideIcon> = {
   navigation: Compass, overview: LayoutDashboard, dining: Utensils, academics: BookOpen,
   utilities: Package, transport: Bus, services: WashingMachine, hostel: BedDouble,
-  notifications: Bell,
+  'ns-autofill': Clock, notifications: Bell,
 };
 const fields = ['Faculty', 'Venue Type', 'Work Related to', 'Brief Detail'];
 const schedule = ['From Date', 'To Date', 'From Time', 'To Time'];

@@ -151,7 +151,11 @@ export async function apiRequest<T>(
 
   if (!res.ok) {
     const errObj = parsed.error as { message?: string } | undefined;
-    throw new ApiRequestError(res.status, errObj?.message ?? `Request failed (${res.status})`);
+    const message = errObj?.message ?? `Request failed (${res.status})`;
+    if (res.status === 401 && token && !path.includes('/integration/vtop')) {
+      saveStoredSession(null);
+    }
+    throw new Error(message);
   }
 
   return parsed as T;
@@ -487,6 +491,7 @@ export interface HostelRequestRecord {
 
 export interface VtopStatusResponse {
   connected: boolean;
+  hasActiveSession?: boolean;
   savedCredentials: boolean;
   vtopUsername: string | null;
   portal: 'VTOP' | 'EVENTS_PORTAL';

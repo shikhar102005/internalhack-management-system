@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import * as cheerio from 'cheerio';
+import type { Browser, BrowserContext, Page } from 'playwright-core';
 import type { CampusEvent, UserProfile } from '../../generated/prisma/client.js';
 import { Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
@@ -14,6 +15,9 @@ export interface VtopCookie {
   value: string;
   domain?: string;
   path?: string;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: 'Strict' | 'Lax' | 'None';
 }
 
 export interface VtopConnectInput {
@@ -55,27 +59,24 @@ interface PendingChallenge {
 }
 
 interface PlaywrightSession {
-  browser: { close: () => Promise<void> };
-  context: { cookies: () => Promise<Array<{ name: string; value: string; domain?: string; path?: string }>> };
-  page: {
-    fill: (selector: string, value: string) => Promise<void>;
-    locator: (selector: string) => {
-      first: () => {
-        click: () => Promise<void>;
-        count: () => Promise<number>;
-      };
-    };
-    waitForLoadState: (state: 'domcontentloaded' | 'networkidle', opts?: { timeout?: number }) => Promise<void>;
-    waitForTimeout: (ms: number) => Promise<void>;
-    url: () => string;
-    content: () => Promise<string>;
-  };
+  browser: Browser;
+  context: BrowserContext;
+  page: Page;
+  createdAt: number;
+}
+
+export interface LiveVtopSession {
+  browser: Browser;
+  context: BrowserContext;
+  page: Page;
   createdAt: number;
 }
 
 const pendingChallenges = new Map<string, PendingChallenge>();
 const playwrightSessions = new Map<string, PlaywrightSession>();
+const liveVtopSessions = new Map<string, LiveVtopSession>();
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const LIVE_SESSION_TTL_MS = 15 * 60 * 1000;
 
 function pruneExpiredChallenges() {
   const now = Date.now();
@@ -95,6 +96,47 @@ function pruneExpiredChallenges() {
       void ps.browser.close().catch(() => undefined);
     }
   }
+  for (const [userId, ls] of liveVtopSessions.entries()) {
+    if (now - ls.createdAt > LIVE_SESSION_TTL_MS || ls.page.isClosed()) {
+      liveVtopSessions.delete(userId);
+      void ls.browser.close().catch(() => undefined);
+    }
+  }
+}
+
+export function getLiveVtopSession(userId: string): LiveVtopSession | null {
+  pruneExpiredChallenges();
+  const session = liveVtopSessions.get(userId);
+  if (!session) return null;
+  if (session.page.isClosed()) {
+    liveVtopSessions.delete(userId);
+    void session.browser.close().catch(() => undefined);
+    return null;
+  }
+  session.createdAt = Date.now();
+  return session;
+}
+
+export function clearLiveVtopSession(userId: string): void {
+  const session = liveVtopSessions.get(userId);
+  if (session) {
+    liveVtopSessions.delete(userId);
+    void session.browser.close().catch(() => undefined);
+  }
+}
+
+function promotePlaywrightSessionToUser(userId: string, sessionKey?: string): void {
+  if (!sessionKey) return;
+  const ps = playwrightSessions.get(sessionKey);
+  if (!ps) return;
+  playwrightSessions.delete(sessionKey);
+  clearLiveVtopSession(userId);
+  liveVtopSessions.set(userId, {
+    browser: ps.browser,
+    context: ps.context,
+    page: ps.page,
+    createdAt: Date.now(),
+  });
 }
 
 function cookiesToHeader(cookies: VtopCookie[]): string {
@@ -283,13 +325,45 @@ async function authenticateWithPlaywright(
     const currentUrl = page.url();
     const html = await page.content();
 
+    if (
+      (await captchaInput.count()) > 0 &&
+      (await captchaInput.isVisible().catch(() => false)) &&
+      (await captchaImg.count()) > 0
+    ) {
+      const src = await captchaImg.getAttribute('src');
+      const cookies = (await context.cookies()).map((c) => ({
+        name: c.name,
+        value: c.value,
+        domain: c.domain,
+        path: c.path,
+      }));
+      const csrf =
+        (await page.locator('input[name="_csrf"]').first().getAttribute('value').catch(() => null)) ??
+        '';
+      const playwrightSessionKey = randomUUID();
+      playwrightSessions.set(playwrightSessionKey, {
+        browser,
+        context,
+        page,
+        createdAt: Date.now(),
+      });
+      keepAlive = true;
+      return {
+        cookies,
+        csrfToken: csrf,
+        contentHtml: '',
+        captchaDataUrl: src ?? undefined,
+        playwrightSessionKey,
+      };
+    }
+
     if (currentUrl.includes('/vtop/login') && /invalid|incorrect|wrong|not found/i.test(html)) {
       throw Errors.unauthorized('VTOP rejected the provided username or password.');
     }
 
     if (currentUrl.includes('/vtop/login')) {
       throw Errors.serviceUnavailable(
-        'VTOP login requires interactive verification (reCAPTCHA/CAPTCHA). Please try again or use the CAPTCHA flow.'
+        'vtop.vit.ac.in is currently gating login behind Google reCAPTCHA (captchaType=2), which cannot be bypassed automatically. Try again later, switch Portal to VIT Events Portal (events.vit.ac.in), or use VTOP HTML import.'
       );
     }
 
@@ -298,10 +372,21 @@ async function authenticateWithPlaywright(
       value: c.value,
       domain: c.domain,
       path: c.path,
+      httpOnly: c.httpOnly,
+      secure: c.secure,
+      sameSite: c.sameSite,
     }));
     const $ = cheerio.load(html);
     const csrfToken = $('input[name="_csrf"]').first().attr('value') ?? '';
-    return { cookies, csrfToken, contentHtml: html };
+    const liveKey = randomUUID();
+    playwrightSessions.set(liveKey, {
+      browser,
+      context,
+      page,
+      createdAt: Date.now(),
+    });
+    keepAlive = true;
+    return { cookies, csrfToken, contentHtml: html, playwrightSessionKey: liveKey };
   } finally {
     if (!keepAlive) {
       await browser.close();
@@ -312,11 +397,12 @@ async function authenticateWithPlaywright(
 async function submitVtopCaptchaInPlaywright(
   sessionKey: string,
   captcha: string
-): Promise<{ cookies: VtopCookie[]; csrfToken: string; contentHtml: string } | null> {
+): Promise<{ cookies: VtopCookie[]; csrfToken: string; contentHtml: string; liveSessionKey: string } | null> {
   const session = playwrightSessions.get(sessionKey);
   if (!session) return null;
   playwrightSessions.delete(sessionKey);
 
+  let keepAlive = false;
   try {
     await session.page.fill('#captchaStr, input[name="captchaStr"]', captcha.trim());
     const submitBtn = session.page
@@ -346,12 +432,25 @@ async function submitVtopCaptchaInPlaywright(
       value: c.value,
       domain: c.domain,
       path: c.path,
+      httpOnly: c.httpOnly,
+      secure: c.secure,
+      sameSite: c.sameSite,
     }));
     const $ = cheerio.load(html);
     const csrfToken = $('input[name="_csrf"]').first().attr('value') ?? '';
-    return { cookies, csrfToken, contentHtml: html };
+    const liveSessionKey = randomUUID();
+    playwrightSessions.set(liveSessionKey, {
+      browser: session.browser,
+      context: session.context,
+      page: session.page,
+      createdAt: Date.now(),
+    });
+    keepAlive = true;
+    return { cookies, csrfToken, contentHtml: html, liveSessionKey };
   } finally {
-    await session.browser.close().catch(() => undefined);
+    if (!keepAlive) {
+      await session.browser.close().catch(() => undefined);
+    }
   }
 }
 
@@ -365,9 +464,6 @@ async function fetchVtopEventPages(
   const $ = cheerio.load(contentHtml || '<html></html>');
   const candidateUrls = new Set<string>([
     '/vtop/events/student/eventRegistration',
-    '/vtop/hrms/studentEvent',
-    '/vtop/examinations/StudentEventRegistration',
-    '/vtop/student/events',
   ]);
 
   // Discover any event/club/workshop menu links inside the authenticated VTOP shell
@@ -437,21 +533,27 @@ async function initEventsPortalChallenge(): Promise<{
   const $ = cheerio.load(h1);
   const csrfToken = $('input[name="csrf_test_name"]').val()?.toString() ?? '';
 
-  const capRes = await fetch('https://events.vit.ac.in/Users/loadCaptcha', {
-    method: 'POST',
+  const capRes = await fetch('https://events.vit.ac.in/Captcha/generate?form_id=login', {
+    method: 'GET',
     headers: {
       Cookie: cookiesToHeader(cookies),
-      'Content-Type': 'application/x-www-form-urlencoded',
       'X-Requested-With': 'XMLHttpRequest',
+      Referer: 'https://events.vit.ac.in/',
     },
-    body: new URLSearchParams({ type: 'login', csrf_test_name: csrfToken }),
     signal: AbortSignal.timeout(8000),
   }).catch(() => null);
 
   let captchaDataUrl = '';
   if (capRes?.ok) {
     cookies = mergeSetCookies(cookies, capRes.headers.getSetCookie?.() ?? []);
-    const capHtml = await capRes.text();
+    const capText = await capRes.text();
+    let capHtml = capText;
+    try {
+      const capJson = JSON.parse(capText) as { image?: string };
+      if (capJson.image) capHtml = capJson.image;
+    } catch {
+      // Raw HTML fallback
+    }
     const imgSrc = capHtml.match(/src=["']([^"']+)["']/i)?.[1];
     if (imgSrc) {
       if (imgSrc.startsWith('data:')) {
@@ -487,6 +589,7 @@ export interface VtopLiveAdapter {
     cookies: VtopCookie[];
     csrfToken: string;
     events: ParsedVtopEvent[];
+    liveSessionKey?: string;
     captchaRequired?: { captchaDataUrl: string; playwrightSessionKey?: string };
   }>;
   submitEventRegistration: (opts: {
@@ -533,28 +636,45 @@ const defaultAdapter: VtopLiveAdapter = {
           captchaRequired: { captchaDataUrl: init.captchaDataUrl },
         };
       }
-      const loginResult = await fetchWithCookieJar('https://events.vit.ac.in/Users/userLogin', {
+      const loginResult = await fetchWithCookieJar('https://events.vit.ac.in/Users/checkSignInUser', {
         method: 'POST',
         cookies,
         origin: 'https://events.vit.ac.in',
         referer: 'https://events.vit.ac.in/',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
+          'X-Requested-With': 'XMLHttpRequest',
         },
         body: new URLSearchParams({
-          emailId: username,
+          emailId: username.trim(),
           password,
-          captcha: captcha.trim(),
+          captcha: captcha.trim().toUpperCase(),
           csrf_test_name: csrfToken ?? '',
         }),
         signal: AbortSignal.timeout(10000),
       });
       const updatedCookies = loginResult.cookies;
       const loginText = loginResult.html;
+      let nextCsrf = csrfToken ?? '';
+      try {
+        const obj = JSON.parse(loginText) as {
+          type?: string;
+          message?: string;
+          csrfHash?: string;
+        };
+        if (obj.csrfHash) nextCsrf = obj.csrfHash;
+        if (obj.type === 'error') {
+          throw Errors.unauthorized(obj.message || 'VIT Events Portal rejected credentials or CAPTCHA.');
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message !== 'Unexpected' && !/JSON/i.test(err.message)) {
+          throw err;
+        }
+      }
       if (/invalid|incorrect|wrong captcha/i.test(loginText)) {
         throw Errors.unauthorized('VIT Events Portal rejected credentials or CAPTCHA.');
       }
-      const dashResult = await fetchWithCookieJar('https://events.vit.ac.in/Events', {
+      const dashResult = await fetchWithCookieJar('https://events.vit.ac.in/Home/index', {
         method: 'GET',
         cookies: updatedCookies,
         referer: 'https://events.vit.ac.in/',
@@ -562,7 +682,7 @@ const defaultAdapter: VtopLiveAdapter = {
       });
       const dashHtml = dashResult.html;
       const events = parseVtopEventsHtml(dashHtml, 'VIT_EVENTS', 'https://events.vit.ac.in');
-      return { cookies: dashResult.cookies, csrfToken: csrfToken ?? '', events };
+      return { cookies: dashResult.cookies, csrfToken: nextCsrf, events };
     }
 
     // VTOP Portal: try existing cookies first if supplied and no new CAPTCHA submission
@@ -583,7 +703,12 @@ const defaultAdapter: VtopLiveAdapter = {
           pwResult.contentHtml,
           username
         );
-        return { cookies: pwResult.cookies, csrfToken: pwResult.csrfToken, events };
+        return {
+          cookies: pwResult.cookies,
+          csrfToken: pwResult.csrfToken,
+          events,
+          liveSessionKey: pwResult.liveSessionKey,
+        };
       }
     }
 
@@ -636,7 +761,12 @@ const defaultAdapter: VtopLiveAdapter = {
     }
 
     const events = await fetchVtopEventPages(auth.cookies, auth.csrfToken, auth.contentHtml, username);
-    return { cookies: auth.cookies, csrfToken: auth.csrfToken, events };
+    return {
+      cookies: auth.cookies,
+      csrfToken: auth.csrfToken,
+      events,
+      liveSessionKey: auth.playwrightSessionKey,
+    };
   },
 
   async submitEventRegistration({ cookies, csrfToken, event }) {
@@ -781,6 +911,8 @@ export async function connectVtopAccount(
   const username = pending?.username ?? input.username.trim();
   const password = pending?.password || input.password;
   const activePortal = pending?.portal ?? portal;
+
+  promotePlaywrightSessionToUser(user.id, authResult.liveSessionKey);
 
   const cookiePayload = encryptVtopSecret(
     JSON.stringify({ cookies: authResult.cookies, csrfToken: authResult.csrfToken })

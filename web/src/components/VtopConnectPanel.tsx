@@ -244,13 +244,15 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
             </label>
           </div>
 
-          {captchaDataUrl && (
+          {(challengeId || captchaDataUrl) && (
             <div className="dash-card dash-row">
-              <img
-                src={captchaDataUrl}
-                alt="VTOP CAPTCHA"
-                className="h-12 border-2 border-[#111] bg-white px-2"
-              />
+              {captchaDataUrl && (
+                <img
+                  src={captchaDataUrl}
+                  alt="VTOP CAPTCHA"
+                  className="h-12 border-2 border-[#111] bg-white px-2"
+                />
+              )}
               <div className="min-w-[180px] flex-1">
                 <label className="dash-form">
                   <span>Enter Portal CAPTCHA</span>

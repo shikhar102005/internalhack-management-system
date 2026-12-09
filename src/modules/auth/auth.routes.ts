@@ -65,7 +65,20 @@ function resolveSafeRedirectUrl(requestedRedirectTo?: string): string {
     (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
     (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
 
-  if (!isLocalDevOrigin && !corsOrigins.includes(parsed.origin)) {
+  const isTrustedPreviewOrigin =
+    parsed.protocol === 'https:' &&
+    (/\.(app\.github\.dev|githubpreview\.dev|vercel\.app|netlify\.app)$/i.test(parsed.hostname));
+
+  const matchesCorsOrigin = corsOrigins.some((allowed) => {
+    if (allowed === parsed.origin) return true;
+    if (allowed.includes('*')) {
+      const escaped = allowed.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '[^/]+');
+      return new RegExp(`^${escaped}$`, 'i').test(parsed.origin);
+    }
+    return false;
+  });
+
+  if (!isLocalDevOrigin && !isTrustedPreviewOrigin && !matchesCorsOrigin) {
     throw Errors.badRequest('OAuth redirect origin is not permitted by CORS_ORIGIN.');
   }
 

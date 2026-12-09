@@ -263,6 +263,7 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
       summary: 'Create a course study group',
       body: z.object({
         courseCode: z.string().trim().min(3).max(30),
+        courseTitle: z.string().trim().min(2).max(160).optional(),
         name: z.string().trim().min(3).max(120),
         description: z.string().trim().min(5).max(500),
         dayOfWeek: z.number().int().min(1).max(6).optional(),
@@ -281,8 +282,11 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
     handler: async (request, reply) => {
       const prisma = getPrisma();
       const code = request.body.courseCode.trim().toUpperCase();
-      const course = await prisma.course.findUnique({ where: { code } });
-      if (!course) throw Errors.notFound(`Course ${code}`);
+      const course = await prisma.course.upsert({
+        where: { code },
+        update: {},
+        create: { code, title: request.body.courseTitle ?? code, credits: 3 },
+      });
 
       const group = await prisma.$transaction(async (tx) => {
         const created = await tx.studyGroup.create({

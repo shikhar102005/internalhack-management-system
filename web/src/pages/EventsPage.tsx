@@ -239,7 +239,7 @@ export function EventsPage() {
           </nav>
 
           <div hidden={section !== 'vtop'}>
-            <VtopEvents key={session?.user.id ?? 'guest'} active={section === 'vtop'} demo={isDashboardPreview(params.toString())} />
+            <VtopEvents key={session?.user.id ?? 'guest'} active={section === 'vtop'} demo={isDashboardPreview(params.toString())} accessToken={session?.accessToken} />
           </div>
 
           {section !== 'vtop' && <div className="events-board">

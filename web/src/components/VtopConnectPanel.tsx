@@ -13,35 +13,44 @@ interface VtopConnectPanelProps {
   compact?: boolean;
 }
 
+function fetchVtopStatus() {
+  return apiRequest<VtopStatusResponse>('/api/v1/integration/vtop/status').catch(() => null);
+}
+
 export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanelProps) {
   const session = getStoredSession();
+  const userId = session?.user.id;
   const [status, setStatus] = useState<VtopStatusResponse | null>(null);
   const [portal, setPortal] = useState<'VTOP' | 'EVENTS_PORTAL'>('VTOP');
   const [username, setUsername] = useState(session?.user.regNo ?? '');
   const [password, setPassword] = useState('');
-  const [saveCredentials, setSaveCredentials] = useState(true);
+  const [saveCredentials, setSaveCredentials] = useState(false);
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [captchaDataUrl, setCaptchaDataUrl] = useState<string | null>(null);
   const [captchaText, setCaptchaText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const connectedToStudentPortal = status?.portal !== 'EVENTS_PORTAL';
 
   async function loadStatus() {
-    if (!getStoredSession()) return;
-    try {
-      const res = await apiRequest<VtopStatusResponse>('/api/v1/integration/vtop/status');
-      setStatus(res);
-      if (res.vtopUsername) setUsername(res.vtopUsername);
-      if (res.portal) setPortal(res.portal);
-    } catch {
-      // Non-critical if backend is offline
-    }
+    const nextStatus = await fetchVtopStatus();
+    if (nextStatus) setStatus(nextStatus);
   }
 
   useEffect(() => {
-    void loadStatus();
-  }, [session?.user.id]);
+    if (!userId) return;
+    let active = true;
+    void fetchVtopStatus().then((nextStatus) => {
+      if (!active || !nextStatus) return;
+      setStatus(nextStatus);
+      if (nextStatus.vtopUsername) setUsername(nextStatus.vtopUsername);
+      if (nextStatus.portal) setPortal(nextStatus.portal);
+    });
+    return () => {
+      active = false;
+    };
+  }, [userId]);
 
   async function handleConnect(e: React.FormEvent) {
     e.preventDefault();
@@ -66,6 +75,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         setChallengeId(res.challengeId ?? null);
         setCaptchaDataUrl(res.captchaDataUrl ?? null);
         setCaptchaText('');
+        setPassword('');
         setNotice(res.message);
         return;
       }
@@ -99,7 +109,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         status: string;
         challengeId?: string;
         captchaDataUrl?: string;
-        syncedEventsCount: number;
+        message?: string;
       }>('/api/v1/integration/vtop/sync-events', { method: 'POST', body: JSON.stringify({}) });
       if (res.status === 'CAPTCHA_REQUIRED') {
         setChallengeId(res.challengeId ?? null);
@@ -107,12 +117,13 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         setCaptchaText('');
         setNotice('VTOP requested a fresh CAPTCHA. Enter it below to complete sync.');
       } else {
-        setNotice(`Synced ${res.syncedEventsCount} live event(s) from VTOP.`);
+        setNotice(res.message ?? 'Portal sync finished.');
         await loadStatus();
         onSynced?.();
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to sync VTOP events');
+      await loadStatus();
     } finally {
       setBusy(false);
     }
@@ -126,7 +137,11 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
     try {
       await apiRequest('/api/v1/integration/vtop/credentials', { method: 'DELETE' });
       setStatus(null);
-      setNotice('Saved VTOP credentials and session cookies removed.');
+      setChallengeId(null);
+      setCaptchaDataUrl(null);
+      setCaptchaText('');
+      setPassword('');
+      setNotice('VTOP disconnected. Saved credentials and synced data were removed.');
       await loadStatus();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not clear VTOP credentials');
@@ -165,17 +180,17 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
           )}
         </div>
 
-        {status?.connected && (
+        {(status?.connected || status?.vtopUsername) && (
           <div className="dash-row">
-            <button
+            {status.connected && <button
               type="button"
-              disabled={busy}
+              disabled={busy || Boolean(challengeId)}
               onClick={() => void handleSyncNow()}
               className="dash-button dash-primary"
             >
               <RefreshCw className={busy ? 'animate-spin' : undefined} aria-hidden="true" />
-              <span>{busy ? 'Syncing…' : 'Sync Live Events'}</span>
-            </button>
+              <span>{busy ? 'Syncing…' : connectedToStudentPortal ? 'Sync Events & Timetable' : 'Sync Live Events'}</span>
+            </button>}
             <button
               type="button"
               disabled={busy}
@@ -190,8 +205,8 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
       </header>
 
       <p className="dash-meta">
-        Enter your VTOP credentials (or save them encrypted) to fetch real events and push
-        registrations back to VTOP.
+        {portal === 'VTOP' ? 'Connect your VTOP student account to sync your events and timetable. Register for events on VTOP.' :
+          'Connect your VIT Events Portal account to sync events.'}
       </p>
 
       {error && (
@@ -210,7 +225,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
 
       {(!status?.connected || !compact || Boolean(captchaDataUrl)) && (
         <form onSubmit={(e) => void handleConnect(e)} className="dash-form">
-          <div className="dash-form-fields sm:grid-cols-3">
+          <div className="dash-form-fields">
             <label>
               <span>Portal</span>
               <select
@@ -295,8 +310,8 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
                 : challengeId
                   ? 'Verify CAPTCHA & Sync'
                   : status?.connected
-                    ? 'Reconnect & Sync Events'
-                    : 'Connect VTOP & Fetch Events'}
+                    ? 'Reconnect & Sync'
+                    : portal === 'VTOP' ? 'Connect VTOP & Sync' : 'Connect & Sync Events'}
             </button>
           </div>
         </form>

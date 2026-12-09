@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getStoredSession, saveStoredSession } from '../lib/api.ts';
+import { getStoredSession, saveStoredSession, vtopFeedsEndpoint } from '../lib/api.ts';
 import { AppRoutes } from '../App.tsx';
 import { AcademicsPage } from '../pages/AcademicsPage.tsx';
 import type { TimetableEntry } from '../pages/academics/data.ts';
@@ -48,6 +48,7 @@ describe('Academics page', () => {
   it('shows a private VTOP timetable and clears that view when the VITSY account changes', async () => {
     const key = 'd'.repeat(64);
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (url === vtopFeedsEndpoint) return json({ timetable: { state: 'not-connected', snapshot: null } });
       if (url === '/__vitsy/vtop-timetable' && new Headers(init?.headers).get('Authorization') === `Bearer ${key}`) {
         return json({ state: 'ready', snapshot: { source: 'VTOP', semester: 'Winter Semester 2026-27',
           capturedAt: '2026-12-09T08:00:00Z', slots: [
@@ -67,33 +68,27 @@ describe('Academics page', () => {
     const privateReads = fetchMock.mock.calls.filter(([url]) => url === '/__vitsy/vtop-timetable').length;
 
     act(() => signIn());
-    expect(await screen.findByRole('button', { name: 'Connect VTOP' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Connect VTOP in Alerts & Account' })).toBeInTheDocument();
     expect(screen.queryByText('PRP-100')).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url, init]) => url === '/__vitsy/vtop-timetable' &&
       new Headers(init?.headers).get('Authorization') === `Bearer ${key}`)).toHaveLength(privateReads);
   });
 
-  it('connects VTOP and displays classes from the normal timetable tab without importing a file', async () => {
+  it('shows every class on the selected day after a VTOP sync in Alerts', async () => {
     signIn();
-    let connected = false;
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-      if (url !== '/__vitsy/vtop-timetable') return json({ notes: [], groups: [], courses: [] });
-      if (init?.method === 'POST') {
-        connected = true;
-        return json({ state: 'connecting' }, 202);
-      }
-      return json(connected ? { state: 'ready', snapshot: {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url !== vtopFeedsEndpoint) return json({ notes: [], groups: [], courses: [] });
+      return json({ timetable: { state: 'ready', snapshot: {
         source: 'VTOP', semester: 'Winter Semester 2026-27', capturedAt: '2026-12-09T08:00:00Z', slots: [
           ...Array.from({ length: 5 }, (_, index) => ({ courseCode: course.code, courseTitle: course.title, dayOfWeek: 1,
             startTime: `${10 + index}:00`, endTime: `${10 + index}:50`, roomCode: `PRP-${210 + index}` })),
           { courseCode: course.code, courseTitle: course.title, dayOfWeek: 2, startTime: '09:00', endTime: '09:50', roomCode: 'PRP-305' },
         ],
-      } } : { state: 'not-connected', snapshot: null });
+      } } });
     });
 
     renderAcademics('/dashboard/academics?view=timetable');
     expect(screen.queryByRole('button', { name: 'Add classes' })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect VTOP' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Monday' }));
     expect(await screen.findByText('PRP-210')).toBeInTheDocument();
     const monday = screen.getByRole('region', { name: 'Monday' });
@@ -104,39 +99,33 @@ describe('Academics page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tuesday' }));
     expect(screen.getByText('PRP-305')).toBeInTheDocument();
     expect(screen.queryByText('PRP-210')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sync now' })).toBeInTheDocument();
-    const start = fetchMock.mock.calls.find(([url, init]) => url === '/__vitsy/vtop-timetable' && init?.method === 'POST');
-    expect(new Headers(start?.[1]?.headers).get('Authorization')).toBe('Bearer test-token');
+    expect(screen.getByRole('link', { name: 'Sync in Alerts & Account' })).toHaveAttribute('href', '/dashboard/notifications');
+    const read = fetchMock.mock.calls.find(([url]) => url === vtopFeedsEndpoint);
+    expect(new Headers(read?.[1]?.headers).get('Authorization')).toBe('Bearer test-token');
+    expect(fetchMock.mock.calls.some(([url]) => url === '/__vitsy/vtop-timetable')).toBe(false);
   });
 
-  it('refreshes the signed-in VITSY session and retries the VTOP connection once', async () => {
+  it('refreshes the signed-in VITSY session and retries the VTOP timetable read', async () => {
     signIn();
-    const endpoint = '/__vitsy/vtop-timetable';
     const attempts: Array<string | null> = [];
     let refreshes = 0;
-    let connected = false;
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       if (url === '/api/v1/auth/refresh') {
         refreshes += 1;
         return json({ accessToken: 'renewed-token', refreshToken: 'rotated-refresh' });
       }
-      if (url !== endpoint) return json({ notes: [], groups: [], courses: [] });
-      if (init?.method === 'POST') {
-        const authorization = new Headers(init.headers).get('Authorization');
-        attempts.push(authorization);
-        if (authorization !== 'Bearer renewed-token') return json({ error: { message: 'Expired VITSY session' } }, 401);
-        connected = true;
-        return json({ state: 'connecting' }, 202);
-      }
-      return json(connected ? { state: 'ready', snapshot: {
+      if (url !== vtopFeedsEndpoint) return json({ notes: [], groups: [], courses: [] });
+      const authorization = new Headers(init?.headers).get('Authorization');
+      attempts.push(authorization);
+      if (authorization !== 'Bearer renewed-token') return json({ error: { message: 'Expired VITSY session' } }, 401);
+      return json({ timetable: { state: 'ready', snapshot: {
         source: 'VTOP', semester: 'Current Semester', capturedAt: '2026-12-09T08:00:00Z', slots: [],
-      } } : { state: 'not-connected', snapshot: null });
+      } } });
     });
 
     renderAcademics('/dashboard/academics?view=timetable');
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect VTOP' }));
     expect(await screen.findByText('Current Semester')).toBeInTheDocument();
-    expect(attempts).toEqual(['Bearer test-token', 'Bearer renewed-token']);
+    expect(attempts.slice(0, 2)).toEqual(['Bearer test-token', 'Bearer renewed-token']);
     expect(refreshes).toBe(1);
     expect(getStoredSession()).toMatchObject({ accessToken: 'renewed-token', refreshToken: 'rotated-refresh', user: { id: 'student' } });
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/refresh', expect.objectContaining({
@@ -147,7 +136,7 @@ describe('Academics page', () => {
   it('opens real VITSY sign-in when the saved timetable session cannot be refreshed', async () => {
     signIn();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-      if (url === '/__vitsy/vtop-timetable' || url === '/api/v1/auth/refresh') return json({}, 401);
+      if (url === vtopFeedsEndpoint || url === '/api/v1/auth/refresh') return json({}, 401);
       return json({ notes: [], groups: [], courses: [] });
     });
     render(<MemoryRouter initialEntries={['/dashboard/academics?view=timetable']}><AppRoutes /></MemoryRouter>);

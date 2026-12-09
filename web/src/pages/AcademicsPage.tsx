@@ -26,8 +26,7 @@ function TimetableTab({ accountId, token, courses }: { accountId: string; token?
   if (token && attachKey) return <AttachVtopTimetable key={attachKey} credential={token} privateKey={attachKey} onFinish={finishAttachment} />;
   if (accessKey) return <VtopTimetable key={accessKey} credential={accessKey} onClose={forget} />;
   if (token) return <>
-    {local ? <VtopTimetable credential={token} account /> :
-      <div className="academic-state"><h2>My VTOP timetable</h2><p>Connect to VTOP from VITSY running on your computer.</p></div>}
+    <VtopTimetable credential={token} account local={local} />
     <button type="button" className="academic-text-button" onClick={() => setManual(true)}>Edit a timetable in VITSY</button>
   </>;
   return <AcademicTimetable token={token} courses={courses} />;

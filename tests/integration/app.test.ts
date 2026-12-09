@@ -989,9 +989,8 @@ describe('Fastify App Integration & Contracts', () => {
     expect(listRes.json().transactions).toHaveLength(1);
   });
 
-  it('excludes VTOP imports from the shared event feed and reserves registration for the portal', async () => {
+  it('syncs both VTOP feeds for one account and keeps registration on VTOP', async () => {
     const { setVtopLiveAdapterForTest } = await import('../../src/modules/integration/vtop-live.service.js');
-    const { encryptVtopSecret } = await import('../../src/modules/integration/vtop-crypto.js');
     const token = await createTestJwt('supa-student-1', 'aarav@vitstudent.ac.in');
     const EVENT_ID = '66666666-6666-4666-8666-666666666666';
 
@@ -1000,43 +999,43 @@ describe('Fastify App Integration & Contracts', () => {
       message: 'Registration submitted to VTOP and synced locally.',
     }));
 
-    setVtopLiveAdapterForTest({
-      authenticateAndFetchEvents: vi.fn(async ({ captcha }) => {
-        if (!captcha) {
-          return {
-            cookies: [{ name: 'JSESSIONID', value: 'vtop-sess-1' }],
-            csrfToken: 'csrf-1',
-            events: [],
-            captchaRequired: { captchaDataUrl: 'data:image/png;base64,AAAA' },
-          };
-        }
-        expect(captcha).toBe('AB12CD');
+    const capturedAt = '2026-12-09T08:00:00Z';
+    const event = {
+      id: 'EVT-901', title: 'VTOP Live Hackathon', organizer: 'IEEE', venue: 'Anna Auditorium',
+      eventDate: '10-Dec-2026', eventTime: null, registrationDate: null,
+    };
+    const timetable = {
+      source: 'VTOP', version: 1, semester: 'Winter Semester', capturedAt,
+      slots: [{
+        courseCode: 'BCSE302L', courseTitle: 'Database Systems', slotCode: 'A1', classType: 'TH',
+        dayOfWeek: 3, startTime: '08:00', endTime: '08:50', roomCode: 'PRP354',
+      }],
+    };
+    const availability = { registration: '23BCE1042', events: { source: 'VTOP', version: 1, capturedAt, events: [event] }, timetable };
+    const authenticate = vi.fn(async ({ captcha, cookies, expectedRegistration }) => {
+      expect(expectedRegistration).toBe('23BCE1042');
+      if (cookies?.[0]?.value === 'vtop-sess-2' && !captcha) {
+        return { cookies, csrfToken: 'csrf-2', events: [], studentCapture: {
+          events: { ...availability.events, events: [] }, timetable: null,
+        } };
+      }
+      if (!captcha) {
         return {
-          cookies: [{ name: 'JSESSIONID', value: 'vtop-sess-2' }],
-          csrfToken: 'csrf-2',
-          events: [
-            {
-              externalEventId: 'vtop-EVT-901',
-              externalSource: 'VTOP' as const,
-              title: 'VTOP Live Hackathon',
-              description: 'Synced directly from VTOP',
-              venue: 'Anna Auditorium',
-              startsAt: new Date(Date.now() + 86400000),
-              endsAt: new Date(Date.now() + 97200000),
-              capacity: 200,
-              registeredCount: 10,
-              registrationUrl: 'https://vtop.vit.ac.in/vtop/events/register',
-              vtopActionPayload: {
-                actionUrl: 'https://vtop.vit.ac.in/vtop/events/register',
-                method: 'POST' as const,
-                params: { eventId: 'EVT-901' },
-              },
-            },
-          ],
+          cookies: [{ name: 'JSESSIONID', value: 'vtop-sess-1' }],
+          csrfToken: 'csrf-1',
+          events: [],
+          captchaRequired: { captchaDataUrl: 'data:image/png;base64,AAAA' },
         };
-      }),
-      submitEventRegistration: submitSpy,
+      }
+      expect(captcha).toBe('AB12CD');
+      return {
+        cookies: [{ name: 'JSESSIONID', value: 'vtop-sess-2' }],
+        csrfToken: 'csrf-2',
+        events: [],
+        studentCapture: availability,
+      };
     });
+    setVtopLiveAdapterForTest({ authenticateAndFetchEvents: authenticate, submitEventRegistration: submitSpy });
 
     try {
       // Step 1: initiate connect -> returns CAPTCHA_REQUIRED
@@ -1045,7 +1044,7 @@ describe('Fastify App Integration & Contracts', () => {
         url: '/api/v1/integration/vtop/connect',
         headers: { authorization: `Bearer ${token}` },
         payload: {
-          username: '23BCE1042',
+          username: 'student-login-alias',
           password: 'vtop-secret-password',
           saveCredentials: true,
           portal: 'VTOP',
@@ -1056,30 +1055,13 @@ describe('Fastify App Integration & Contracts', () => {
       expect(step1Body.status).toBe('CAPTCHA_REQUIRED');
       expect(step1Body.challengeId).toBeTruthy();
 
-      mockPrisma.campusEvent.upsert.mockResolvedValue({
-        id: EVENT_ID,
-        title: 'VTOP Live Hackathon',
-        venue: 'Anna Auditorium',
-        startsAt: new Date(Date.now() + 86400000),
-        endsAt: new Date(Date.now() + 97200000),
-        capacity: 200,
-        externalSource: 'VTOP',
-        externalEventId: 'vtop-EVT-901',
-        registrationUrl: 'https://vtop.vit.ac.in/vtop/events/register',
-        vtopActionPayload: {
-          actionUrl: 'https://vtop.vit.ac.in/vtop/events/register',
-          method: 'POST',
-          params: { eventId: 'EVT-901' },
-        },
-      });
-
       // Step 2: submit challengeId + captcha with empty password (should use pending password)
       const step2 = await app.inject({
         method: 'POST',
         url: '/api/v1/integration/vtop/connect',
         headers: { authorization: `Bearer ${token}` },
         payload: {
-          username: '23BCE1042',
+          username: 'student-login-alias',
           password: '',
           challengeId: step1Body.challengeId,
           captcha: 'AB12CD',
@@ -1091,6 +1073,7 @@ describe('Fastify App Integration & Contracts', () => {
         status: 'CONNECTED',
         savedCredentials: true,
         syncedEventsCount: 1,
+        syncedTimetableSlots: 1,
       });
 
       mockPrisma.campusEvent.findMany.mockResolvedValueOnce([]);
@@ -1100,21 +1083,42 @@ describe('Fastify App Integration & Contracts', () => {
         where: expect.objectContaining({ OR: [{ externalSource: null }, { externalSource: { not: 'VTOP' } }] }),
       }));
 
-      // Step 3: VTOP registrations must take place on the portal.
-      mockPrisma.userProfile.findUnique.mockResolvedValue({
-        id: TEST_USER_ID,
-        supabaseUserId: 'supa-student-1',
-        vitEmail: 'aarav@vitstudent.ac.in',
-        fullName: 'Aarav Sharma',
-        regNo: '23BCE1042',
-        role: 'STUDENT',
-        vtopUsername: '23BCE1042',
-        vtopPortal: 'VTOP',
-        vtopCookiesEncrypted: encryptVtopSecret(
-          JSON.stringify({ cookies: [{ name: 'JSESSIONID', value: 'vtop-sess-2' }], csrfToken: 'csrf-2' })
-        ),
-        vtopPasswordEncrypted: encryptVtopSecret('vtop-secret-password'),
+      expect(mockPrisma.campusEvent.upsert).not.toHaveBeenCalled();
+      const record = mockPrisma.userProfile.update.mock.lastCall![0].data;
+      const student = {
+        id: TEST_USER_ID, supabaseUserId: 'supa-student-1', vitEmail: 'aarav@vitstudent.ac.in',
+        fullName: 'Aarav Sharma', role: 'STUDENT', ...record,
+      };
+      mockPrisma.userProfile.findUnique.mockResolvedValue(student);
+      const feedsUrl = '/api/v1/integration/vtop/feeds';
+      const headers = { authorization: `Bearer ${token}` };
+      const feeds = await app.inject({ method: 'GET', url: feedsUrl, headers });
+      expect(feeds.statusCode).toBe(200);
+      expect(feeds.headers['cache-control']).toBe('private, no-store');
+      expect(feeds.json()).toEqual({
+        events: { state: 'ready', snapshot: availability.events },
+        timetable: { state: 'ready', snapshot: timetable },
       });
+      expect((await app.inject({ method: 'GET', url: feedsUrl })).statusCode).toBe(401);
+
+      const refreshed = await app.inject({ method: 'POST', url: '/api/v1/integration/vtop/sync-events', headers });
+      expect(refreshed.statusCode).toBe(200);
+      expect(refreshed.json()).toMatchObject({ status: 'CONNECTED', syncedEventsCount: 0, syncedTimetableSlots: null });
+      const refreshRecord = mockPrisma.userProfile.update.mock.lastCall![0].data;
+      mockPrisma.userProfile.findUnique.mockResolvedValue({ ...student, ...refreshRecord });
+      expect((await app.inject({ method: 'GET', url: feedsUrl, headers })).json()).toEqual({
+        events: { state: 'ready', snapshot: { ...availability.events, events: [] } },
+        timetable: { state: 'unavailable', snapshot: timetable },
+      });
+
+      const otherToken = await createTestJwt('supa-student-2', 'second@vitstudent.ac.in');
+      mockPrisma.userProfile.findUnique.mockResolvedValueOnce({
+        id: '22222222-2222-4222-8222-222222222222', supabaseUserId: 'supa-student-2',
+        role: 'STUDENT', vitEmail: 'second@vitstudent.ac.in', vtopCookiesEncrypted: null,
+      });
+      expect((await app.inject({ method: 'GET', url: feedsUrl, headers: { authorization: `Bearer ${otherToken}` } })).json())
+        .toEqual({ events: { state: 'not-connected', snapshot: null }, timetable: { state: 'not-connected', snapshot: null } });
+
       mockPrisma.campusEvent.findUnique.mockResolvedValue({
         id: EVENT_ID,
         title: 'VTOP Live Hackathon',

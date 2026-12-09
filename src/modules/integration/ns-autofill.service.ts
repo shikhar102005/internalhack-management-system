@@ -4,6 +4,7 @@ import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { decryptVtopSecret } from './vtop-crypto.js';
+import { expiredVtopConnection } from './vtop-student-sync.js';
 import { clearLiveVtopSession, getLiveVtopSession, type VtopCookie } from './vtop-live.service.js';
 
 export type NsVenueType = 'ACADEMIC' | 'LAB' | 'AUDITORIUM' | 'LIBRARY' | 'OTHER';
@@ -925,7 +926,8 @@ export async function fillNsFormWithPlaywright(
       sessionExpired = true;
       clearLiveVtopSession(user.id);
       await prisma.userProfile
-        ?.update?.({ where: { id: user.id }, data: { vtopCookiesEncrypted: null } })
+        ?.update?.({ where: { id: user.id, vtopCookiesEncrypted: user.vtopCookiesEncrypted },
+          data: { vtopCookiesEncrypted: expiredVtopConnection(user.vtopCookiesEncrypted) } })
         ?.catch(() => undefined);
     }
   }

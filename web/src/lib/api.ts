@@ -2,6 +2,7 @@ import { dashboardPreviewResponse } from './dashboard-preview.ts';
 
 const AUTH_STORAGE_KEY = 'vit_campus_session';
 export const TIMETABLE_REAUTH_KEY = 'vitsy-return-to-timetable';
+export const vtopFeedsEndpoint = '/api/v1/integration/vtop/feeds';
 
 export interface StoredSession {
   accessToken: string;
@@ -152,7 +153,7 @@ export async function apiRequest<T>(
   if (!res.ok) {
     const errObj = parsed.error as { message?: string } | undefined;
     const message = errObj?.message ?? `Request failed (${res.status})`;
-    if (res.status === 401 && token && !path.includes('/integration/vtop') && !path.startsWith('/__vitsy/')) {
+    if (res.status === 401 && token && !suppliedToken && !customAuthorization && !path.includes('/integration/vtop') && !path.startsWith('/__vitsy/')) {
       saveStoredSession(null);
     }
     throw new ApiRequestError(res.status, message);

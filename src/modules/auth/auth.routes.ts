@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
+import type { UserProfile } from '../../generated/prisma/client.js';
 import { Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAnon } from '../../lib/supabase.js';
@@ -17,6 +18,11 @@ interface UpsertProfileInput {
   email: string;
   fullName: string;
   regNo?: string;
+}
+
+function profileForClient(user: UserProfile) {
+  const { vtopCookiesEncrypted: _privateConnection, vtopPasswordEncrypted: _privatePassword, ...profile } = user;
+  return profile;
 }
 
 async function upsertStudentProfile({
@@ -198,7 +204,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       });
 
       return {
-        user: profile,
+        user: profileForClient(profile),
         session: {
           accessToken: request.body.accessToken,
           refreshToken: request.body.refreshToken,
@@ -245,7 +251,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
       reply.code(201);
       return {
-        user: profile,
+        user: profileForClient(profile),
         session: data.session
           ? {
               accessToken: data.session.access_token,
@@ -294,7 +300,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       });
 
       return {
-        user: profile,
+        user: profileForClient(profile),
         session: {
           accessToken: data.session.access_token,
           refreshToken: data.session.refresh_token,
@@ -337,7 +343,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       tags: ['Auth'],
       summary: 'Get authenticated student profile & role',
     },
-    handler: async (request) => ({ user: request.currentUser }),
+    handler: async (request) => ({ user: profileForClient(request.currentUser!) }),
   });
 
   typed.route({
@@ -381,7 +387,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             : {}),
         },
       });
-      return { user: updated };
+      return { user: profileForClient(updated) };
     },
   });
 }

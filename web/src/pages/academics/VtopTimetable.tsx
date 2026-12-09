@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarDays, MapPin, RefreshCw } from 'lucide-react';
+import { CalendarDays, MapPin } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ApiRequestError, apiRequest } from '../../lib/api.ts';
+import { ApiRequestError, apiRequest, vtopFeedsEndpoint } from '../../lib/api.ts';
 import { messageFrom } from './data.ts';
 import { defaultTimetableDay, TimetableDayPicker, timetableDays } from './TimetableDayPicker.tsx';
 import { timetableClock, vtopDaySessions, type VtopDaySlot } from './vtop-day.ts';
@@ -87,26 +87,34 @@ export function AttachVtopTimetable({ credential, privateKey, onFinish }: { cred
   </section>;
 }
 
-export function VtopTimetable({ credential, account = false, onClose }: { credential: string; account?: boolean; onClose?: () => void }) {
+export function VtopTimetable({ credential, account = false, local = false, onClose }: { credential: string; account?: boolean; local?: boolean; onClose?: () => void }) {
   const [selectedDay, setDay] = useState<number>();
-  const [version, setVersion] = useState(0);
   const [feed, setFeed] = useState<LocalTimetableFeed>();
   const [loading, setLoading] = useState(true);
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    let timer: number;
+    let pending = false;
     async function check() {
-      let delay = 60_000;
+      if (pending) return;
+      pending = true;
       try {
-        const next = await apiRequest<LocalTimetableFeed>(endpoint, { token: credential, renewSession: account, cache: 'no-store', signal });
+        const options = { token: credential, renewSession: account, cache: 'no-store', signal } as const;
+        let next: LocalTimetableFeed;
+        if (account) {
+          const data = await apiRequest<{ timetable: LocalTimetableFeed }>(vtopFeedsEndpoint, options);
+          next = data.timetable;
+          if (local && !next.snapshot && (next.state === 'not-connected' || next.state === 'unavailable')) {
+            const legacy = await apiRequest<LocalTimetableFeed>(endpoint, options).catch(() => null);
+            if (legacy?.snapshot) next = next.state === 'not-connected' ? legacy : { ...next, snapshot: legacy.snapshot };
+            else if (next.state === 'not-connected' && legacy?.state === 'connecting') next = legacy;
+          }
+        } else {
+          next = await apiRequest<LocalTimetableFeed>(endpoint, options);
+        }
         if (!signal.aborted) {
           setFeed(next);
-          setError('');
-          if (next.state === 'connecting') delay = 2000;
         }
       } catch (failure) {
         if (!signal.aborted) {
@@ -114,34 +122,19 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
           setFeed((current) => blocked ?? { state: 'request-failed', snapshot: current?.snapshot ?? null });
         }
       } finally {
-        if (!signal.aborted) {
-          setLoading(false);
-          timer = window.setTimeout(() => void check(), delay);
-        }
+        if (!signal.aborted) setLoading(false);
+        pending = false;
       }
     }
     void check();
+    const timer = window.setInterval(() => void check(), 60_000);
+    window.addEventListener('focus', check);
     return () => {
       controller.abort();
-      window.clearTimeout(timer);
+      window.clearInterval(timer);
+      window.removeEventListener('focus', check);
     };
-  }, [account, credential, version]);
-
-  async function connect() {
-    setStarting(true);
-    setError('');
-    try {
-      await apiRequest(endpoint, { method: 'POST', token: credential, renewSession: true });
-      setFeed((current) => ({ state: 'connecting', snapshot: current?.snapshot ?? null }));
-      setVersion((value) => value + 1);
-    } catch (failure) {
-      const blocked = blockedSession(failure);
-      if (blocked) setFeed(blocked);
-      else setError(messageFrom(failure, 'Couldn’t start VTOP sign-in. Try again.'));
-    } finally {
-      setStarting(false);
-    }
-  }
+  }, [account, credential, local]);
 
   const snapshot = feed?.snapshot;
   const valid = snapshot?.source === 'VTOP' && typeof snapshot.semester === 'string' &&
@@ -150,10 +143,9 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
   const day = selectedDay && selectedDay <= lastDay ? selectedDay : defaultTimetableDay(valid ? snapshot.slots : [], lastDay);
   const slots = valid ? vtopDaySessions(snapshot.slots, day) : [];
   const connectionButton = account && !loading && feed?.state !== 'session-expired' && feed?.state !== 'access-denied' && (
-    <button type="button" className="academic-button" disabled={starting || feed?.state === 'connecting'} onClick={() => void connect()}>
-      {valid && <RefreshCw aria-hidden="true" />}
-      {feed?.state === 'connecting' || starting ? 'Connecting…' : valid && feed?.state === 'ready' ? 'Sync now' : 'Connect VTOP'}
-    </button>
+    <Link className="academic-button" to="/dashboard/notifications">
+      {valid ? 'Sync in Alerts & Account' : 'Connect VTOP in Alerts & Account'}
+    </Link>
   );
 
   return (
@@ -164,8 +156,7 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
         {account && feed?.state === 'session-expired' && <Link to="/login?reauth=timetable" className="academic-button">Sign in to VITSY again</Link>}
         {onClose && <button type="button" className="academic-button academic-secondary" onClick={onClose}>Close private view</button>}
       </div>
-      {error && <p className="academic-error" role="alert">{error}</p>}
-      {feed?.state === 'connecting' && <p className="academic-feedback" role="status">Finish signing in in the Chrome window opened by Connect VTOP. Your classes will appear here automatically.</p>}
+      {feed?.state === 'connecting' && <p className="academic-feedback" role="status">Finish signing in to VTOP in the open Chrome window.</p>}
       {loading ? <p className="academic-state" role="status">Checking your VTOP timetable…</p> : valid ? (
         <>
           <TimetableDayPicker selected={day} onSelect={setDay} lastDay={lastDay} />

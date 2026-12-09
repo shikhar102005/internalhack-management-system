@@ -67,7 +67,17 @@ export async function apiRequest<T>(
   });
 
   const text = await res.text();
-  const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      if (!res.ok) {
+        throw new Error(`Request failed (${res.status})`);
+      }
+      throw new Error('Server returned an unexpected non-JSON response.');
+    }
+  }
 
   if (!res.ok) {
     const errObj = parsed.error as { message?: string } | undefined;
@@ -270,6 +280,8 @@ export interface CampusEventRecord {
   registeredCount: number;
   seatsRemaining: number;
   registrationUrl: string | null;
+  externalSource?: string | null;
+  externalEventId?: string | null;
   club: { id: string; name: string; category: string } | null;
   building: { id: string; code: string; name: string } | null;
 }
@@ -333,4 +345,39 @@ export interface GoogleOAuthUrlResponse {
   url: string;
   restrictToVitDomains: boolean;
   allowedDomains: string[];
+}
+
+export interface HostelRequestRecord {
+  id: string;
+  type: 'CLEANING' | 'MAINTENANCE';
+  roomNumber: string;
+  category: string | null;
+  description: string | null;
+  createdAt: string;
+  deliveryStatus: string;
+}
+
+export interface VtopStatusResponse {
+  connected: boolean;
+  savedCredentials: boolean;
+  vtopUsername: string | null;
+  portal: 'VTOP' | 'EVENTS_PORTAL';
+  lastSyncedAt: string | null;
+}
+
+export interface VtopConnectResponse {
+  status: 'CONNECTED' | 'CAPTCHA_REQUIRED';
+  portal: 'VTOP' | 'EVENTS_PORTAL';
+  challengeId?: string;
+  captchaDataUrl?: string;
+  savedCredentials: boolean;
+  syncedEventsCount: number;
+  events: Array<{
+    id: string;
+    title: string;
+    venue: string;
+    startsAt: string;
+    externalSource: string | null;
+  }>;
+  message: string;
 }

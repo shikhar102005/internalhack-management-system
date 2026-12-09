@@ -22,18 +22,33 @@ import { CAMPUS_MAP_URL } from '../lib/constants.ts';
 interface CampusMapEmbedProps {
   onOpenMobileMenu?: () => void;
   showMenuTrigger?: boolean;
+  hideTopBar?: boolean;
+  drawerOpenExternal?: boolean;
+  iframeKeyExternal?: number;
+  onMapUrlChange?: (url: string) => void;
+  onFrameLoad?: () => void;
 }
 
 /**
  * Full-bleed navigation workspace embedding the local self-hosted VIT campus map,
  * paired with an optional collapsible Indoor A* Assist drawer backed by Fastify APIs.
  */
-export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: CampusMapEmbedProps) {
+export function CampusMapEmbed({
+  onOpenMobileMenu,
+  showMenuTrigger = false,
+  hideTopBar = false,
+  drawerOpenExternal,
+  iframeKeyExternal,
+  onMapUrlChange,
+  onFrameLoad,
+}: CampusMapEmbedProps) {
   const [searchParams] = useSearchParams();
   const [mapUrl, setMapUrl] = useState<string>(CAMPUS_MAP_URL);
-  const [iframeKey, setIframeKey] = useState<number>(0);
+  const [iframeKeyInternal, setIframeKey] = useState<number>(0);
   const [loaded, setLoaded] = useState<boolean>(false);
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [drawerOpenInternal, setDrawerOpen] = useState<boolean>(false);
+  const drawerOpen = drawerOpenExternal ?? drawerOpenInternal;
+  const iframeKey = iframeKeyExternal ?? iframeKeyInternal;
 
   // Indoor A* Assist state (optional drawer; never blocks the campus map viewport)
   const [buildings, setBuildings] = useState<BuildingRecord[]>([]);
@@ -52,6 +67,7 @@ export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: Ca
       .then((cfg) => {
         if (active && cfg.mapUrl) {
           setMapUrl(cfg.mapUrl);
+          onMapUrlChange?.(cfg.mapUrl);
         }
       })
       .catch(() => {
@@ -151,79 +167,82 @@ export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: Ca
   })();
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#1a1714]">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#3d342b] bg-[#1a1714] px-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          {showMenuTrigger && (
+    <div className="flex h-full min-h-0 flex-col bg-[#08080a]">
+      {!hideTopBar && (
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#272730] bg-[#08080a] px-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {showMenuTrigger && (
+              <button
+                type="button"
+                onClick={onOpenMobileMenu}
+                aria-label="Open dashboard menu"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[#3f3f4d] bg-[#0c0c0f] text-white transition-colors duration-150 hover:bg-[#17171f] lg:hidden"
+              >
+                <Menu className="h-4 w-4" />
+              </button>
+            )}
+            <div className="flex items-center gap-2">
+              <Compass className="h-4 w-4 shrink-0 text-[#4ca1fe]" aria-hidden="true" />
+              <span className="truncate text-sm font-semibold text-white">
+                VIT Vellore Campus Map
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onOpenMobileMenu}
-              aria-label="Open dashboard menu"
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[#3d342b] bg-[#241f1a] text-[#f3ece3] transition-colors duration-150 hover:bg-[#322b24] lg:hidden"
+              onClick={() => setDrawerOpen((prev) => !prev)}
+              aria-expanded={drawerOpen}
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 ${
+                drawerOpen
+                  ? 'border-[#2b6be0] bg-[#0d1f3a] text-[#90c7ff]'
+                  : 'border-[#3f3f4d] bg-[#0c0c0f] text-white hover:bg-[#17171f]'
+              }`}
             >
-              <Menu className="h-4 w-4" />
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Indoor A* Assist</span>
+              <span className="sm:hidden">A*</span>
             </button>
-          )}
-          <div className="flex items-center gap-2">
-            <Compass className="h-4 w-4 shrink-0 text-[#d9772c]" aria-hidden="true" />
-            <span className="truncate text-sm font-semibold text-[#f3ece3]">
-              VIT Vellore Campus Map
-            </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                setLoaded(false);
+                setIframeKey((k) => k + 1);
+              }}
+              aria-label="Reload campus map"
+              title="Reload map"
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[#3f3f4d] bg-[#0c0c0f] text-[#d4d4dc] transition-colors duration-150 hover:bg-[#17171f] hover:text-white"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+
+            <a
+              href={mapUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[#2b6be0] px-2.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#235ac2]"
+            >
+              <span className="hidden sm:inline">Open in New Tab</span>
+              <span className="sm:hidden">New Tab</span>
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
           </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setDrawerOpen((prev) => !prev)}
-            aria-expanded={drawerOpen}
-            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150 ${drawerOpen
-              ? 'border-[#d9772c] bg-[#382313] text-[#f5b47c]'
-              : 'border-[#3d342b] bg-[#241f1a] text-[#f3ece3] hover:bg-[#322b24]'
-              }`}
-          >
-            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Indoor A* Assist</span>
-            <span className="sm:hidden">A*</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setLoaded(false);
-              setIframeKey((k) => k + 1);
-            }}
-            aria-label="Reload campus map"
-            title="Reload map"
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[#3d342b] bg-[#241f1a] text-[#c4b6a6] transition-colors duration-150 hover:bg-[#322b24] hover:text-[#f3ece3]"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-
-          <a
-            href={mapUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[#2b6be0] px-2.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#2258bf]"
-          >
-            <span className="hidden sm:inline">Open in New Tab</span>
-            <span className="sm:hidden">New Tab</span>
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          </a>
-        </div>
-      </div>
+      )}
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {!loaded && (
           <div
             aria-live="polite"
-            className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#1a1714]/95 p-6 text-center"
+            className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#08080a]/95 p-6 text-center"
           >
-            <div className="h-9 w-9 animate-pulse rounded-full border border-[#5a4d40] bg-[#241f1a]" />
-            <p className="text-sm font-medium text-[#f3ece3]">
+            <div className="h-9 w-9 animate-pulse rounded-full border border-[#3f3f4d] bg-[#0c0c0f]" />
+            <p className="text-sm font-medium text-white">
               Loading interactive VIT campus map…
             </p>
-            <p className="max-w-md text-xs text-[#a69888]">
+            <p className="max-w-md text-xs text-[#9e9eae]">
               3D buildings, classroom search, hostel layers, and mess markers load directly inside this view.
             </p>
           </div>
@@ -236,25 +255,28 @@ export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: Ca
           allow="geolocation; fullscreen; clipboard-write"
           loading="eager"
           referrerPolicy="no-referrer-when-downgrade"
-          onLoad={() => setLoaded(true)}
-          className="h-full w-full border-0 bg-[#1a1714]"
+          onLoad={() => {
+            setLoaded(true);
+            onFrameLoad?.();
+          }}
+          className="h-full w-full border-0 bg-[#08080a]"
         />
 
         {drawerOpen && (
           <aside
             aria-label="Indoor A* Pathfinding Assistant"
-            className="absolute right-3 top-3 bottom-3 z-20 flex w-[min(360px,calc(100%-24px))] flex-col overflow-hidden rounded-lg border border-[#3d342b] bg-[#241f1a] shadow-2xl"
+            className="vitsy-modal absolute right-3 top-3 bottom-3 z-20 flex w-[min(360px,calc(100%-24px))] flex-col overflow-hidden rounded-lg border-2 border-[#272730] bg-[#0c0c0f] shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-[#3d342b] px-4 py-3">
+            <div className="flex items-center justify-between border-b border-[#272730] px-4 py-3">
               <div className="flex items-center gap-2">
-                <Route className="h-4 w-4 text-[#d9772c]" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-[#f3ece3]">Indoor Floor A* Assist</h2>
+                <Route className="h-4 w-4 text-[#4ca1fe]" aria-hidden="true" />
+                <h2 className="font-anton text-sm tracking-wide text-white">Indoor Floor A* Assist</h2>
               </div>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Close Indoor A* drawer"
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-[#3d342b] text-[#c4b6a6] hover:bg-[#322b24] hover:text-[#f3ece3]"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-[#3f3f4d] text-[#d4d4dc] hover:bg-[#17171f] hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

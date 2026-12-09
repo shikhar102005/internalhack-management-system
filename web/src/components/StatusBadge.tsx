@@ -4,11 +4,11 @@ interface StatusBadgeProps {
 }
 
 const TONE_STYLES: Record<NonNullable<StatusBadgeProps['tone']>, string> = {
-  neutral: 'border-[#3d342b] bg-[#322b24] text-[#c4b6a6]',
-  good: 'border-[#2f7b50] bg-[#1d3326] text-[#8fe2b0]',
-  warn: 'border-[#96521f] bg-[#382313] text-[#f5b47c]',
-  danger: 'border-[#9d433a] bg-[#381d1b] text-[#f49f96]',
-  accent: 'border-[#2b6be0] bg-[#1b2944] text-[#a7c6ff]',
+  neutral: 'border-[#3f3f4d] bg-[#16161c] text-[#d4d4dc]',
+  good: 'border-[#55d89a]/60 bg-[#0b2619] text-[#67f5ae]',
+  warn: 'border-[#fdd633]/60 bg-[#241f08] text-[#ffe98b]',
+  danger: 'border-[#ff4d5a]/60 bg-[#2a0c10] text-[#ff9aa2]',
+  accent: 'border-[#4ca1fe]/60 bg-[#0d1f3a] text-[#90c7ff]',
 };
 
 export function StatusBadge({ label, tone = 'neutral' }: StatusBadgeProps) {

@@ -33,6 +33,7 @@ const envSchema = z.object({
     .string()
     .default('false')
     .transform((v) => v.toLowerCase() === 'true'),
+  VTOP_CREDENTIALS_SECRET: z.string().min(8).optional(),
 }).superRefine((config, context) => {
   if (config.NODE_ENV !== 'production') return;
 

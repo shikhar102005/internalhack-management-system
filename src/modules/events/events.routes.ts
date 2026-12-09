@@ -5,6 +5,7 @@ import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createRequireAuth, requireRole } from '../../plugins/auth.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
+import { registerOnExternalVtopEvent } from '../integration/vtop-live.service.js';
 
 /**
  * Registers Module 6 (Events, Clubs & Student Meetups) routes.
@@ -155,6 +156,15 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
       const userId = request.currentUser!.id;
       const eventId = request.params.id;
 
+      const targetEvent = await prisma.campusEvent.findUnique({ where: { id: eventId } });
+      if (!targetEvent) throw Errors.notFound('Campus event');
+
+      let vtopSyncMessage: string | undefined;
+      if (targetEvent.externalSource === 'VTOP' || targetEvent.externalSource === 'VIT_EVENTS') {
+        const vtopRes = await registerOnExternalVtopEvent(request.currentUser!, targetEvent);
+        vtopSyncMessage = vtopRes.message;
+      }
+
       const registration = await prisma.$transaction(async (tx) => {
         const event = await tx.campusEvent.findUnique({ where: { id: eventId } });
         if (!event) throw Errors.notFound('Campus event');
@@ -187,16 +197,18 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
         module: 'EVENTS',
         eventType: 'EVENT_REGISTERED',
         title: `Seat confirmed: ${registration.eventTitle}`,
-        body: `You are registered for ${registration.eventTitle} at ${registration.venue}.`,
+        body: vtopSyncMessage
+          ? `You are registered for ${registration.eventTitle} at ${registration.venue}. (${vtopSyncMessage})`
+          : `You are registered for ${registration.eventTitle} at ${registration.venue}.`,
         requirementHint: {
           matchesRequirement: true,
           requirementReason: 'Confirmation for an event you registered for',
         },
-        payload: { eventId },
+        payload: { eventId, vtopSynced: Boolean(vtopSyncMessage) },
       });
 
       reply.code(201);
-      return { registration: registration.registration };
+      return { registration: registration.registration, vtopSyncMessage };
     },
   });
 

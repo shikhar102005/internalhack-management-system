@@ -9,16 +9,16 @@ export interface NavItem {
 
 export const DASHBOARD_NAV_ITEMS: NavItem[] = [
   {
-    id: 'navigation',
-    label: 'Navigation',
-    to: '/dashboard/navigation',
-    description: 'Interactive 3D VIT campus map, indoor TT/SJT/PRP & search',
-  },
-  {
     id: 'overview',
     label: 'Overview',
     to: '/dashboard',
     description: 'Live campus modules & status summary',
+  },
+  {
+    id: 'navigation',
+    label: 'Navigation',
+    to: '/dashboard/navigation',
+    description: 'Interactive 3D VIT campus map, indoor TT/SJT/PRP & search',
   },
   {
     id: 'dining',
@@ -57,9 +57,15 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
     description: 'Hostel laundry tokens & emergency directory',
   },
   {
+    id: 'hostel',
+    label: 'Hostel',
+    to: '/dashboard/hostel',
+    description: 'Hostel room cleaning & maintenance dispatch',
+  },
+  {
     id: 'notifications',
     label: 'Alerts & Account',
     to: '/dashboard/notifications',
-    description: 'Live announcements & account session',
+    description: 'Live announcements, VTOP sync & account session',
   },
 ];

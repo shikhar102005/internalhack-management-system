@@ -180,10 +180,14 @@ model UserProfile {
   role           UserRole  @default(STUDENT)
   branch         String?
   semester       Int?
-  hostelBlock    String?   @map("hostel_block")
-  roomNumber     String?   @map("room_number")
-  vtopSyncedAt   DateTime? @map("vtop_synced_at")
-  autofillData   Json      @default("{}") @map("autofill_data")
+  hostelBlock           String?   @map("hostel_block")
+  roomNumber            String?   @map("room_number")
+  vtopSyncedAt          DateTime? @map("vtop_synced_at")
+  vtopUsername          String?   @map("vtop_username")
+  vtopPasswordEncrypted String?   @map("vtop_password_encrypted")
+  vtopCookiesEncrypted  String?   @map("vtop_cookies_encrypted")
+  vtopPortal            String?   @default("VTOP") @map("vtop_portal")
+  autofillData          Json      @default("{}") @map("autofill_data")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
@@ -757,6 +761,9 @@ model CampusEvent {
   capacity               Int
   registrationUrl        String?  @map("registration_url")
   isInternalRegistration Boolean  @default(true) @map("is_internal_registration")
+  externalSource         String?  @map("external_source")
+  externalEventId        String?  @unique @map("external_event_id")
+  vtopActionPayload      Json?    @map("vtop_action_payload")
   createdAt              DateTime @default(now()) @map("created_at")
 
   club          Club?               @relation(fields: [clubId], references: [id], onDelete: SetNull)

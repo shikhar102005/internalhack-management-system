@@ -1,16 +1,19 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { DominoRun } from '../components/landing/DominoRun.tsx';
 import { FluidGrid } from '../components/landing/FluidGrid.tsx';
 import {
   apiRequest,
   getStoredSession,
   saveStoredSession,
+  TIMETABLE_REAUTH_KEY,
   type GoogleOAuthUrlResponse,
 } from '../lib/api.ts';
 import './login.css';
 
 export function LoginPage() {
+  const [params] = useSearchParams();
+  const reauthTimetable = params.get('reauth') === 'timetable';
   const [session, setSession] = useState(() => getStoredSession());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -24,6 +27,8 @@ export function LoginPage() {
       const { url } = await apiRequest<GoogleOAuthUrlResponse>(
         '/api/v1/auth/google/url?redirectTo=' + encodeURIComponent(callback)
       );
+      if (reauthTimetable) sessionStorage.setItem(TIMETABLE_REAUTH_KEY, '1');
+      else sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
       window.location.assign(url);
     } catch (err: unknown) {
       setError(
@@ -53,7 +58,7 @@ export function LoginPage() {
             Student sign in
           </h1>
           <img className="login-avatar" src="/login/avatar.png" alt="" />
-          {session ? (
+          {session && !reauthTimetable ? (
             <div className="login-error" style={{ top: '47%' }}>
               <p style={{ margin: '0 0 0.75rem', color: '#111' }}>
                 Signed in as {session.user.fullName} ({session.user.vitEmail})

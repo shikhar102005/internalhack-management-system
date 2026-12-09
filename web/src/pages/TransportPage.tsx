@@ -36,7 +36,7 @@ export function TransportPage() {
   }, [key, request.destination]);
 
   return (
-    <DashboardPage title="Transport" icon={Car} color="blue">
+    <DashboardPage title="Transport" icon={Car} color="blue" className="dash-transport-page">
       <DashboardTabs tabs={tabs} selected={view} onSelect={setView} label="Transport sections" />
       <div className="dash-panel">
         {view === 'fares' ? <>
@@ -48,15 +48,26 @@ export function TransportPage() {
             </label>
             <button className="dash-button" type="button" onClick={() => setRequest((previous) => ({ destination: selected, revision: previous.revision + 1 }))}>Compare fares</button>
           </div>
-          {comparison && <span className="dash-chip justify-self-start">{comparison.distanceKm} km · about {comparison.estimatedDurationMinutes} min</span>}
-          <DashboardPages key={key} items={comparison?.quotes ?? []} label="Cab fare" limit={2}
+          {comparison && (
+            <div className="dash-row">
+              <span className="dash-chip">{comparison.distanceKm} km · about {comparison.estimatedDurationMinutes} min</span>
+              <span className="dash-chip">Vellore providers · Maya Call Taxi, Red Taxi, Rapido</span>
+            </div>
+          )}
+          <DashboardPages key={key} items={comparison?.quotes ?? []} label="Cab fare" limit={4} desktopSize={4}
             empty={current?.error || (current ? 'No fares returned.' : 'Comparing fares…')}
             renderItem={(quote) => (
               <article className="dash-card" key={quote.provider + quote.rideTier}>
-                <div className="dash-row dash-between"><h2>{quote.provider} · {quote.rideTier}</h2>
-                  {quote.isLowest && <span className="dash-chip dash-chip-good">Lowest fare</span>}
+                <div className="dash-row dash-between">
+                  <h2>{quote.provider} · {quote.rideTier}</h2>
+                  <div className="dash-row">
+                    {quote.pricingSource === 'LIVE_WEBSITE' && <span className="dash-chip">Live tariff</span>}
+                    {quote.isLowest && <span className="dash-chip dash-chip-good">Lowest fare</span>}
+                  </div>
                 </div>
-                <p className="dash-meta">Pickup in {quote.etaMinutes} min · {quote.surgeMultiplier}× surge</p>
+                <p className="dash-meta">
+                  Pickup in {quote.etaMinutes} min · {quote.surgeMultiplier === 1 ? 'No surge (1×)' : `${quote.surgeMultiplier}× surge`}
+                </p>
                 <div className="dash-row dash-between"><strong className="dash-money">₹{quote.estimatedFareInr}</strong>
                   {quote.redirectUrl && <a href={quote.redirectUrl} target="_blank" rel="noopener noreferrer" className="dash-button">
                     Book <ExternalLink aria-hidden="true" />
@@ -64,7 +75,7 @@ export function TransportPage() {
                 </div>
               </article>
             )} />
-        </> : <DashboardPages items={routes.data?.routes ?? []} label="Campus route" limit={2}
+        </> : <DashboardPages items={routes.data?.routes ?? []} label="Campus route" limit={4} desktopSize={4}
           empty={routes.loading ? 'Loading timetables…' : routes.failed ? 'Campus routes are unavailable.' : 'No routes listed.'}
           renderItem={(route) => (
             <article className="dash-card" key={route.id}>

@@ -5,6 +5,7 @@ import { DashboardPages } from '../components/DashboardPage.tsx';
 import { apiRequest, getStoredSession } from '../lib/api.ts';
 import { CourseOptions, ShareNoteForm, StudyGroupForm } from './academics/AcademicForms.tsx';
 import { AcademicTimetable } from './academics/AcademicTimetable.tsx';
+import { AttachVtopTimetable, usePrivateTimetable, VtopTimetable } from './academics/VtopTimetable.tsx';
 import { academicsApi, clockTime, days, messageFrom, safeNoteLink, useAcademicRequest, type Course, type Group, type Note } from './academics/data.ts';
 import './academics/academics.css';
 
@@ -14,6 +15,23 @@ const views = [
   { id: 'timetable', label: 'Timetable', icon: CalendarDays },
 ] as const;
 type AcademicView = typeof views[number]['id'];
+
+function TimetableTab({ accountId, token, courses }: { accountId: string; token?: string; courses: Course[] }) {
+  const { accessKey, attachKey, finishAttachment, forget, local } = usePrivateTimetable(accountId);
+  const [manual, setManual] = useState(false);
+  if (manual) return <>
+    <button type="button" className="academic-button academic-secondary" onClick={() => setManual(false)}>Back to VTOP timetable</button>
+    <AcademicTimetable token={token} courses={courses} />
+  </>;
+  if (token && attachKey) return <AttachVtopTimetable key={attachKey} credential={token} privateKey={attachKey} onFinish={finishAttachment} />;
+  if (accessKey) return <VtopTimetable key={accessKey} credential={accessKey} onClose={forget} />;
+  if (token) return <>
+    {local ? <VtopTimetable credential={token} account /> :
+      <div className="academic-state"><h2>My VTOP timetable</h2><p>Connect to VTOP from VITSY running on your computer.</p></div>}
+    <button type="button" className="academic-text-button" onClick={() => setManual(true)}>Edit a timetable in VITSY</button>
+  </>;
+  return <AcademicTimetable token={token} courses={courses} />;
+}
 
 interface Feedback { text: string; error?: boolean }
 
@@ -113,7 +131,7 @@ export function AcademicsPage() {
           <div className={`academic-board academic-board-${view}`}>
             <CourseOptions courses={courses} />
             {view === 'timetable' ? (
-              <AcademicTimetable key={session?.user.id ?? 'guest'} token={token} courses={courses} />
+              <TimetableTab key={session?.user.id ?? 'guest'} accountId={session?.user.id ?? 'guest'} token={token} courses={courses} />
             ) : (
               <>
                 <div className="academic-toolbar">

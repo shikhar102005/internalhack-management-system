@@ -1,6 +1,7 @@
 import { dashboardPreviewResponse } from './dashboard-preview.ts';
 
 const AUTH_STORAGE_KEY = 'vit_campus_session';
+export const TIMETABLE_REAUTH_KEY = 'vitsy-return-to-timetable';
 
 export interface StoredSession {
   accessToken: string;
@@ -51,14 +52,26 @@ export function isAllowedCampusEmail(email: string, allowedDomains: readonly str
   return allowedDomains.map((d) => d.trim().toLowerCase().replace(/^@+/, '')).includes(parts[1]);
 }
 
-async function tryRefreshSession(): Promise<StoredSession | null> {
+export class ApiRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+    this.name = 'ApiRequestError';
+  }
+}
+
+const pendingRefreshes = new Map<string, Promise<StoredSession | null>>();
+
+async function refreshSession(previous: StoredSession): Promise<StoredSession | null> {
   const session = getStoredSession();
-  if (!session?.refreshToken) return null;
+  if (session?.user.id !== previous.user.id) return null;
+  if (session.accessToken !== previous.accessToken) return session;
+  if (!session.refreshToken) return null;
   try {
     const res = await fetch('/api/v1/auth/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken: session.refreshToken }),
+      redirect: 'error',
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -66,8 +79,11 @@ async function tryRefreshSession(): Promise<StoredSession | null> {
       refreshToken?: string;
     };
     if (!data.accessToken) return null;
+    const latest = getStoredSession();
+    if (latest?.user.id !== previous.user.id) return null;
+    if (latest.accessToken !== session.accessToken || latest.refreshToken !== session.refreshToken) return latest;
     const updated: StoredSession = {
-      ...session,
+      ...latest,
       accessToken: data.accessToken,
       refreshToken: data.refreshToken ?? session.refreshToken,
     };
@@ -78,35 +94,45 @@ async function tryRefreshSession(): Promise<StoredSession | null> {
   }
 }
 
+function tryRefreshSession(session: StoredSession) {
+  const pending = pendingRefreshes.get(session.user.id);
+  if (pending) return pending;
+  const refresh = () => refreshSession(session);
+  const task = Promise.resolve(navigator.locks ? navigator.locks.request('vitsy-auth-refresh', refresh) : refresh())
+    .finally(() => pendingRefreshes.delete(session.user.id));
+  pendingRefreshes.set(session.user.id, task);
+  return task;
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { token?: string } = {}
+  options: RequestInit & { token?: string; renewSession?: boolean } = {}
 ): Promise<T> {
   const preview = dashboardPreviewResponse(path, options);
   if (preview) return preview as T;
+  const { token: suppliedToken, renewSession, ...request } = options;
   const session = getStoredSession();
-  const token = options.token ?? session?.accessToken;
-  const headers = new Headers(options.headers);
-  if (!headers.has('Content-Type') && options.body) {
+  const token = suppliedToken ?? session?.accessToken;
+  const headers = new Headers(request.headers);
+  const customAuthorization = headers.has('Authorization');
+  if (!headers.has('Content-Type') && request.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token && !headers.has('Authorization')) {
+  if (token && !customAuthorization) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let res = await fetch(path, {
-    ...options,
-    headers,
-  });
+  let res = await fetch(path, { ...request, headers });
 
-  if (res.status === 401 && !options.token && path !== '/api/v1/auth/refresh') {
-    const refreshed = await tryRefreshSession();
+  if (res.status === 401 && session && session.accessToken === token && !customAuthorization &&
+    (!suppliedToken || renewSession) && path !== '/api/v1/auth/refresh') {
+    request.signal?.throwIfAborted();
+    const refreshed = await tryRefreshSession(session);
     if (refreshed) {
-      headers.set('Authorization', `Bearer ${refreshed.accessToken}`);
-      res = await fetch(path, {
-        ...options,
-        headers,
-      });
+      request.signal?.throwIfAborted();
+      const retryHeaders = new Headers(headers);
+      retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`);
+      res = await fetch(path, { ...request, headers: retryHeaders });
     }
   }
 
@@ -117,7 +143,7 @@ export async function apiRequest<T>(
       parsed = JSON.parse(text) as Record<string, unknown>;
     } catch {
       if (!res.ok) {
-        throw new Error(`Request failed (${res.status})`);
+        throw new ApiRequestError(res.status, `Request failed (${res.status})`);
       }
       throw new Error('Server returned an unexpected non-JSON response.');
     }
@@ -125,7 +151,7 @@ export async function apiRequest<T>(
 
   if (!res.ok) {
     const errObj = parsed.error as { message?: string } | undefined;
-    throw new Error(errObj?.message ?? `Request failed (${res.status})`);
+    throw new ApiRequestError(res.status, errObj?.message ?? `Request failed (${res.status})`);
   }
 
   return parsed as T;
@@ -343,19 +369,21 @@ export interface CollaboratorRecord {
 }
 
 export interface CabQuote {
-  provider: 'Uber' | 'Ola' | 'Rapido';
+  provider: 'Maya Call Taxi' | 'Red Taxi' | 'Rapido';
   rideTier: string;
   estimatedFareInr: number;
   fareRangeInr: { min: number; max: number };
   etaMinutes: number;
   surgeMultiplier: number;
   redirectUrl: string;
+  pricingSource?: 'LIVE_WEBSITE' | 'ESTIMATED_TARIFF';
   isLowest: boolean;
 }
 
 export interface CabComparisonResponse {
   distanceKm: number;
   estimatedDurationMinutes: number;
+  liveFetchedAt?: string;
   lowestQuote: CabQuote;
   quotes: CabQuote[];
 }

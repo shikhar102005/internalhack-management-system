@@ -3,11 +3,11 @@ import { ArrowLeft, ArrowRight, type LucideIcon } from 'lucide-react';
 
 export type DashboardColor = 'blue' | 'pink' | 'yellow' | 'green';
 
-export function DashboardPage({ title, icon: Icon, color = 'blue', action, children }: {
-  title: string; icon: LucideIcon; color?: DashboardColor; action?: ReactNode; children: ReactNode;
+export function DashboardPage({ title, icon: Icon, color = 'blue', className = '', action, children }: {
+  title: string; icon: LucideIcon; color?: DashboardColor; className?: string; action?: ReactNode; children: ReactNode;
 }) {
   return (
-    <div className={`dash-page dash-theme-${color}`}>
+    <div className={`dash-page dash-theme-${color}${className ? ' ' + className : ''}`}>
       <header className="dash-page-title">
         <div><Icon aria-hidden="true" /><h1>{title}</h1></div>
         {action}
@@ -39,11 +39,17 @@ function getPageSize() {
   return window.innerHeight < 815 ? 2 : 4;
 }
 
-export function DashboardPages<T>({ items, renderItem, empty, label, limit, compact = false }: {
-  items: readonly T[]; renderItem: (item: T) => ReactNode; empty?: ReactNode; label: string; limit?: number; compact?: boolean;
+function isNarrowViewport() {
+  return window.innerWidth < 720;
+}
+
+export function DashboardPages<T>({ items, renderItem, empty, label, limit, desktopSize, compact = false }: {
+  items: readonly T[]; renderItem: (item: T) => ReactNode; empty?: ReactNode; label: string; limit?: number; desktopSize?: number; compact?: boolean;
 }) {
-  const preferredSize = useSyncExternalStore(subscribeToViewport, getPageSize, () => 2);
-  const pageSize = Math.min(preferredSize, limit ?? preferredSize);
+  const preferredSize = useSyncExternalStore(subscribeToViewport, getPageSize, () => desktopSize ?? 2);
+  const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport, () => false);
+  const effectivePreferred = desktopSize && !narrow ? desktopSize : preferredSize;
+  const pageSize = Math.min(effectivePreferred, limit ?? effectivePreferred);
   const [index, setIndex] = useState(0);
   const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
   const page = Math.min(index, pageCount - 1);

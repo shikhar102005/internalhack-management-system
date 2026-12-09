@@ -404,6 +404,7 @@ describe('Fastify App Integration & Contracts', () => {
     });
 
     expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ request: { room: '312', roomNumber: '312' }, deliveryStatus: 'PENDING' });
     expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
     expect(mockPrisma.hostelRequest.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ room: '312', type: 'CLEANING' }) })
@@ -439,6 +440,7 @@ describe('Fastify App Integration & Contracts', () => {
 
     expect(res.statusCode).toBe(429);
     expect(mockPrisma.hostelRequest.create).not.toHaveBeenCalled();
+    expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
   });
 
   it('validates maintenance requests and accepts one without a photo', async () => {
@@ -484,6 +486,7 @@ describe('Fastify App Integration & Contracts', () => {
     });
 
     expect(accepted.statusCode).toBe(201);
+    expect(accepted.json()).toMatchObject({ request: { room: '312', roomNumber: '312' } });
     expect(mockPrisma.hostelRequest.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -517,7 +520,7 @@ describe('Fastify App Integration & Contracts', () => {
       expect.objectContaining({ where: { userId: TEST_USER_ID } })
     );
     expect(res.json().requests).toEqual([
-      expect.objectContaining({ id: 'hostel-request-1', deliveryStatus: 'SENT' }),
+      expect.objectContaining({ id: 'hostel-request-1', room: '312', roomNumber: '312', deliveryStatus: 'SENT' }),
     ]);
   });
 
@@ -986,7 +989,7 @@ describe('Fastify App Integration & Contracts', () => {
     expect(listRes.json().transactions).toHaveLength(1);
   });
 
-  it('connects VTOP with 2-step CAPTCHA, saves encrypted credentials, syncs events, and pushes registration to VTOP', async () => {
+  it('excludes VTOP imports from the shared event feed and reserves registration for the portal', async () => {
     const { setVtopLiveAdapterForTest } = await import('../../src/modules/integration/vtop-live.service.js');
     const { encryptVtopSecret } = await import('../../src/modules/integration/vtop-crypto.js');
     const token = await createTestJwt('supa-student-1', 'aarav@vitstudent.ac.in');
@@ -1090,7 +1093,14 @@ describe('Fastify App Integration & Contracts', () => {
         syncedEventsCount: 1,
       });
 
-      // Step 3: Register for VTOP event -> pushes to VTOP and confirms locally
+      mockPrisma.campusEvent.findMany.mockResolvedValueOnce([]);
+      const publicFeed = await app.inject({ method: 'GET', url: '/api/v1/events' });
+      expect(publicFeed.statusCode).toBe(200);
+      expect(mockPrisma.campusEvent.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ OR: [{ externalSource: null }, { externalSource: { not: 'VTOP' } }] }),
+      }));
+
+      // Step 3: VTOP registrations must take place on the portal.
       mockPrisma.userProfile.findUnique.mockResolvedValue({
         id: TEST_USER_ID,
         supabaseUserId: 'supa-student-1',
@@ -1121,23 +1131,15 @@ describe('Fastify App Integration & Contracts', () => {
           params: { eventId: 'EVT-901' },
         },
       });
-      mockPrisma.eventRegistration.findUnique.mockResolvedValue(null);
-      mockPrisma.eventRegistration.count.mockResolvedValue(10);
-      mockPrisma.eventRegistration.upsert.mockResolvedValue({
-        id: 'reg-1',
-        eventId: EVENT_ID,
-        userId: TEST_USER_ID,
-        status: 'REGISTERED',
-      });
-
       const regRes = await app.inject({
         method: 'POST',
         url: `/api/v1/events/${EVENT_ID}/register`,
         headers: { authorization: `Bearer ${token}` },
       });
-      expect(regRes.statusCode).toBe(201);
-      expect(regRes.json().vtopSyncMessage).toContain('submitted to VTOP');
-      expect(submitSpy).toHaveBeenCalledTimes(1);
+      expect(regRes.statusCode).toBe(409);
+      expect(regRes.json().error.message).toContain('Open VTOP');
+      expect(submitSpy).not.toHaveBeenCalled();
+      expect(mockPrisma.eventRegistration.upsert).not.toHaveBeenCalled();
 
       // Step 4: Clear saved VTOP credentials
       const delRes = await app.inject({

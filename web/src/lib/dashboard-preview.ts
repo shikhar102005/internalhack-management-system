@@ -89,12 +89,24 @@ export function dashboardPreviewResponse(path: string, options: RequestInit): ob
   const method = (options.method ?? 'GET').toUpperCase();
   if (method === 'POST' && url.pathname === '/api/v1/transport/cabs/compare') {
     const { drop } = JSON.parse(String(options.body ?? '{}')) as { drop?: { label: string } };
-    const fare = drop?.label.includes('Railway') ? 125 : 170;
-    return { distanceKm: fare === 125 ? 5.2 : 8.1, estimatedDurationMinutes: fare === 125 ? 16 : 25, quotes: [
-      { provider: 'Rapido', rideTier: 'Auto', estimatedFareInr: fare, etaMinutes: 5, surgeMultiplier: 1, isLowest: true },
-      { provider: 'Ola', rideTier: 'Mini', estimatedFareInr: fare + 44, etaMinutes: 7, surgeMultiplier: 1, isLowest: false },
-      { provider: 'Uber', rideTier: 'Go', estimatedFareInr: fare + 65, etaMinutes: 6, surgeMultiplier: 1, isLowest: false },
-    ] };
+    const isStation = drop?.label.includes('Railway');
+    const dist = isStation ? 2.48 : 6.4;
+    const mins = isStation ? 9 : 20;
+    const base = isStation ? 52 : 95;
+    return {
+      distanceKm: dist,
+      estimatedDurationMinutes: mins,
+      quotes: [
+        { provider: 'Rapido', rideTier: 'Bike', estimatedFareInr: base, etaMinutes: 5, surgeMultiplier: 1, pricingSource: 'ESTIMATED_TARIFF', redirectUrl: 'https://www.rapido.bike/', isLowest: true },
+        { provider: 'Red Taxi', rideTier: 'Bike Taxi', estimatedFareInr: base + 8, etaMinutes: 6, surgeMultiplier: 1, pricingSource: 'LIVE_WEBSITE', redirectUrl: 'https://www.redtaxi.co.in/vellore-bike-taxi', isLowest: false },
+        { provider: 'Rapido', rideTier: 'Auto', estimatedFareInr: base + 28, etaMinutes: 6, surgeMultiplier: 1, pricingSource: 'ESTIMATED_TARIFF', redirectUrl: 'https://www.rapido.bike/', isLowest: false },
+        { provider: 'Red Taxi', rideTier: 'Red Mini', estimatedFareInr: base + 34, etaMinutes: 7, surgeMultiplier: 1, pricingSource: 'LIVE_WEBSITE', redirectUrl: 'https://www.redtaxi.co.in/taxi-services-in-vellore', isLowest: false },
+        { provider: 'Red Taxi', rideTier: 'Red Sedan', estimatedFareInr: base + 56, etaMinutes: 8, surgeMultiplier: 1, pricingSource: 'LIVE_WEBSITE', redirectUrl: 'https://www.redtaxi.co.in/taxi-services-in-vellore', isLowest: false },
+        { provider: 'Maya Call Taxi', rideTier: 'Wagon R / Swift (Non-A/C)', estimatedFareInr: isStation ? 120 : 170, etaMinutes: 12, surgeMultiplier: 1, pricingSource: 'LIVE_WEBSITE', redirectUrl: 'https://mayacalltaxi.com/', isLowest: false },
+        { provider: 'Maya Call Taxi', rideTier: 'Wagon R / Swift (A/C)', estimatedFareInr: isStation ? 120 : 175, etaMinutes: 12, surgeMultiplier: 1, pricingSource: 'LIVE_WEBSITE', redirectUrl: 'https://mayacalltaxi.com/', isLowest: false },
+        { provider: 'Maya Call Taxi', rideTier: 'Tavera / Xylo (A/C)', estimatedFareInr: isStation ? 300 : 365, etaMinutes: 15, surgeMultiplier: 1, pricingSource: 'LIVE_WEBSITE', redirectUrl: 'https://mayacalltaxi.com/', isLowest: false },
+      ],
+    };
   }
   if (method !== 'GET') {
     if (/^\/api\/v1\/(academics|utilities|dining|services|events)(\/|$)/.test(url.pathname)) {

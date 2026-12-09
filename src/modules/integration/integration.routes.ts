@@ -6,10 +6,13 @@ import { Errors } from '../../lib/errors.js';
 import { createRequireAuth } from '../../plugins/auth.js';
 import { buildPrivacyScopedAutofill, importVtopData } from './integration.service.js';
 import {
+  clearLiveVtopSession,
+  clearPendingVtopChallenges,
   connectVtopAccount,
   getLiveVtopSession,
   syncVtopEventsForUser,
 } from './vtop-live.service.js';
+import { getVtopFeeds, readVtopConnection } from './vtop-student-sync.js';
 import {
   fillNsFormWithPlaywright,
   scanNsNoticeImage,
@@ -21,6 +24,17 @@ import {
 export async function registerIntegrationRoutes(app: FastifyInstance): Promise<void> {
   const requireAuth = createRequireAuth();
   const typed = app.withTypeProvider<ZodTypeProvider>();
+  const vtopOperations = new Set<string>();
+
+  async function withVtopOperation<T>(userId: string, operation: () => Promise<T>): Promise<T> {
+    if (vtopOperations.has(userId)) throw Errors.conflict('A VTOP request is already running. Try again when it finishes.');
+    vtopOperations.add(userId);
+    try {
+      return await operation();
+    } finally {
+      vtopOperations.delete(userId);
+    }
+  }
 
   typed.route({
     method: 'POST',
@@ -158,11 +172,13 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
       tags: ['Integration'],
       summary: 'Check whether the user has connected VTOP or saved encrypted VTOP credentials',
     },
-    handler: async (request) => {
+    handler: async (request, reply) => {
       const user = request.currentUser!;
+      reply.header('Cache-Control', 'private, no-store');
+      const hasActiveSession = Boolean(readVtopConnection(user.vtopCookiesEncrypted)?.cookies.length || getLiveVtopSession(user.id));
       return {
-        connected: Boolean(user.vtopCookiesEncrypted || user.vtopPasswordEncrypted),
-        hasActiveSession: Boolean(user.vtopCookiesEncrypted || getLiveVtopSession(user.id)),
+        connected: hasActiveSession || Boolean(user.vtopPasswordEncrypted),
+        hasActiveSession,
         savedCredentials: Boolean(user.vtopUsername && user.vtopPasswordEncrypted),
         vtopUsername: user.vtopUsername ?? null,
         portal: user.vtopPortal ?? 'VTOP',
@@ -172,12 +188,26 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
   });
 
   typed.route({
+    method: 'GET',
+    url: '/api/v1/integration/vtop/feeds',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'],
+      summary: 'Read the signed-in student’s last VTOP events and timetable sync',
+    },
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      return getVtopFeeds(request.currentUser!);
+    },
+  });
+
+  typed.route({
     method: 'POST',
     url: '/api/v1/integration/vtop/connect',
     preHandler: [requireAuth],
     schema: {
       tags: ['Integration'],
-      summary: 'Authenticate with VTOP or VIT Events Portal, optionally save encrypted credentials, and sync live events',
+      summary: 'Connect VTOP and sync events and timetable, or connect VIT Events Portal for events only',
       body: z
         .object({
           username: z.string().trim().min(2).max(120),
@@ -192,8 +222,10 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
           path: ['password'],
         }),
     },
-    handler: async (request) => {
-      return await connectVtopAccount(request.currentUser!, request.body);
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const user = request.currentUser!;
+      return await withVtopOperation(user.id, () => connectVtopAccount(user, request.body));
     },
   });
 
@@ -203,10 +235,12 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     preHandler: [requireAuth],
     schema: {
       tags: ['Integration'],
-      summary: 'Refresh live events from VTOP using active session cookies or saved credentials',
+      summary: 'Refresh the connected portal’s events and, for VTOP Student Portal, timetable',
     },
-    handler: async (request) => {
-      return await syncVtopEventsForUser(request.currentUser!);
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const user = request.currentUser!;
+      return await withVtopOperation(user.id, () => syncVtopEventsForUser(user));
     },
   });
 
@@ -216,19 +250,19 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     preHandler: [requireAuth],
     schema: {
       tags: ['Integration'],
-      summary: 'Remove saved VTOP credentials and session cookies from this account',
+      summary: 'Disconnect VTOP and remove saved session, credentials and portal snapshots for this account',
     },
     handler: async (request) => {
-      const prisma = getPrisma();
-      await prisma.userProfile.update({
-        where: { id: request.currentUser!.id },
-        data: {
-          vtopUsername: null,
-          vtopPasswordEncrypted: null,
-          vtopCookiesEncrypted: null,
-        },
+      const userId = request.currentUser!.id;
+      return await withVtopOperation(userId, async () => {
+        await getPrisma().userProfile.update({
+          where: { id: userId },
+          data: { vtopUsername: null, vtopPasswordEncrypted: null, vtopCookiesEncrypted: null },
+        });
+        clearLiveVtopSession(userId);
+        clearPendingVtopChallenges(userId);
+        return { cleared: true };
       });
-      return { cleared: true };
     },
   });
 

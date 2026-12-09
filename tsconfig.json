@@ -10,11 +10,12 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
+    "allowJs": true,
     "declaration": true,
     "sourceMap": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": false
   },
-  "include": ["src/**/*.ts", "prisma/**/*.ts", "prisma.config.ts", "tests/**/*.ts"],
+  "include": ["src/**/*.ts", "src/modules/integration/vtop-portal-pages.mjs", "prisma/**/*.ts", "prisma.config.ts", "tests/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

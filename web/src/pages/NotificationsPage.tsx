@@ -188,7 +188,7 @@ export function NotificationsPage() {
       <div className="dash-panel">
         {error && <p className="dash-feedback dash-error" role="alert">{error}</p>}
         {notice && <p className="dash-feedback" role="status">{notice}</p>}
-        {session && <VtopConnectPanel onSynced={() => void loadNotifications()} />}
+        {session && <VtopConnectPanel key={session.user.id} onSynced={() => void loadNotifications()} />}
         {tab === 'alerts' ? (
           <DashboardPages
             items={alerts}

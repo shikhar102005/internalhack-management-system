@@ -185,7 +185,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows the VTOP connector in Alerts for signed-in students', async () => {
+  it('syncs VTOP from Alerts and reads the same account feed in Events and Academics', async () => {
     localStorage.setItem(
       'vit_campus_session',
       JSON.stringify({
@@ -201,8 +201,9 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       })
     );
 
+    let synced = false;
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    fetchSpy.mockImplementation(async (input) => {
+    fetchSpy.mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       const okJson = (data: unknown) =>
         new Response(JSON.stringify(data), {
@@ -212,6 +213,25 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       if (url.includes('/api/v1/notifications')) {
         return okJson({ notifications: [] });
       }
+      if (url.includes('/api/v1/integration/vtop/status')) {
+        return okJson({ connected: true, savedCredentials: true, portal: 'VTOP' });
+      }
+      if (url === '/api/v1/integration/vtop/sync-events' && init?.method === 'POST') {
+        synced = true;
+        return okJson({ status: 'CONNECTED', message: 'Events synced (1). Timetable synced (1 class slots).' });
+      }
+      if (url === '/api/v1/integration/vtop/feeds' && synced) {
+        const capture = { source: 'VTOP', version: 1, capturedAt: '2026-12-09T08:00:00Z' };
+        return okJson({
+          events: { state: 'ready', snapshot: { ...capture, events: [{ id: 'event-1', title: 'Personal VTOP event' }] } },
+          timetable: { state: 'ready', snapshot: { ...capture, semester: 'Current VTOP Semester', slots: [
+            { courseCode: 'BCSE302L', courseTitle: 'Database Systems', dayOfWeek: 1, startTime: '08:00', endTime: '08:50' },
+          ] } },
+        });
+      }
+      if (url === '/api/v1/events') return okJson({ events: [] });
+      if (url === '/api/v1/events/clubs') return okJson({ clubs: [] });
+      if (url === '/api/v1/events/meetups') return okJson({ meetups: [] });
       return okJson({});
     });
 
@@ -226,8 +246,24 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       .toHaveAttribute('href', '/dashboard/academics?view=timetable');
     expect(await screen.findByRole('link', { name: 'Open private VTOP events' }))
       .toHaveAttribute('href', '/dashboard/events?view=vtop');
-    expect(screen.getByLabelText(/vtop password/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/vtop username/i)).toHaveValue('23BCE1042');
+    expect(screen.getByLabelText(/vtop password/i)).toHaveAttribute('type', 'password');
+    expect(screen.getByRole('checkbox', { name: /save vtop credentials/i })).not.toBeChecked();
+    expect(await screen.findByText('Saved & Connected')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sync Events & Timetable' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeEnabled();
     expect(screen.queryByRole('link', { name: /^sign in$/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Events & Timetable' }));
+    expect(await screen.findByText(/events synced .*timetable synced/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Open private VTOP events' }));
+    expect(await screen.findByRole('heading', { name: 'Personal VTOP event' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/');
+    fireEvent.click(screen.getByRole('link', { name: 'Sync in Alerts & Account' }));
+    fireEvent.click(await screen.findByRole('link', { name: 'Open my VTOP timetable' }));
+    expect(await screen.findByText('Current VTOP Semester')).toBeInTheDocument();
+    expect(fetchSpy.mock.calls.filter(([url, init]) => url === '/api/v1/integration/vtop/feeds' &&
+      new Headers(init?.headers).get('Authorization') === 'Bearer tok').length).toBeGreaterThanOrEqual(2);
 
     localStorage.removeItem('vit_campus_session');
   });

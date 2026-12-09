@@ -2,11 +2,15 @@ import { randomUUID } from 'node:crypto';
 import * as cheerio from 'cheerio';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import type { CampusEvent, UserProfile } from '../../generated/prisma/client.js';
-import { Errors } from '../../lib/errors.js';
+import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
 import { parseVtopEventsHtml, type ParsedVtopEvent } from './vtop-events-parser.js';
+import {
+  captureVtopStudentData, expectedVtopRegistration, expiredVtopConnection, readVtopConnection, saveVtopConnection,
+  updateVtopFeeds, vtopStudentDashboard, type VtopStudentCapture,
+} from './vtop-student-sync.js';
 
 export type VtopPortalKind = 'VTOP' | 'EVENTS_PORTAL';
 
@@ -36,6 +40,7 @@ export interface VtopConnectResult {
   captchaDataUrl?: string;
   savedCredentials: boolean;
   syncedEventsCount: number;
+  syncedTimetableSlots?: number | null;
   events: Array<{
     id: string;
     title: string;
@@ -122,6 +127,18 @@ export function clearLiveVtopSession(userId: string): void {
   if (session) {
     liveVtopSessions.delete(userId);
     void session.browser.close().catch(() => undefined);
+  }
+}
+
+export function clearPendingVtopChallenges(userId: string): void {
+  for (const [id, challenge] of pendingChallenges) {
+    if (challenge.userId !== userId) continue;
+    pendingChallenges.delete(id);
+    const key = challenge.playwrightSessionKey;
+    if (!key) continue;
+    const session = playwrightSessions.get(key);
+    playwrightSessions.delete(key);
+    if (session) void session.browser.close().catch(() => undefined);
   }
 }
 
@@ -454,72 +471,44 @@ async function submitVtopCaptchaInPlaywright(
   }
 }
 
-async function fetchVtopEventPages(
-  cookies: VtopCookie[],
-  csrfToken: string,
-  contentHtml: string,
-  username = ''
-): Promise<ParsedVtopEvent[]> {
-  const cookieHeader = cookiesToHeader(cookies);
-  const $ = cheerio.load(contentHtml || '<html></html>');
-  const candidateUrls = new Set<string>([
-    '/vtop/events/student/eventRegistration',
-  ]);
-
-  // Discover any event/club/workshop menu links inside the authenticated VTOP shell
-  $('a[data-url], a[href], button[data-url]').each((_, el) => {
-    const url = $(el).attr('data-url') ?? $(el).attr('href') ?? '';
-    const text = $(el).text().toLowerCase();
-    if (
-      url &&
-      !url.startsWith('#') &&
-      !url.startsWith('javascript:') &&
-      /(event|club|chapter|fest|workshop|seminar)/i.test(`${url} ${text}`)
-    ) {
-      candidateUrls.add(url);
+async function captureStudentDataWithCookies(cookies: VtopCookie[], registration?: string, liveContext?: BrowserContext) {
+  const browser = liveContext ? undefined : await launchBrowser();
+  let page: Page | undefined;
+  try {
+    const context = liveContext ?? await browser!.newContext();
+    if (!liveContext) {
+      await context.addCookies(cookies.map((cookie) => ({
+        name: cookie.name,
+        value: cookie.value,
+        ...(cookie.domain && cookie.path && /^(?:\.?vit\.ac\.in|\.?vtop\.vit\.ac\.in)$/i.test(cookie.domain)
+          ? { domain: cookie.domain, path: cookie.path, httpOnly: cookie.httpOnly, secure: cookie.secure, sameSite: cookie.sameSite }
+          : { url: vtopStudentDashboard }),
+      })));
     }
-  });
+    page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+    const studentCapture = await captureVtopStudentData(page, registration);
+    return studentCapture ? { studentCapture, cookies: await context.cookies(vtopStudentDashboard) } : null;
+  } finally {
+    if (browser) await browser.close().catch(() => undefined);
+    else await page?.close().catch(() => undefined);
+  }
+}
 
-  const collected: ParsedVtopEvent[] = [];
-  const seen = new Set<string>();
-
-  const fetches = Array.from(candidateUrls).slice(0, 8).map(async (rawPath) => {
-    const fullUrl = rawPath.startsWith('http')
-      ? rawPath
-      : `https://vtop.vit.ac.in${rawPath.startsWith('/') ? '' : '/'}${rawPath}`;
-    try {
-      const res = await fetch(fullUrl, {
-        method: csrfToken ? 'POST' : 'GET',
-        headers: {
-          Cookie: cookieHeader,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        body: csrfToken
-          ? new URLSearchParams({
-              _csrf: csrfToken,
-              authorizedID: username.trim().toUpperCase(),
-            })
-          : undefined,
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) return;
-      const html = await res.text();
-      if (/vtopLoginForm|session\/expired/i.test(html)) return;
-      const parsed = parseVtopEventsHtml(html, 'VTOP', 'https://vtop.vit.ac.in');
-      for (const ev of parsed) {
-        if (!seen.has(ev.externalEventId)) {
-          seen.add(ev.externalEventId);
-          collected.push(ev);
-        }
-      }
-    } catch {
-      // Ignore unreachable candidate endpoints
-    }
-  });
-
-  await Promise.all(fetches);
-  return collected;
+async function captureStudentDataFromLogin(sessionKey: string | undefined, registration?: string) {
+  const session = sessionKey && playwrightSessions.get(sessionKey);
+  if (!session) throw Errors.conflict('The VTOP sign-in expired. Start a new connection from Alerts & Account.');
+  session.page.setDefaultTimeout(10_000);
+  try {
+    const studentCapture = await captureVtopStudentData(session.page, registration);
+    if (!studentCapture) throw Errors.unauthorized('VTOP session expired. Connect VTOP again in Alerts & Account.');
+    return { studentCapture, cookies: await session.context.cookies(vtopStudentDashboard) };
+  } catch (error) {
+    playwrightSessions.delete(sessionKey);
+    await session.browser.close().catch(() => undefined);
+    throw error;
+  }
 }
 
 async function initEventsPortalChallenge(): Promise<{
@@ -585,10 +574,13 @@ export interface VtopLiveAdapter {
     csrfToken?: string;
     captcha?: string;
     playwrightSessionKey?: string;
+    liveContext?: BrowserContext;
+    expectedRegistration?: string;
   }) => Promise<{
     cookies: VtopCookie[];
     csrfToken: string;
     events: ParsedVtopEvent[];
+    studentCapture?: VtopStudentCapture;
     liveSessionKey?: string;
     captchaRequired?: { captchaDataUrl: string; playwrightSessionKey?: string };
   }>;
@@ -608,6 +600,8 @@ const defaultAdapter: VtopLiveAdapter = {
     csrfToken,
     captcha,
     playwrightSessionKey,
+    liveContext,
+    expectedRegistration,
   }) {
     if (portal === 'EVENTS_PORTAL') {
       // Try existing session cookies first when no new CAPTCHA submission was provided
@@ -685,65 +679,17 @@ const defaultAdapter: VtopLiveAdapter = {
       return { cookies: dashResult.cookies, csrfToken: nextCsrf, events };
     }
 
-    // VTOP Portal: try existing cookies first if supplied and no new CAPTCHA submission
-    if (cookies?.length && !captcha) {
-      const events = await fetchVtopEventPages(cookies, csrfToken ?? '', '', username);
-      if (events.length > 0) {
-        return { cookies, csrfToken: csrfToken ?? '', events };
-      }
+    if ((liveContext || cookies?.length) && !captcha) {
+      const existing = await captureStudentDataWithCookies(cookies ?? [], expectedRegistration, liveContext);
+      if (existing) return { ...existing, csrfToken: csrfToken ?? '', events: [] };
+      if (!password) throw new AppError(409, 'VTOP_SESSION_EXPIRED', 'VTOP session expired. Reconnect in Alerts & Account to sync again.');
     }
 
-    // If user submitted a CAPTCHA for VTOP built-in captcha
-    if (captcha && playwrightSessionKey) {
-      const pwResult = await submitVtopCaptchaInPlaywright(playwrightSessionKey, captcha);
-      if (pwResult) {
-        const events = await fetchVtopEventPages(
-          pwResult.cookies,
-          pwResult.csrfToken,
-          pwResult.contentHtml,
-          username
-        );
-        return {
-          cookies: pwResult.cookies,
-          csrfToken: pwResult.csrfToken,
-          events,
-          liveSessionKey: pwResult.liveSessionKey,
-        };
-      }
-    }
-
-    if (captcha && cookies?.length) {
-      const loginResult = await fetchWithCookieJar('https://vtop.vit.ac.in/vtop/login', {
-        method: 'POST',
-        cookies,
-        origin: 'https://vtop.vit.ac.in',
-        referer: 'https://vtop.vit.ac.in/vtop/login',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({
-          _csrf: csrfToken ?? '',
-          username: username.trim().toUpperCase(),
-          password,
-          captchaStr: captcha.trim(),
-          gResponse: '',
-        }),
-        signal: AbortSignal.timeout(12000),
-      });
-      const nextCookies = loginResult.cookies;
-      const html = loginResult.html;
-      if (/vtopLoginForm/i.test(html) || loginResult.url.includes('/vtop/login')) {
-        const portalReason = extractVtopLoginError(html);
-        throw Errors.unauthorized(
-          portalReason
-            ? `VTOP login failed: ${portalReason}`
-            : 'VTOP rejected the username, password, or CAPTCHA.'
-        );
-      }
-      const $ = cheerio.load(html);
-      const nextCsrf = $('input[name="_csrf"]').first().attr('value') ?? csrfToken ?? '';
-      const events = await fetchVtopEventPages(nextCookies, nextCsrf, html, username);
-      return { cookies: nextCookies, csrfToken: nextCsrf, events };
+    if (captcha) {
+      const login = playwrightSessionKey && await submitVtopCaptchaInPlaywright(playwrightSessionKey, captcha);
+      if (!login) throw Errors.conflict('The VTOP CAPTCHA expired. Start a new connection from Alerts & Account.');
+      const captured = await captureStudentDataFromLogin(login.liveSessionKey, expectedRegistration);
+      return { ...captured, csrfToken: login.csrfToken, events: [], liveSessionKey: login.liveSessionKey };
     }
 
     // Playwright path for VTOP (handles invisible reCAPTCHA + session cookies)
@@ -760,13 +706,8 @@ const defaultAdapter: VtopLiveAdapter = {
       };
     }
 
-    const events = await fetchVtopEventPages(auth.cookies, auth.csrfToken, auth.contentHtml, username);
-    return {
-      cookies: auth.cookies,
-      csrfToken: auth.csrfToken,
-      events,
-      liveSessionKey: auth.playwrightSessionKey,
-    };
+    const captured = await captureStudentDataFromLogin(auth.playwrightSessionKey, expectedRegistration);
+    return { ...captured, csrfToken: auth.csrfToken, events: [], liveSessionKey: auth.playwrightSessionKey };
   },
 
   async submitEventRegistration({ cookies, csrfToken, event }) {
@@ -851,8 +792,7 @@ async function upsertSyncedEvents(events: ParsedVtopEvent[]): Promise<CampusEven
 }
 
 /**
- * Connects a user's VTOP / VIT Events Portal account, optionally persists encrypted credentials,
- * and syncs live events into `CampusEvent`.
+ * Connects the selected portal and syncs the data available to that account.
  */
 export async function connectVtopAccount(
   user: UserProfile,
@@ -869,16 +809,23 @@ export async function connectVtopAccount(
       throw Errors.badRequest('CAPTCHA challenge expired or invalid. Please retry.');
     }
     pendingChallenges.delete(input.challengeId);
+  } else {
+    clearPendingVtopChallenges(user.id);
   }
 
+  const activePortal = pending?.portal ?? portal;
+  const username = (pending?.username ?? input.username).trim();
+  const sameStudent = user.vtopPortal === 'VTOP' && user.vtopUsername?.toUpperCase() === username.toUpperCase();
+  const prior = sameStudent ? readVtopConnection(user.vtopCookiesEncrypted) : null;
   const authResult = await activeAdapter.authenticateAndFetchEvents({
-    portal: pending?.portal ?? portal,
-    username: pending?.username ?? input.username,
+    portal: activePortal,
+    username,
     password: pending?.password || input.password,
     cookies: pending?.cookies,
     csrfToken: pending?.csrfToken,
     captcha: input.captcha,
     playwrightSessionKey: pending?.playwrightSessionKey,
+    expectedRegistration: activePortal === 'VTOP' ? expectedVtopRegistration(user, username, prior ?? undefined) : undefined,
   });
 
   if (authResult.captchaRequired) {
@@ -908,15 +855,13 @@ export async function connectVtopAccount(
   }
 
   const saveCredentials = pending?.saveCredentials ?? Boolean(input.saveCredentials);
-  const username = pending?.username ?? input.username.trim();
   const password = pending?.password || input.password;
-  const activePortal = pending?.portal ?? portal;
 
   promotePlaywrightSessionToUser(user.id, authResult.liveSessionKey);
-
-  const cookiePayload = encryptVtopSecret(
-    JSON.stringify({ cookies: authResult.cookies, csrfToken: authResult.csrfToken })
-  );
+  if (activePortal === 'EVENTS_PORTAL') clearLiveVtopSession(user.id);
+  const feeds = activePortal === 'VTOP' ? updateVtopFeeds(authResult.studentCapture, prior?.feeds) : undefined;
+  const cookiePayload = saveVtopConnection({ cookies: authResult.cookies, csrfToken: authResult.csrfToken, feeds,
+    registration: authResult.studentCapture?.registration ?? prior?.registration });
 
   await prisma.userProfile.update({
     where: { id: user.id },
@@ -929,26 +874,32 @@ export async function connectVtopAccount(
     },
   });
 
-  const upsertedEvents = await upsertSyncedEvents(authResult.events);
+  const upsertedEvents = activePortal === 'EVENTS_PORTAL' ? await upsertSyncedEvents(authResult.events) : [];
+  const syncedEventsCount = authResult.studentCapture?.events?.events.length ?? upsertedEvents.length;
+  const syncedTimetableSlots = authResult.studentCapture?.timetable?.slots.length ?? null;
+  const message = activePortal === 'VTOP'
+    ? studentSyncMessage(syncedEventsCount, feeds?.events.state === 'ready', syncedTimetableSlots)
+    : `Connected to VIT Events Portal. Synced ${syncedEventsCount} event(s).`;
 
   await dispatchNotification({
     userId: user.id,
     module: 'INTEGRATION',
     eventType: 'VTOP_SYNCED',
     title: 'VTOP Live Portal Connected',
-    body: `Synced ${upsertedEvents.length} live event(s) from ${activePortal === 'VTOP' ? 'VTOP' : 'VIT Events Portal'}.`,
+    body: message,
     requirementHint: {
       matchesRequirement: true,
       requirementReason: 'Confirmation for VTOP portal connection',
     },
-    payload: { portal: activePortal, syncedEventsCount: upsertedEvents.length },
+    payload: { portal: activePortal, syncedEventsCount, syncedTimetableSlots },
   });
 
   return {
     status: 'CONNECTED',
     portal: activePortal,
     savedCredentials: saveCredentials,
-    syncedEventsCount: upsertedEvents.length,
+    syncedEventsCount,
+    syncedTimetableSlots,
     events: upsertedEvents.map((e) => ({
       id: e.id,
       title: e.title,
@@ -956,51 +907,44 @@ export async function connectVtopAccount(
       startsAt: e.startsAt,
       externalSource: e.externalSource,
     })),
-    message:
-      upsertedEvents.length > 0
-        ? `Connected to ${activePortal} and synced ${upsertedEvents.length} live event(s).`
-        : `Connected to ${activePortal}. No new active events were listed on the portal right now.`,
+    message,
   };
 }
 
+function studentSyncMessage(eventCount: number, eventsSynced: boolean, timetableSlots: number | null) {
+  const events = eventsSynced ? `Events synced (${eventCount}).` : 'Events could not be refreshed.';
+  const timetable = timetableSlots === null ? 'Timetable could not be refreshed.' : `Timetable synced (${timetableSlots} class slots).`;
+  return `${events} ${timetable}`;
+}
+
 /**
- * Syncs live events using the user's active VTOP session cookies or saved encrypted credentials.
+ * Refreshes the connected portal using the student's session or saved credentials.
  */
 export async function syncVtopEventsForUser(user: UserProfile) {
-  let cookies: VtopCookie[] | undefined;
-  let csrfToken = '';
-
-  if (user.vtopCookiesEncrypted) {
-    try {
-      const parsed = JSON.parse(decryptVtopSecret(user.vtopCookiesEncrypted)) as {
-        cookies: VtopCookie[];
-        csrfToken?: string;
-      };
-      cookies = parsed.cookies;
-      csrfToken = parsed.csrfToken ?? '';
-    } catch {
-      cookies = undefined;
-    }
-  }
-
-  let password = '';
-  if (user.vtopPasswordEncrypted) {
-    password = decryptVtopSecret(user.vtopPasswordEncrypted);
-  }
-
-  if (!cookies?.length && (!user.vtopUsername || !password)) {
-    throw Errors.conflict(
-      'VTOP credentials are not connected. Enter your VTOP username and password to fetch live events.'
-    );
-  }
-
+  pruneExpiredChallenges();
+  const prior = readVtopConnection(user.vtopCookiesEncrypted);
+  const password = user.vtopPasswordEncrypted ? decryptVtopSecret(user.vtopPasswordEncrypted) : '';
   const portal = (user.vtopPortal as VtopPortalKind) || 'VTOP';
+  const liveContext = portal === 'VTOP' ? getLiveVtopSession(user.id)?.context : undefined;
+
+  if (!user.vtopUsername || (!liveContext && !prior?.cookies.length && !password)) {
+    throw Errors.conflict('VTOP credentials are not connected. Reconnect in Alerts & Account to sync again.');
+  }
+
+  const prisma = getPrisma();
+  clearPendingVtopChallenges(user.id);
   const res = await activeAdapter.authenticateAndFetchEvents({
-    portal,
-    username: user.vtopUsername ?? '',
-    password,
-    cookies,
-    csrfToken,
+    portal, username: user.vtopUsername, password, cookies: prior?.cookies, csrfToken: prior?.csrfToken, liveContext,
+    expectedRegistration: portal === 'VTOP' ? expectedVtopRegistration(user, user.vtopUsername, prior ?? undefined) : undefined,
+  }).catch(async (error: unknown) => {
+    if (error instanceof AppError && error.code === 'VTOP_SESSION_EXPIRED') {
+      clearLiveVtopSession(user.id);
+      await prisma.userProfile.update({
+        where: { id: user.id },
+        data: { vtopCookiesEncrypted: expiredVtopConnection(user.vtopCookiesEncrypted) },
+      });
+    }
+    throw error;
   });
 
   if (res.captchaRequired) {
@@ -1008,11 +952,12 @@ export async function syncVtopEventsForUser(user: UserProfile) {
     pendingChallenges.set(challengeId, {
       userId: user.id,
       portal,
-      username: user.vtopUsername ?? '',
+      username: user.vtopUsername,
       password,
       saveCredentials: Boolean(user.vtopPasswordEncrypted),
       cookies: res.cookies,
       csrfToken: res.csrfToken,
+      playwrightSessionKey: res.captchaRequired.playwrightSessionKey,
       createdAt: Date.now(),
     });
     return {
@@ -1024,21 +969,27 @@ export async function syncVtopEventsForUser(user: UserProfile) {
     };
   }
 
-  const prisma = getPrisma();
+  promotePlaywrightSessionToUser(user.id, res.liveSessionKey);
+  const feeds = portal === 'VTOP' ? updateVtopFeeds(res.studentCapture, prior?.feeds) : undefined;
   await prisma.userProfile.update({
     where: { id: user.id },
     data: {
-      vtopCookiesEncrypted: encryptVtopSecret(
-        JSON.stringify({ cookies: res.cookies, csrfToken: res.csrfToken })
-      ),
+      vtopCookiesEncrypted: saveVtopConnection({ cookies: res.cookies, csrfToken: res.csrfToken, feeds,
+        registration: res.studentCapture?.registration ?? prior?.registration }),
       vtopSyncedAt: new Date(),
     },
   });
 
-  const upserted = await upsertSyncedEvents(res.events);
+  const upserted = portal === 'EVENTS_PORTAL' ? await upsertSyncedEvents(res.events) : [];
+  const syncedEventsCount = res.studentCapture?.events?.events.length ?? upserted.length;
+  const syncedTimetableSlots = res.studentCapture?.timetable?.slots.length ?? null;
   return {
     status: 'CONNECTED' as const,
-    syncedEventsCount: upserted.length,
+    syncedEventsCount,
+    syncedTimetableSlots,
+    message: portal === 'VTOP'
+      ? studentSyncMessage(syncedEventsCount, feeds?.events.state === 'ready', syncedTimetableSlots)
+      : `Synced ${syncedEventsCount} live event(s) from VIT Events Portal.`,
     events: upserted,
   };
 }

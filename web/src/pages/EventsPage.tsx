@@ -139,10 +139,13 @@ export function EventsPage() {
     setPending(key);
     setNotice(undefined);
     try {
-      await apiRequest(path, { method: 'POST', body: body && JSON.stringify(body) });
+      const response = await apiRequest<{ vtopSyncMessage?: string }>(path, {
+        method: 'POST',
+        body: body && JSON.stringify(body),
+      });
       onSuccess?.();
       setForm(undefined);
-      setNotice({ text: success });
+      setNotice({ text: response.vtopSyncMessage ?? success });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       setNotice({

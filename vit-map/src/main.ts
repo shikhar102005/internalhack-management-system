@@ -1014,9 +1014,25 @@ async function main(): Promise<void> {
     const params = new URLSearchParams(location.search);
     const idParam = params.get("id");
     const qParam = params.get("q");
-    if (idParam || qParam) history.replaceState(null, "", location.pathname + location.hash);
-    if (idParam && poisById.has(idParam)) selectPoi(poisById.get(idParam)!);
-    else if (qParam) openPalette(qParam);
+    const routeParam = params.get("route");
+    const autoRoute = routeParam === "1" || routeParam === "true";
+    if (idParam || qParam || routeParam) {
+      history.replaceState(null, "", location.pathname + location.hash);
+    }
+    if (idParam && poisById.has(idParam)) {
+      const targetPoi = poisById.get(idParam)!;
+      selectPoi(targetPoi);
+      if (autoRoute) routeTo(targetPoi.lat, targetPoi.lon, targetPoi.name);
+    } else if (qParam) {
+      const needle = qParam.trim().toLowerCase();
+      const matched = campus.pois.find((p) => p.name.toLowerCase().includes(needle));
+      if (matched && autoRoute) {
+        selectPoi(matched);
+        routeTo(matched.lat, matched.lon, matched.name);
+      } else {
+        openPalette(qParam);
+      }
+    }
   });
 }
 

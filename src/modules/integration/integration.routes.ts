@@ -5,6 +5,10 @@ import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createRequireAuth } from '../../plugins/auth.js';
 import { buildPrivacyScopedAutofill, importVtopData } from './integration.service.js';
+import {
+  connectVtopAccount,
+  syncVtopEventsForUser,
+} from './vtop-live.service.js';
 
 /**
  * Registers Unified VTOP integration and privacy-scoped Form Autofill routes.
@@ -138,6 +142,87 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
         orderBy: { createdAt: 'desc' },
       });
       return { submissions };
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/integration/vtop/status',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'],
+      summary: 'Check whether the user has connected VTOP or saved encrypted VTOP credentials',
+    },
+    handler: async (request) => {
+      const user = request.currentUser!;
+      return {
+        connected: Boolean(user.vtopCookiesEncrypted || user.vtopPasswordEncrypted),
+        savedCredentials: Boolean(user.vtopUsername && user.vtopPasswordEncrypted),
+        vtopUsername: user.vtopUsername ?? null,
+        portal: user.vtopPortal ?? 'VTOP',
+        lastSyncedAt: user.vtopSyncedAt?.toISOString() ?? null,
+      };
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/integration/vtop/connect',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'],
+      summary: 'Authenticate with VTOP or VIT Events Portal, optionally save encrypted credentials, and sync live events',
+      body: z
+        .object({
+          username: z.string().trim().min(2).max(120),
+          password: z.string().max(200).optional().default(''),
+          saveCredentials: z.boolean().default(false),
+          portal: z.enum(['VTOP', 'EVENTS_PORTAL']).default('VTOP'),
+          challengeId: z.string().uuid().optional(),
+          captcha: z.string().trim().min(1).max(20).optional(),
+        })
+        .refine((val) => Boolean(val.challengeId) || val.password.length >= 1, {
+          message: 'Password is required when initiating a VTOP connection.',
+          path: ['password'],
+        }),
+    },
+    handler: async (request) => {
+      return await connectVtopAccount(request.currentUser!, request.body);
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/integration/vtop/sync-events',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'],
+      summary: 'Refresh live events from VTOP using active session cookies or saved credentials',
+    },
+    handler: async (request) => {
+      return await syncVtopEventsForUser(request.currentUser!);
+    },
+  });
+
+  typed.route({
+    method: 'DELETE',
+    url: '/api/v1/integration/vtop/credentials',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'],
+      summary: 'Remove saved VTOP credentials and session cookies from this account',
+    },
+    handler: async (request) => {
+      const prisma = getPrisma();
+      await prisma.userProfile.update({
+        where: { id: request.currentUser!.id },
+        data: {
+          vtopUsername: null,
+          vtopPasswordEncrypted: null,
+          vtopCookiesEncrypted: null,
+        },
+      });
+      return { cleared: true };
     },
   });
 }

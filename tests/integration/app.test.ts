@@ -38,10 +38,31 @@ const mockPrisma = {
   },
   mess: {
     findUnique: vi.fn(),
+    findMany: vi.fn(),
+  },
+  messQueueSnapshot: {
+    findMany: vi.fn(async () => []),
+  },
+  messReview: {
+    aggregate: vi.fn(async () => ({ _avg: { rating: null }, _count: { rating: 0 } })),
   },
   messCreditListing: {
     create: vi.fn(),
     findUnique: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  messCreditBalance: {
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+    upsert: vi.fn(),
+    update: vi.fn(),
+  },
+  messCreditTransaction: {
+    create: vi.fn(),
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+    update: vi.fn(),
   },
   messCreditWatch: {
     findMany: vi.fn(),
@@ -90,6 +111,16 @@ const mockPrisma = {
   notificationOutbox: {
     create: vi.fn(),
     update: vi.fn(),
+  },
+  campusEvent: {
+    upsert: vi.fn(),
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+  },
+  eventRegistration: {
+    findUnique: vi.fn(),
+    count: vi.fn(),
+    upsert: vi.fn(),
   },
   $queryRaw: vi.fn(async () => []),
   $transaction: vi.fn(async (callback: (transaction: object) => Promise<unknown>) =>
@@ -776,6 +807,343 @@ describe('Fastify App Integration & Contracts', () => {
       env.RESTRICT_TO_VIT_DOMAINS = prevRestrict;
       env.SUPABASE_ANON_KEY = prevAnon;
       env.SUPABASE_URL = prevUrl;
+    }
+  });
+
+  it('lists VIT Vellore campus restaurants via GET /api/v1/dining/restaurants', async () => {
+    mockPrisma.mess.findMany.mockResolvedValueOnce([
+      {
+        id: MESS_ID,
+        code: 'DARLING-FC',
+        name: 'Darling Food Court (FC)',
+        block: 'Near TT / SJT',
+        type: 'FOOD_PARK',
+        timings: { lunch: '11:30 - 16:00' },
+        createdAt: new Date(),
+      },
+    ]);
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/dining/restaurants' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.restaurants).toHaveLength(1);
+    expect(body.restaurants[0].code).toBe('DARLING-FC');
+    expect(body.restaurants[0].queue.crowdLevel).toBe('LOW');
+  });
+
+  it('tracks remaining mess credits for L-PAID, K-PAID, F-PAID, and T-PAID messes', async () => {
+    mockPrisma.mess.findMany.mockResolvedValueOnce([
+      { id: '11111111-0000-4000-8000-000000000001', code: 'F-PAID', name: 'F-Block Paid Mess', block: 'LH-F Block', type: 'PAID' },
+      { id: '11111111-0000-4000-8000-000000000002', code: 'K-PAID', name: 'K-Block Paid Mess', block: 'MH-K Block', type: 'PAID' },
+      { id: '11111111-0000-4000-8000-000000000003', code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block', type: 'PAID' },
+      { id: '11111111-0000-4000-8000-000000000004', code: 'T-PAID', name: 'T-Block Paid Mess', block: 'MH-T Block', type: 'PAID' },
+    ]);
+    mockPrisma.messCreditBalance.findMany.mockResolvedValueOnce([
+      {
+        messId: '11111111-0000-4000-8000-000000000003',
+        remainingCredits: 18,
+        updatedAt: new Date(),
+        mess: { id: '11111111-0000-4000-8000-000000000003', code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block', type: 'PAID' },
+      },
+    ]);
+
+    const getRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dining/mess-credits/balances',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(getRes.statusCode).toBe(200);
+    const balances = getRes.json().balances as Array<{ messCode: string; remainingCredits: number }>;
+    expect(balances.map((b) => b.messCode)).toEqual(['F-PAID', 'K-PAID', 'L-PAID', 'T-PAID']);
+    expect(balances.find((b) => b.messCode === 'L-PAID')?.remainingCredits).toBe(18);
+    expect(balances.find((b) => b.messCode === 'K-PAID')?.remainingCredits).toBe(0);
+
+    mockPrisma.mess.findUnique.mockResolvedValueOnce({
+      id: '11111111-0000-4000-8000-000000000002',
+      code: 'K-PAID',
+      name: 'K-Block Paid Mess',
+      block: 'MH-K Block',
+      type: 'PAID',
+    });
+    mockPrisma.messCreditBalance.upsert.mockResolvedValueOnce({
+      messId: '11111111-0000-4000-8000-000000000002',
+      remainingCredits: 14,
+      updatedAt: new Date(),
+      mess: { id: '11111111-0000-4000-8000-000000000002', code: 'K-PAID', name: 'K-Block Paid Mess', block: 'MH-K Block', type: 'PAID' },
+    });
+
+    const putRes = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/dining/mess-credits/balances',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: { messCode: 'K-PAID', remainingCredits: 14 },
+    });
+    expect(putRes.statusCode).toBe(200);
+    expect(putRes.json().balance.messCode).toBe('K-PAID');
+    expect(putRes.json().balance.remainingCredits).toBe(14);
+  });
+
+  it('supports buying, completing, and listing mess credit transactions', async () => {
+    const TX_ID = '66666666-6666-4666-8666-666666666666';
+    mockPrisma.messCreditListing.findUnique.mockResolvedValueOnce({
+      id: LISTING_ID,
+      sellerId: PEER_USER_ID,
+      messId: MESS_ID,
+      mealType: 'DINNER',
+      creditsCount: 2,
+      askingPriceInr: 150,
+      status: 'OPEN',
+      mess: { id: MESS_ID, code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+    });
+    mockPrisma.messCreditListing.updateMany.mockResolvedValueOnce({ count: 1 });
+    mockPrisma.messCreditTransaction.create.mockResolvedValueOnce({
+      id: TX_ID,
+      listingId: LISTING_ID,
+      sellerId: PEER_USER_ID,
+      buyerId: TEST_USER_ID,
+      messId: MESS_ID,
+      mealType: 'DINNER',
+      creditsCount: 2,
+      amountInr: 150,
+      status: 'PENDING',
+      mess: { id: MESS_ID, code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+      seller: { id: PEER_USER_ID, fullName: 'Diya Menon', regNo: '23BCE1189' },
+      buyer: { id: TEST_USER_ID, fullName: 'Aarav Sharma', regNo: '23BCE1042' },
+    });
+
+    const buyRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dining/mess-credits/listings/${LISTING_ID}/buy`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(buyRes.statusCode).toBe(201);
+    expect(buyRes.json().transaction.status).toBe('PENDING');
+
+    mockPrisma.messCreditTransaction.findUnique.mockResolvedValueOnce({
+      id: TX_ID,
+      listingId: LISTING_ID,
+      sellerId: PEER_USER_ID,
+      buyerId: TEST_USER_ID,
+      messId: MESS_ID,
+      mealType: 'DINNER',
+      creditsCount: 2,
+      amountInr: 150,
+      status: 'PENDING',
+      mess: { id: MESS_ID, code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+    });
+    mockPrisma.messCreditBalance.findUnique.mockResolvedValueOnce({
+      id: 'bal-seller',
+      userId: PEER_USER_ID,
+      messId: MESS_ID,
+      remainingCredits: 10,
+    });
+    mockPrisma.messCreditTransaction.update.mockResolvedValueOnce({
+      id: TX_ID,
+      listingId: LISTING_ID,
+      sellerId: PEER_USER_ID,
+      buyerId: TEST_USER_ID,
+      messId: MESS_ID,
+      mealType: 'DINNER',
+      creditsCount: 2,
+      amountInr: 150,
+      status: 'COMPLETED',
+      transferredAt: new Date(),
+      mess: { id: MESS_ID, code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+      seller: { id: PEER_USER_ID, fullName: 'Diya Menon', regNo: '23BCE1189' },
+      buyer: { id: TEST_USER_ID, fullName: 'Aarav Sharma', regNo: '23BCE1042' },
+    });
+
+    const completeRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dining/mess-credits/transactions/${TX_ID}/complete`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(completeRes.statusCode).toBe(200);
+    expect(completeRes.json().transaction.status).toBe('COMPLETED');
+    expect(mockPrisma.messCreditBalance.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { remainingCredits: 8 } })
+    );
+    expect(mockPrisma.messCreditBalance.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: { remainingCredits: { increment: 2 } },
+      })
+    );
+
+    mockPrisma.messCreditTransaction.findMany.mockResolvedValueOnce([
+      { id: TX_ID, status: 'COMPLETED', amountInr: 150, creditsCount: 2 },
+    ]);
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dining/mess-credits/transactions',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().transactions).toHaveLength(1);
+  });
+
+  it('connects VTOP with 2-step CAPTCHA, saves encrypted credentials, syncs events, and pushes registration to VTOP', async () => {
+    const { setVtopLiveAdapterForTest } = await import('../../src/modules/integration/vtop-live.service.js');
+    const { encryptVtopSecret } = await import('../../src/modules/integration/vtop-crypto.js');
+    const token = await createTestJwt('supa-student-1', 'aarav@vitstudent.ac.in');
+    const EVENT_ID = '66666666-6666-4666-8666-666666666666';
+
+    const submitSpy = vi.fn(async () => ({
+      confirmed: true,
+      message: 'Registration submitted to VTOP and synced locally.',
+    }));
+
+    setVtopLiveAdapterForTest({
+      authenticateAndFetchEvents: vi.fn(async ({ captcha }) => {
+        if (!captcha) {
+          return {
+            cookies: [{ name: 'JSESSIONID', value: 'vtop-sess-1' }],
+            csrfToken: 'csrf-1',
+            events: [],
+            captchaRequired: { captchaDataUrl: 'data:image/png;base64,AAAA' },
+          };
+        }
+        expect(captcha).toBe('AB12CD');
+        return {
+          cookies: [{ name: 'JSESSIONID', value: 'vtop-sess-2' }],
+          csrfToken: 'csrf-2',
+          events: [
+            {
+              externalEventId: 'vtop-EVT-901',
+              externalSource: 'VTOP' as const,
+              title: 'VTOP Live Hackathon',
+              description: 'Synced directly from VTOP',
+              venue: 'Anna Auditorium',
+              startsAt: new Date(Date.now() + 86400000),
+              endsAt: new Date(Date.now() + 97200000),
+              capacity: 200,
+              registeredCount: 10,
+              registrationUrl: 'https://vtop.vit.ac.in/vtop/events/register',
+              vtopActionPayload: {
+                actionUrl: 'https://vtop.vit.ac.in/vtop/events/register',
+                method: 'POST' as const,
+                params: { eventId: 'EVT-901' },
+              },
+            },
+          ],
+        };
+      }),
+      submitEventRegistration: submitSpy,
+    });
+
+    try {
+      // Step 1: initiate connect -> returns CAPTCHA_REQUIRED
+      const step1 = await app.inject({
+        method: 'POST',
+        url: '/api/v1/integration/vtop/connect',
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          username: '23BCE1042',
+          password: 'vtop-secret-password',
+          saveCredentials: true,
+          portal: 'VTOP',
+        },
+      });
+      expect(step1.statusCode).toBe(200);
+      const step1Body = step1.json();
+      expect(step1Body.status).toBe('CAPTCHA_REQUIRED');
+      expect(step1Body.challengeId).toBeTruthy();
+
+      mockPrisma.campusEvent.upsert.mockResolvedValue({
+        id: EVENT_ID,
+        title: 'VTOP Live Hackathon',
+        venue: 'Anna Auditorium',
+        startsAt: new Date(Date.now() + 86400000),
+        endsAt: new Date(Date.now() + 97200000),
+        capacity: 200,
+        externalSource: 'VTOP',
+        externalEventId: 'vtop-EVT-901',
+        registrationUrl: 'https://vtop.vit.ac.in/vtop/events/register',
+        vtopActionPayload: {
+          actionUrl: 'https://vtop.vit.ac.in/vtop/events/register',
+          method: 'POST',
+          params: { eventId: 'EVT-901' },
+        },
+      });
+
+      // Step 2: submit challengeId + captcha with empty password (should use pending password)
+      const step2 = await app.inject({
+        method: 'POST',
+        url: '/api/v1/integration/vtop/connect',
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          username: '23BCE1042',
+          password: '',
+          challengeId: step1Body.challengeId,
+          captcha: 'AB12CD',
+          portal: 'VTOP',
+        },
+      });
+      expect(step2.statusCode).toBe(200);
+      expect(step2.json()).toMatchObject({
+        status: 'CONNECTED',
+        savedCredentials: true,
+        syncedEventsCount: 1,
+      });
+
+      // Step 3: Register for VTOP event -> pushes to VTOP and confirms locally
+      mockPrisma.userProfile.findUnique.mockResolvedValue({
+        id: TEST_USER_ID,
+        supabaseUserId: 'supa-student-1',
+        vitEmail: 'aarav@vitstudent.ac.in',
+        fullName: 'Aarav Sharma',
+        regNo: '23BCE1042',
+        role: 'STUDENT',
+        vtopUsername: '23BCE1042',
+        vtopPortal: 'VTOP',
+        vtopCookiesEncrypted: encryptVtopSecret(
+          JSON.stringify({ cookies: [{ name: 'JSESSIONID', value: 'vtop-sess-2' }], csrfToken: 'csrf-2' })
+        ),
+        vtopPasswordEncrypted: encryptVtopSecret('vtop-secret-password'),
+      });
+      mockPrisma.campusEvent.findUnique.mockResolvedValue({
+        id: EVENT_ID,
+        title: 'VTOP Live Hackathon',
+        venue: 'Anna Auditorium',
+        capacity: 200,
+        endsAt: new Date(Date.now() + 97200000),
+        isInternalRegistration: true,
+        externalSource: 'VTOP',
+        externalEventId: 'vtop-EVT-901',
+        registrationUrl: 'https://vtop.vit.ac.in/vtop/events/register',
+        vtopActionPayload: {
+          actionUrl: 'https://vtop.vit.ac.in/vtop/events/register',
+          method: 'POST',
+          params: { eventId: 'EVT-901' },
+        },
+      });
+      mockPrisma.eventRegistration.findUnique.mockResolvedValue(null);
+      mockPrisma.eventRegistration.count.mockResolvedValue(10);
+      mockPrisma.eventRegistration.upsert.mockResolvedValue({
+        id: 'reg-1',
+        eventId: EVENT_ID,
+        userId: TEST_USER_ID,
+        status: 'REGISTERED',
+      });
+
+      const regRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/events/${EVENT_ID}/register`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(regRes.statusCode).toBe(201);
+      expect(regRes.json().vtopSyncMessage).toContain('submitted to VTOP');
+      expect(submitSpy).toHaveBeenCalledTimes(1);
+
+      // Step 4: Clear saved VTOP credentials
+      const delRes = await app.inject({
+        method: 'DELETE',
+        url: '/api/v1/integration/vtop/credentials',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(delRes.statusCode).toBe(200);
+      expect(delRes.json()).toEqual({ cleared: true });
+    } finally {
+      setVtopLiveAdapterForTest(null);
     }
   });
 });

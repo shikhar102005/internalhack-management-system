@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { Bell, BookOpen, CalendarDays, Car, Compass, LayoutGrid, LogOut, MapPin, Menu, PackageSearch, PanelLeftClose, UtensilsCrossed, WashingMachine } from 'lucide-react';
+import { BedDouble, Bell, BookOpen, CalendarDays, Car, Compass, LayoutGrid, LogOut, MapPin, Menu, PackageSearch, PanelLeftClose, UserCheck, UtensilsCrossed, WashingMachine } from 'lucide-react';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
 import { getStoredSession, saveStoredSession } from '../lib/api.ts';
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
@@ -9,7 +9,8 @@ import './dashboard.css';
 
 const navIcons = {
   navigation: Compass, overview: LayoutGrid, dining: UtensilsCrossed, academics: BookOpen,
-  utilities: PackageSearch, transport: Car, events: CalendarDays, services: WashingMachine, notifications: Bell,
+  utilities: PackageSearch, transport: Car, events: CalendarDays, services: WashingMachine,
+  hostel: BedDouble, notifications: Bell,
 };
 
 interface DashboardLayoutProps {
@@ -132,7 +133,7 @@ export function DashboardLayout({ children, fullBleed = false }: DashboardLayout
                 <span className="dash-account" title={session.user.fullName}>{session.user.fullName}</span>
                 <button type="button" className="dash-icon-button" aria-label="Sign out" onClick={() => saveStoredSession(null)}><LogOut aria-hidden="true" /></button>
               </>
-            ) : <Link to="/dashboard/notifications" onClick={followMenuLink}><Bell aria-hidden="true" /> Sign in for personal actions</Link>}
+            ) : <Link to="/login" onClick={followMenuLink}><UserCheck aria-hidden="true" /> Sign in</Link>}
           </div>}
         </aside>
       </div>

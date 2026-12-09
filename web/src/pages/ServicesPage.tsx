@@ -46,7 +46,7 @@ export function ServicesPage() {
               </div>
               <p className="dash-meta">{room.blockCode} · {room.status.toLowerCase()} · {room.source.toLowerCase()} updates</p>
               {session ? <button className="dash-button" type="button" disabled={Boolean(pending)} onClick={() => void subscribe(room.id)}>Notify me</button> :
-                <Link className="dash-link" to="/dashboard/notifications">Sign in for alerts</Link>}
+                <Link className="dash-link" to="/login">Sign in for alerts</Link>}
             </article>
           )} /> : <>
           <div className="dash-row">

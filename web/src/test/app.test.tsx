@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App.tsx';
@@ -107,12 +108,16 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
 
     const frame = await screen.findByTitle('VIT Map - Vellore campus');
     expect(frame).toHaveAttribute('src', '/campus-map/index.html');
+    expect(screen.queryByRole('link', { name: /open in new tab/i })).not.toBeInTheDocument();
 
-    const newTab = screen.getByRole('link', { name: /open in new tab/i });
-    expect(newTab).toHaveAttribute('href', '/campus-map/index.html');
+    const sidebarLinks = screen.getAllByRole('link').map((l) => l.textContent?.trim());
+    const overviewIdx = sidebarLinks.findIndex((t) => t === 'Overview');
+    const navIdx = sidebarLinks.findIndex((t) => t === 'Navigation');
+    expect(overviewIdx).toBeGreaterThan(-1);
+    expect(navIdx).toBe(overviewIdx + 1);
   });
 
-  it('keeps Indoor A* Assist closed by default and loads buildings on demand', async () => {
+  it('keeps Navigation top bar clean without Indoor A* Assist or extra action buttons', async () => {
     render(
       <MemoryRouter initialEntries={['/dashboard/navigation']}>
         <AppRoutes />
@@ -120,13 +125,8 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     );
 
     expect(screen.queryByRole('heading', { name: /indoor floor a\* assist/i })).not.toBeInTheDocument();
-
-    const assistBtn = screen.getByRole('button', { name: /indoor a\* assist/i });
-    fireEvent.click(assistBtn);
-
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /indoor floor a\* assist/i })).toBeInTheDocument();
-    });
+    expect(screen.queryByRole('button', { name: /indoor a\* assist/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /open in new tab/i })).not.toBeInTheDocument();
   });
 
   it('slides the campus map sidebar closed and restores keyboard focus when it reopens', async () => {
@@ -153,26 +153,142 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(screen.getByTitle('VIT Map - Vellore campus')).toBe(frame);
   });
 
-  it('shows Continue with Google button and enforces VIT domain check on auth screen when enabled', async () => {
+  it('redirects unauthenticated Alerts & Account visits directly to /login and shows Sign in button in sidebar', async () => {
     render(
       <MemoryRouter initialEntries={['/dashboard/notifications']}>
         <AppRoutes />
       </MemoryRouter>
     );
 
-    expect(await screen.findByText(/vit domain restriction active/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /continue with google/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/vit email/i), {
-      target: { value: 'student@gmail.com' },
-    });
-    fireEvent.change(screen.getByLabelText(/password/i), {
-      target: { value: 'password123' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /sign in via supabase auth/i }));
+    render(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    expect(await screen.findByRole('link', { name: /^sign in$/i })).toHaveAttribute('href', '/login');
+  });
+
+  it('includes a Hostel button in the dashboard that opens Hostel Cleaning & Maintenance', async () => {
+    render(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    const hostelBtn = await screen.findByRole('link', { name: /hostel desk/i });
+    fireEvent.click(hostelBtn);
 
     expect(
-      await screen.findByText(/only vit accounts \(@vitstudent\.ac\.in, @vit\.ac\.in\)/i)
+      await screen.findByRole('heading', { name: /hostel cleaning & maintenance/i })
     ).toBeInTheDocument();
+  });
+
+  it('hides sidebar Sign in button and shows VTOP Credential Vault on Alerts & Account when logged in', async () => {
+    localStorage.setItem(
+      'vit_campus_session',
+      JSON.stringify({
+        accessToken: 'tok',
+        refreshToken: 'ref',
+        user: {
+          id: 'u1',
+          vitEmail: 'aarav@vitstudent.ac.in',
+          fullName: 'Aarav Sharma',
+          role: 'STUDENT',
+          regNo: '23BCE1042',
+        },
+      })
+    );
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy.mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const okJson = (data: unknown) =>
+        new Response(JSON.stringify(data), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (url.includes('/api/v1/integration/vtop/status')) {
+        return okJson({
+          connected: false,
+          savedCredentials: false,
+          vtopUsername: null,
+          portal: 'VTOP',
+          lastSyncedAt: null,
+        });
+      }
+      if (url.includes('/api/v1/notifications')) {
+        return okJson({ notifications: [] });
+      }
+      return okJson({});
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/notifications']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: /vtop live portal connector/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText(/permanently save vtop credentials/i)
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^sign in$/i })).not.toBeInTheDocument();
+
+    localStorage.removeItem('vit_campus_session');
+  });
+
+  it('completes OAuth #access_token sign-in cleanly even under React StrictMode', async () => {
+    window.history.replaceState(null, '', '/dashboard/notifications#access_token=oauth-jwt&refresh_token=ref1');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy.mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const okJson = (data: unknown) =>
+        new Response(JSON.stringify(data), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (url.includes('/api/v1/auth/session')) {
+        return okJson({
+          user: {
+            id: 'u1',
+            vitEmail: 'shikhar@vitstudent.ac.in',
+            fullName: 'Shikhar Pandey',
+            role: 'STUDENT',
+            regNo: '23BCE1042',
+          },
+          session: { accessToken: 'oauth-jwt', refreshToken: 'ref1' },
+        });
+      }
+      if (url.includes('/api/v1/integration/vtop/status')) {
+        return okJson({
+          connected: false,
+          savedCredentials: false,
+          vtopUsername: null,
+          portal: 'VTOP',
+          lastSyncedAt: null,
+        });
+      }
+      if (url.includes('/api/v1/notifications')) {
+        return okJson({ notifications: [] });
+      }
+      return okJson({});
+    });
+
+    render(
+      <StrictMode>
+        <MemoryRouter initialEntries={['/dashboard/notifications']}>
+          <AppRoutes />
+        </MemoryRouter>
+      </StrictMode>
+    );
+
+    expect(await screen.findByText(/signed in with google as shikhar pandey/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /vtop live portal connector/i })).toBeInTheDocument();
+    localStorage.removeItem('vit_campus_session');
+    window.history.replaceState(null, '', '/');
   });
 });

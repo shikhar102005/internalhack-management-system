@@ -5,6 +5,7 @@ import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createOptionalAuth, createRequireAuth, requireRole } from '../../plugins/auth.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
+import { registerOnExternalVtopEvent } from '../integration/vtop-live.service.js';
 
 /**
  * Registers Module 6 (Events, Clubs & Student Meetups) routes.
@@ -179,6 +180,15 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
       const userId = request.currentUser!.id;
       const eventId = request.params.id;
 
+      const targetEvent = await prisma.campusEvent.findUnique({ where: { id: eventId } });
+      if (!targetEvent) throw Errors.notFound('Campus event');
+
+      let vtopSyncMessage: string | undefined;
+      if (targetEvent.externalSource === 'VTOP' || targetEvent.externalSource === 'VIT_EVENTS') {
+        const vtopRes = await registerOnExternalVtopEvent(request.currentUser!, targetEvent);
+        vtopSyncMessage = vtopRes.message;
+      }
+
       const registration = await prisma.$transaction(async (tx) => {
         // Serialize seat changes for the same event before reading its registrations.
         await tx.$queryRaw`SELECT id FROM campus_events WHERE id = ${eventId}::uuid FOR UPDATE`;
@@ -219,17 +229,19 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
           module: 'EVENTS',
           eventType: 'EVENT_REGISTERED',
           title: `Seat confirmed: ${title}`,
-          body: `You are registered for ${title} at ${venue}.`,
+          body: vtopSyncMessage
+            ? `You are registered for ${title} at ${venue}. (${vtopSyncMessage})`
+            : `You are registered for ${title} at ${venue}.`,
           requirementHint: {
             matchesRequirement: true,
             requirementReason: 'Confirmation for an event you registered for',
           },
-          payload: { eventId },
+          payload: { eventId, vtopSynced: Boolean(vtopSyncMessage) },
         }).catch((error: unknown) => request.log.error({ err: error, eventId }, 'Could not send seat confirmation'));
       }
 
       reply.code(201);
-      return { registration: registration.registration };
+      return { registration: registration.registration, vtopSyncMessage };
     },
   });
 

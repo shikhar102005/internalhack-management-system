@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CheckCircle2, KeyRound, Lock, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import {
   apiRequest,
@@ -300,6 +301,15 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
           </div>
         </form>
       )}
+
+      <div className="dash-row">
+        <Link className="dash-button" to="/dashboard/academics?view=timetable">
+          Open my VTOP timetable
+        </Link>
+        <Link className="dash-button" to="/dashboard/events?view=vtop">
+          Open private VTOP events
+        </Link>
+      </div>
     </section>
   );
 }

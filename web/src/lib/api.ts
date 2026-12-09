@@ -152,10 +152,10 @@ export async function apiRequest<T>(
   if (!res.ok) {
     const errObj = parsed.error as { message?: string } | undefined;
     const message = errObj?.message ?? `Request failed (${res.status})`;
-    if (res.status === 401 && token && !path.includes('/integration/vtop')) {
+    if (res.status === 401 && token && !path.includes('/integration/vtop') && !path.startsWith('/__vitsy/')) {
       saveStoredSession(null);
     }
-    throw new Error(message);
+    throw new ApiRequestError(res.status, message);
   }
 
   return parsed as T;

@@ -316,7 +316,7 @@ export function DiningPage() {
             )}
 
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-white">Which paid mess do you want?</p>
+              <p className="text-xs font-semibold">Which paid mess do you want?</p>
               <div className="dash-row" role="group" aria-label="Filter credits by paid mess" style={{ flexWrap: 'wrap' }}>
                 <button
                   type="button"
@@ -342,7 +342,7 @@ export function DiningPage() {
               <div className="dash-card">
                 <div className="dash-row dash-between">
                   <div>
-                    <p className="font-semibold text-white">
+                    <p className="font-semibold">
                       Connect with {connectedTx.seller.fullName} ({connectedTx.mess.name})
                     </p>
                     <p className="dash-meta">

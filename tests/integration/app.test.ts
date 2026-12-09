@@ -38,10 +38,31 @@ const mockPrisma = {
   },
   mess: {
     findUnique: vi.fn(),
+    findMany: vi.fn(),
+  },
+  messQueueSnapshot: {
+    findMany: vi.fn(async () => []),
+  },
+  messReview: {
+    aggregate: vi.fn(async () => ({ _avg: { rating: null }, _count: { rating: 0 } })),
   },
   messCreditListing: {
     create: vi.fn(),
     findUnique: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  messCreditBalance: {
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+    upsert: vi.fn(),
+    update: vi.fn(),
+  },
+  messCreditTransaction: {
+    create: vi.fn(),
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+    update: vi.fn(),
   },
   messCreditWatch: {
     findMany: vi.fn(),
@@ -777,5 +798,176 @@ describe('Fastify App Integration & Contracts', () => {
       env.SUPABASE_ANON_KEY = prevAnon;
       env.SUPABASE_URL = prevUrl;
     }
+  });
+
+  it('lists VIT Vellore campus restaurants via GET /api/v1/dining/restaurants', async () => {
+    mockPrisma.mess.findMany.mockResolvedValueOnce([
+      {
+        id: MESS_ID,
+        code: 'DARLING-FC',
+        name: 'Darling Food Court (FC)',
+        block: 'Near TT / SJT',
+        type: 'FOOD_PARK',
+        timings: { lunch: '11:30 - 16:00' },
+        createdAt: new Date(),
+      },
+    ]);
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/dining/restaurants' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.restaurants).toHaveLength(1);
+    expect(body.restaurants[0].code).toBe('DARLING-FC');
+    expect(body.restaurants[0].queue.crowdLevel).toBe('LOW');
+  });
+
+  it('tracks remaining mess credits for L-PAID, K-PAID, F-PAID, and T-PAID messes', async () => {
+    mockPrisma.mess.findMany.mockResolvedValueOnce([
+      { id: '11111111-0000-4000-8000-000000000001', code: 'F-PAID', name: 'F-Block Paid Mess', block: 'LH-F Block', type: 'PAID' },
+      { id: '11111111-0000-4000-8000-000000000002', code: 'K-PAID', name: 'K-Block Paid Mess', block: 'MH-K Block', type: 'PAID' },
+      { id: '11111111-0000-4000-8000-000000000003', code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block', type: 'PAID' },
+      { id: '11111111-0000-4000-8000-000000000004', code: 'T-PAID', name: 'T-Block Paid Mess', block: 'MH-T Block', type: 'PAID' },
+    ]);
+    mockPrisma.messCreditBalance.findMany.mockResolvedValueOnce([
+      {
+        messId: '11111111-0000-4000-8000-000000000003',
+        remainingCredits: 18,
+        updatedAt: new Date(),
+        mess: { id: '11111111-0000-4000-8000-000000000003', code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block', type: 'PAID' },
+      },
+    ]);
+
+    const getRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dining/mess-credits/balances',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(getRes.statusCode).toBe(200);
+    const balances = getRes.json().balances as Array<{ messCode: string; remainingCredits: number }>;
+    expect(balances.map((b) => b.messCode)).toEqual(['F-PAID', 'K-PAID', 'L-PAID', 'T-PAID']);
+    expect(balances.find((b) => b.messCode === 'L-PAID')?.remainingCredits).toBe(18);
+    expect(balances.find((b) => b.messCode === 'K-PAID')?.remainingCredits).toBe(0);
+
+    mockPrisma.mess.findUnique.mockResolvedValueOnce({
+      id: '11111111-0000-4000-8000-000000000002',
+      code: 'K-PAID',
+      name: 'K-Block Paid Mess',
+      block: 'MH-K Block',
+      type: 'PAID',
+    });
+    mockPrisma.messCreditBalance.upsert.mockResolvedValueOnce({
+      messId: '11111111-0000-4000-8000-000000000002',
+      remainingCredits: 14,
+      updatedAt: new Date(),
+      mess: { id: '11111111-0000-4000-8000-000000000002', code: 'K-PAID', name: 'K-Block Paid Mess', block: 'MH-K Block', type: 'PAID' },
+    });
+
+    const putRes = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/dining/mess-credits/balances',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: { messCode: 'K-PAID', remainingCredits: 14 },
+    });
+    expect(putRes.statusCode).toBe(200);
+    expect(putRes.json().balance.messCode).toBe('K-PAID');
+    expect(putRes.json().balance.remainingCredits).toBe(14);
+  });
+
+  it('supports buying, completing, and listing mess credit transactions', async () => {
+    const TX_ID = '66666666-6666-4666-8666-666666666666';
+    mockPrisma.messCreditListing.findUnique.mockResolvedValueOnce({
+      id: LISTING_ID,
+      sellerId: PEER_USER_ID,
+      messId: MESS_ID,
+      mealType: 'DINNER',
+      creditsCount: 2,
+      askingPriceInr: 150,
+      status: 'OPEN',
+      mess: { id: MESS_ID, code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+    });
+    mockPrisma.messCreditListing.updateMany.mockResolvedValueOnce({ count: 1 });
+    mockPrisma.messCreditTransaction.create.mockResolvedValueOnce({
+      id: TX_ID,
+      listingId: LISTING_ID,
+      sellerId: PEER_USER_ID,
+      buyerId: TEST_USER_ID,
+      messId: MESS_ID,
+      mealType: 'DINNER',
+      creditsCount: 2,
+      amountInr: 150,
+      status: 'PENDING',
+      mess: { id: MESS_ID, code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+      seller: { id: PEER_USER_ID, fullName: 'Diya Menon', regNo: '23BCE1189' },
+      buyer: { id: TEST_USER_ID, fullName: 'Aarav Sharma', regNo: '23BCE1042' },
+    });
+
+    const buyRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dining/mess-credits/listings/${LISTING_ID}/buy`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(buyRes.statusCode).toBe(201);
+    expect(buyRes.json().transaction.status).toBe('PENDING');
+
+    mockPrisma.messCreditTransaction.findUnique.mockResolvedValueOnce({
+      id: TX_ID,
+      listingId: LISTING_ID,
+      sellerId: PEER_USER_ID,
+      buyerId: TEST_USER_ID,
+      messId: MESS_ID,
+      mealType: 'DINNER',
+      creditsCount: 2,
+      amountInr: 150,
+      status: 'PENDING',
+      mess: { id: MESS_ID, code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+    });
+    mockPrisma.messCreditBalance.findUnique.mockResolvedValueOnce({
+      id: 'bal-seller',
+      userId: PEER_USER_ID,
+      messId: MESS_ID,
+      remainingCredits: 10,
+    });
+    mockPrisma.messCreditTransaction.update.mockResolvedValueOnce({
+      id: TX_ID,
+      listingId: LISTING_ID,
+      sellerId: PEER_USER_ID,
+      buyerId: TEST_USER_ID,
+      messId: MESS_ID,
+      mealType: 'DINNER',
+      creditsCount: 2,
+      amountInr: 150,
+      status: 'COMPLETED',
+      transferredAt: new Date(),
+      mess: { id: MESS_ID, code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+      seller: { id: PEER_USER_ID, fullName: 'Diya Menon', regNo: '23BCE1189' },
+      buyer: { id: TEST_USER_ID, fullName: 'Aarav Sharma', regNo: '23BCE1042' },
+    });
+
+    const completeRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dining/mess-credits/transactions/${TX_ID}/complete`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(completeRes.statusCode).toBe(200);
+    expect(completeRes.json().transaction.status).toBe('COMPLETED');
+    expect(mockPrisma.messCreditBalance.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { remainingCredits: 8 } })
+    );
+    expect(mockPrisma.messCreditBalance.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: { remainingCredits: { increment: 2 } },
+      })
+    );
+
+    mockPrisma.messCreditTransaction.findMany.mockResolvedValueOnce([
+      { id: TX_ID, status: 'COMPLETED', amountInr: 150, creditsCount: 2 },
+    ]);
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dining/mess-credits/transactions',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().transactions).toHaveLength(1);
   });
 });

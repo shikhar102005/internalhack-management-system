@@ -9,6 +9,8 @@ import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 
+export const PAID_MESS_CODES = ['L-PAID', 'K-PAID', 'F-PAID', 'T-PAID'] as const;
+
 /**
  * Computes rolling weighted queue estimation from recent snapshots (last 90 minutes).
  * Staff reports receive 2x weight compared to student crowd-sourced reports.
@@ -74,6 +76,15 @@ export async function createMessCreditListing(params: {
   const prisma = getPrisma();
   const mess = await prisma.mess.findUnique({ where: { id: params.messId } });
   if (!mess) throw Errors.notFound('Mess');
+
+  const sellerBalance = await prisma.messCreditBalance.findUnique({
+    where: { userId_messId: { userId: params.sellerId, messId: params.messId } },
+  });
+  if (sellerBalance && sellerBalance.remainingCredits < params.creditsCount) {
+    throw Errors.conflict(
+      `Insufficient remaining credits for ${mess.name} (${sellerBalance.remainingCredits} left).`
+    );
+  }
 
   const listing = await prisma.messCreditListing.create({
     data: {
@@ -234,4 +245,317 @@ export async function updateMessCreditStatus(params: {
 
 export function resolveQueueSource(role: UserRole): DataSource {
   return role === 'STAFF' || role === 'ADMIN' ? 'STAFF' : 'STUDENT';
+}
+
+/**
+ * Returns the student's remaining mess credit balances across paid messes (L-paid, K-paid, F-paid, T-paid)
+ * and any other messes where they hold a tracked balance.
+ */
+export async function getMessCreditBalances(userId: string) {
+  const prisma = getPrisma();
+  const [paidMesses, balances] = await Promise.all([
+    prisma.mess.findMany({
+      where: { type: 'PAID' },
+      orderBy: { code: 'asc' },
+    }),
+    prisma.messCreditBalance.findMany({
+      where: { userId },
+      include: { mess: { select: { id: true, code: true, name: true, block: true, type: true } } },
+    }),
+  ]);
+
+  const byMessId = new Map(balances.map((b) => [b.messId, b]));
+  const result = paidMesses.map((mess) => {
+    const existing = byMessId.get(mess.id);
+    return {
+      messId: mess.id,
+      messCode: mess.code,
+      messName: mess.name,
+      block: mess.block,
+      type: mess.type,
+      remainingCredits: existing?.remainingCredits ?? 0,
+      updatedAt: existing?.updatedAt ?? null,
+    };
+  });
+
+  const paidIds = new Set(paidMesses.map((m) => m.id));
+  for (const extra of balances) {
+    if (!paidIds.has(extra.messId)) {
+      result.push({
+        messId: extra.messId,
+        messCode: extra.mess.code,
+        messName: extra.mess.name,
+        block: extra.mess.block,
+        type: extra.mess.type,
+        remainingCredits: extra.remainingCredits,
+        updatedAt: extra.updatedAt,
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Sets or updates the student's remaining mess credit balance for a specific mess (by messId or messCode).
+ */
+export async function upsertMessCreditBalance(params: {
+  userId: string;
+  messId?: string;
+  messCode?: string;
+  remainingCredits: number;
+}) {
+  const prisma = getPrisma();
+  const mess = params.messId
+    ? await prisma.mess.findUnique({ where: { id: params.messId } })
+    : params.messCode
+      ? await prisma.mess.findUnique({ where: { code: params.messCode.toUpperCase() } })
+      : null;
+
+  if (!mess) throw Errors.notFound('Mess');
+
+  const balance = await prisma.messCreditBalance.upsert({
+    where: { userId_messId: { userId: params.userId, messId: mess.id } },
+    update: { remainingCredits: params.remainingCredits },
+    create: {
+      userId: params.userId,
+      messId: mess.id,
+      remainingCredits: params.remainingCredits,
+    },
+    include: { mess: { select: { id: true, code: true, name: true, block: true, type: true } } },
+  });
+
+  return {
+    messId: balance.messId,
+    messCode: balance.mess.code,
+    messName: balance.mess.name,
+    block: balance.mess.block,
+    type: balance.mess.type,
+    remainingCredits: balance.remainingCredits,
+    updatedAt: balance.updatedAt,
+  };
+}
+
+/**
+ * Initiates a mess credit purchase: atomically reserves an OPEN listing and creates a PENDING transaction.
+ */
+export async function buyMessCreditListing(params: {
+  listingId: string;
+  buyerId: string;
+  buyerName: string;
+}) {
+  const prisma = getPrisma();
+  const result = await prisma.$transaction(async (tx) => {
+    const listing = await tx.messCreditListing.findUnique({
+      where: { id: params.listingId },
+      include: { mess: true },
+    });
+    if (!listing) throw Errors.notFound('Mess credit listing');
+    if (listing.status !== 'OPEN') {
+      throw Errors.conflict(`Listing is ${listing.status} and cannot be purchased.`);
+    }
+    if (listing.sellerId === params.buyerId) {
+      throw Errors.badRequest('You cannot purchase your own mess credit listing.');
+    }
+
+    const reserved = await tx.messCreditListing.updateMany({
+      where: { id: listing.id, status: 'OPEN' },
+      data: { status: 'RESERVED' },
+    });
+    if (reserved.count === 0) {
+      throw Errors.conflict('Listing was already reserved by another student.');
+    }
+
+    const transaction = await tx.messCreditTransaction.create({
+      data: {
+        listingId: listing.id,
+        sellerId: listing.sellerId,
+        buyerId: params.buyerId,
+        messId: listing.messId,
+        mealType: listing.mealType,
+        creditsCount: listing.creditsCount,
+        amountInr: listing.askingPriceInr,
+        status: 'PENDING',
+      },
+      include: {
+        mess: { select: { id: true, code: true, name: true, block: true } },
+        seller: { select: { id: true, fullName: true, regNo: true } },
+        buyer: { select: { id: true, fullName: true, regNo: true } },
+      },
+    });
+
+    return { listing, transaction };
+  });
+
+  await dispatchNotification({
+    userId: result.listing.sellerId,
+    module: 'DINING',
+    eventType: 'MESS_CREDIT_PURCHASE_REQUEST',
+    title: `Purchase request for ${result.listing.mess.name} credit`,
+    body: `${params.buyerName} reserved ${result.listing.creditsCount} ${result.listing.mealType} credit(s) for ₹${result.listing.askingPriceInr}. Confirm transfer once handed over.`,
+    requirementHint: {
+      matchesRequirement: true,
+      requirementReason: 'Active Mess Credit purchase request',
+    },
+    payload: {
+      listingId: result.listing.id,
+      transactionId: result.transaction.id,
+    },
+  });
+
+  return result.transaction;
+}
+
+/**
+ * Completes a PENDING mess credit transaction, transfers credit balances, and marks listing COMPLETED.
+ */
+export async function completeMessCreditTransaction(params: {
+  transactionId: string;
+  userId: string;
+}) {
+  const prisma = getPrisma();
+  const updated = await prisma.$transaction(async (tx) => {
+    const existing = await tx.messCreditTransaction.findUnique({
+      where: { id: params.transactionId },
+      include: { mess: true },
+    });
+    if (!existing) throw Errors.notFound('Mess credit transaction');
+    if (existing.sellerId !== params.userId && existing.buyerId !== params.userId) {
+      throw Errors.forbidden('Only the buyer or seller can complete this transaction.');
+    }
+    if (existing.status !== 'PENDING') {
+      throw Errors.conflict(`Transaction is already ${existing.status}.`);
+    }
+
+    const sellerBalance = await tx.messCreditBalance.findUnique({
+      where: { userId_messId: { userId: existing.sellerId, messId: existing.messId } },
+    });
+    if (sellerBalance) {
+      if (sellerBalance.remainingCredits < existing.creditsCount) {
+        throw Errors.conflict('Seller no longer has enough remaining credits to complete transfer.');
+      }
+      await tx.messCreditBalance.update({
+        where: { id: sellerBalance.id },
+        data: { remainingCredits: sellerBalance.remainingCredits - existing.creditsCount },
+      });
+    }
+
+    await tx.messCreditBalance.upsert({
+      where: { userId_messId: { userId: existing.buyerId, messId: existing.messId } },
+      update: { remainingCredits: { increment: existing.creditsCount } },
+      create: {
+        userId: existing.buyerId,
+        messId: existing.messId,
+        remainingCredits: existing.creditsCount,
+      },
+    });
+
+    await tx.messCreditListing.update({
+      where: { id: existing.listingId },
+      data: { status: 'COMPLETED' },
+    });
+
+    return tx.messCreditTransaction.update({
+      where: { id: existing.id },
+      data: { status: 'COMPLETED', transferredAt: new Date() },
+      include: {
+        mess: { select: { id: true, code: true, name: true, block: true } },
+        seller: { select: { id: true, fullName: true, regNo: true } },
+        buyer: { select: { id: true, fullName: true, regNo: true } },
+      },
+    });
+  });
+
+  await Promise.all(
+    [updated.sellerId, updated.buyerId].map((recipientId) =>
+      dispatchNotification({
+        userId: recipientId,
+        module: 'DINING',
+        eventType: 'MESS_CREDIT_TRANSFERRED',
+        title: `Mess credit transfer completed (${updated.mess.name})`,
+        body: `${updated.creditsCount} ${updated.mealType} credit(s) transferred for ₹${updated.amountInr}.`,
+        requirementHint: {
+          matchesRequirement: true,
+          requirementReason: 'Completed Mess Credit transfer',
+        },
+        payload: { transactionId: updated.id, listingId: updated.listingId },
+      })
+    )
+  );
+
+  return updated;
+}
+
+/**
+ * Cancels a PENDING mess credit transaction and reopens the listing to OPEN.
+ */
+export async function cancelMessCreditTransaction(params: {
+  transactionId: string;
+  userId: string;
+}) {
+  const prisma = getPrisma();
+  const updated = await prisma.$transaction(async (tx) => {
+    const existing = await tx.messCreditTransaction.findUnique({
+      where: { id: params.transactionId },
+      include: { mess: true },
+    });
+    if (!existing) throw Errors.notFound('Mess credit transaction');
+    if (existing.sellerId !== params.userId && existing.buyerId !== params.userId) {
+      throw Errors.forbidden('Only the buyer or seller can cancel this transaction.');
+    }
+    if (existing.status !== 'PENDING') {
+      throw Errors.conflict(`Only PENDING transactions can be cancelled (current: ${existing.status}).`);
+    }
+
+    await tx.messCreditListing.update({
+      where: { id: existing.listingId },
+      data: { status: 'OPEN' },
+    });
+
+    return tx.messCreditTransaction.update({
+      where: { id: existing.id },
+      data: { status: 'CANCELLED' },
+      include: {
+        mess: { select: { id: true, code: true, name: true, block: true } },
+        seller: { select: { id: true, fullName: true, regNo: true } },
+        buyer: { select: { id: true, fullName: true, regNo: true } },
+      },
+    });
+  });
+
+  const counterpartyId = updated.sellerId === params.userId ? updated.buyerId : updated.sellerId;
+  await dispatchNotification({
+    userId: counterpartyId,
+    module: 'DINING',
+    eventType: 'MESS_CREDIT_TRANSACTION_CANCELLED',
+    title: `Mess credit transaction cancelled (${updated.mess.name})`,
+    body: `The ${updated.mealType} credit transaction was cancelled and the listing is open again.`,
+    requirementHint: {
+      matchesRequirement: true,
+      requirementReason: 'Cancelled Mess Credit transaction',
+    },
+    payload: { transactionId: updated.id, listingId: updated.listingId },
+  });
+
+  return updated;
+}
+
+/**
+ * Lists mess credit transaction history for a student (both purchases and sales).
+ */
+export async function listMessCreditTransactions(userId: string) {
+  const prisma = getPrisma();
+  return prisma.messCreditTransaction.findMany({
+    where: {
+      OR: [{ sellerId: userId }, { buyerId: userId }],
+    },
+    include: {
+      mess: { select: { id: true, code: true, name: true, block: true } },
+      seller: { select: { id: true, fullName: true, regNo: true } },
+      buyer: { select: { id: true, fullName: true, regNo: true } },
+      listing: { select: { id: true, validDate: true, status: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+  });
 }

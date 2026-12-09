@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Accessibility,
   Compass,
@@ -28,6 +29,7 @@ interface CampusMapEmbedProps {
  * paired with an optional collapsible Indoor A* Assist drawer backed by Fastify APIs.
  */
 export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: CampusMapEmbedProps) {
+  const [searchParams] = useSearchParams();
   const [mapUrl, setMapUrl] = useState<string>(CAMPUS_MAP_URL);
   const [iframeKey, setIframeKey] = useState<number>(0);
   const [loaded, setLoaded] = useState<boolean>(false);
@@ -134,6 +136,20 @@ export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: Ca
     }
   }
 
+  const poiParam = searchParams.get('poi');
+  const qParam = searchParams.get('q');
+  const routeParam = searchParams.get('route');
+
+  const effectiveMapUrl = (() => {
+    const query = new URLSearchParams();
+    if (poiParam) query.set('id', poiParam);
+    if (qParam) query.set('q', qParam);
+    if (routeParam) query.set('route', routeParam);
+    const qs = query.toString();
+    if (!qs) return mapUrl;
+    return `${mapUrl}${mapUrl.includes('?') ? '&' : '?'}${qs}`;
+  })();
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#1a1714]">
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#3d342b] bg-[#1a1714] px-3">
@@ -214,8 +230,8 @@ export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: Ca
         )}
 
         <iframe
-          key={iframeKey}
-          src={mapUrl}
+          key={`${iframeKey}-${effectiveMapUrl}`}
+          src={effectiveMapUrl}
           title="VIT Map - Vellore campus"
           allow="geolocation; fullscreen; clipboard-write"
           loading="eager"

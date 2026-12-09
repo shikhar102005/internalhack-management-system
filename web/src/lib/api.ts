@@ -138,6 +138,7 @@ export interface MessRecord {
   block: string;
   type: string;
   timings: Record<string, string>;
+  mapPoiId?: string;
   queue: {
     estimatedWaitMinutes: number;
     crowdLevel: 'LOW' | 'MEDIUM' | 'HIGH';
@@ -147,6 +148,14 @@ export interface MessRecord {
     average: number | null;
     reviewCount: number;
   };
+}
+
+export interface MessMenuRecord {
+  id: string;
+  messId: string;
+  dayOfWeek: number;
+  mealType: 'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'DINNER';
+  items: string[];
 }
 
 export interface MessCreditListingRecord {

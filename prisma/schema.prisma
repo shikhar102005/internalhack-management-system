@@ -47,7 +47,15 @@ enum MessType {
   VEG
   NON_VEG
   SPECIAL
+  PAID
   FOOD_PARK
+  RESTAURANT
+}
+
+enum MessCreditTransactionStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
 }
 
 enum MealType {
@@ -186,6 +194,9 @@ model UserProfile {
   messCreditListings      MessCreditListing[]
   messCreditInquiries     MessCreditInquiry[]
   messCreditWatches       MessCreditWatch[]
+  messCreditBalances      MessCreditBalance[]
+  messCreditSales         MessCreditTransaction[]  @relation("MessCreditSeller")
+  messCreditPurchases     MessCreditTransaction[]  @relation("MessCreditBuyer")
   lostFoundItems          LostFoundItem[]
   marketplaceItems        MarketplaceItem[]
   collaboratorPosts       CollaboratorPost[]
@@ -339,11 +350,13 @@ model Mess {
   timings   Json     @default("{}")
   createdAt DateTime @default(now()) @map("created_at")
 
-  menus          MessMenu[]
-  reviews        MessReview[]
-  queueSnapshots MessQueueSnapshot[]
-  creditListings MessCreditListing[]
-  creditWatches  MessCreditWatch[]
+  menus              MessMenu[]
+  reviews            MessReview[]
+  queueSnapshots     MessQueueSnapshot[]
+  creditListings     MessCreditListing[]
+  creditWatches      MessCreditWatch[]
+  creditBalances     MessCreditBalance[]
+  creditTransactions MessCreditTransaction[]
 
   @@map("messes")
 }
@@ -407,9 +420,10 @@ model MessCreditListing {
   createdAt     DateTime                @default(now()) @map("created_at")
   updatedAt     DateTime                @updatedAt @map("updated_at")
 
-  seller    UserProfile         @relation(fields: [sellerId], references: [id], onDelete: Cascade)
-  mess      Mess                @relation(fields: [messId], references: [id], onDelete: Cascade)
-  inquiries MessCreditInquiry[]
+  seller       UserProfile             @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  mess         Mess                    @relation(fields: [messId], references: [id], onDelete: Cascade)
+  inquiries    MessCreditInquiry[]
+  transactions MessCreditTransaction[]
 
   @@index([status, validDate])
   @@index([messId, status])
@@ -443,6 +457,46 @@ model MessCreditWatch {
 
   @@index([userId, isActive])
   @@map("mess_credit_watches")
+}
+
+model MessCreditBalance {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  messId           String   @map("mess_id") @db.Uuid
+  remainingCredits Int      @default(0) @map("remaining_credits")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mess Mess        @relation(fields: [messId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, messId])
+  @@index([userId])
+  @@map("mess_credit_balances")
+}
+
+model MessCreditTransaction {
+  id            String                      @id @default(uuid()) @db.Uuid
+  listingId     String                      @map("listing_id") @db.Uuid
+  sellerId      String                      @map("seller_id") @db.Uuid
+  buyerId       String                      @map("buyer_id") @db.Uuid
+  messId        String                      @map("mess_id") @db.Uuid
+  mealType      MealType                    @map("meal_type")
+  creditsCount  Int                         @map("credits_count")
+  amountInr     Int                         @map("amount_inr")
+  status        MessCreditTransactionStatus @default(PENDING)
+  transferredAt DateTime?                   @map("transferred_at")
+  createdAt     DateTime                    @default(now()) @map("created_at")
+  updatedAt     DateTime                    @updatedAt @map("updated_at")
+
+  listing MessCreditListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  seller  UserProfile       @relation("MessCreditSeller", fields: [sellerId], references: [id], onDelete: Cascade)
+  buyer   UserProfile       @relation("MessCreditBuyer", fields: [buyerId], references: [id], onDelete: Cascade)
+  mess    Mess              @relation(fields: [messId], references: [id], onDelete: Cascade)
+
+  @@index([sellerId, createdAt(sort: Desc)])
+  @@index([buyerId, createdAt(sort: Desc)])
+  @@index([listingId])
+  @@map("mess_credit_transactions")
 }
 
 // ============================================================================

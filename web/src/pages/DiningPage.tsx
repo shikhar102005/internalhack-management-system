@@ -588,15 +588,16 @@ export function DiningPage() {
           onClick={() => setSelectedMess(null)}
         >
           <div
-            className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-[#3d342b] bg-[#241f1a] shadow-2xl"
+            className="dash-card flex max-h-[85vh] w-full max-w-xl flex-col gap-3 overflow-hidden"
+            style={{ background: '#7ce8a0', padding: '18px' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[#3d342b] px-5 py-4">
+            <div className="dash-card dash-row dash-between" style={{ padding: '14px 16px' }}>
               <div>
-                <h2 id="mess-menu-title" className="text-lg font-bold text-[#f3ece3]">
+                <h2 id="mess-menu-title" className="text-lg font-bold">
                   {selectedMess.name}
                 </h2>
-                <p className="mt-0.5 text-xs text-[#a69888]">
+                <p className="dash-meta">
                   {selectedMess.block} · {selectedMess.type} · ~{selectedMess.queue.estimatedWaitMinutes}m wait
                 </p>
               </div>
@@ -604,13 +605,14 @@ export function DiningPage() {
                 type="button"
                 onClick={() => setSelectedMess(null)}
                 aria-label="Close menu"
-                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-[#3d342b] text-[#c4b6a6] hover:bg-[#322b24] hover:text-[#f3ece3]"
+                className="dash-button"
+                style={{ minHeight: '34px', padding: '6px 10px' }}
               >
-                <X className="h-4 w-4" />
+                <X aria-hidden="true" />
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 border-b border-[#3d342b] bg-[#1a1714] px-5 py-2.5">
+            <div className="dash-row" style={{ flexWrap: 'wrap', gap: '6px' }}>
               {DAY_LABELS.map((label, idx) => (
                 <button
                   key={label}
@@ -619,30 +621,28 @@ export function DiningPage() {
                     setSelectedDay(idx);
                     void loadMessMenu(selectedMess.id, idx);
                   }}
-                  className={`cursor-pointer rounded px-2.5 py-1 text-xs font-medium ${
-                    selectedDay === idx
-                      ? 'bg-[#e3a857] text-[#1a1714]'
-                      : 'bg-[#2a241e] text-[#c4b6a6] hover:bg-[#362e26]'
-                  }`}
+                  className={`dash-button${selectedDay === idx ? ' dash-primary' : ''}`}
+                  style={{ minHeight: '32px', padding: '4px 10px' }}
                 >
                   {label}
                 </button>
               ))}
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs">
+            <div className="flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
               {menuLoading ? (
-                <p className="text-[#a69888]">Loading menu...</p>
+                <div className="dash-card">
+                  <p className="dash-meta">Loading menu...</p>
+                </div>
               ) : menuEntries.length === 0 ? (
-                <p className="text-[#a69888]">No menu items published for this day.</p>
+                <div className="dash-card">
+                  <p className="dash-meta">No menu items published for this day.</p>
+                </div>
               ) : (
                 menuEntries.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="rounded border border-[#3d342b] bg-[#1a1714] p-3"
-                  >
-                    <h3 className="font-bold text-[#e3a857]">{entry.mealType}</h3>
-                    <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[#f3ece3]">
+                  <div key={entry.id} className="dash-card">
+                    <h3 className="font-bold">{entry.mealType}</h3>
+                    <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
                       {entry.items.map((dish, i) => (
                         <li key={i}>{dish}</li>
                       ))}
@@ -652,20 +652,20 @@ export function DiningPage() {
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[#3d342b] px-5 py-3">
+            <div className="dash-row justify-end">
               <button
                 type="button"
                 onClick={() => setSelectedMess(null)}
-                className="h-9 cursor-pointer rounded border border-[#3d342b] px-3 text-xs font-medium text-[#c4b6a6] hover:bg-[#322b24]"
+                className="dash-button"
               >
                 Close
               </button>
               <button
                 type="button"
                 onClick={() => handleTakeMeThere(selectedMess)}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded bg-[#e3a857] px-3.5 text-xs font-bold text-[#1a1714] hover:bg-[#eab870]"
+                className="dash-button dash-primary"
               >
-                <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
+                <Navigation aria-hidden="true" />
                 <span>Take Me There</span>
               </button>
             </div>

@@ -364,7 +364,7 @@ describe('Fastify App Integration & Contracts', () => {
     });
 
     expect(res.statusCode).toBe(409);
-    expect(res.json().error.message).toContain('Import your VTOP profile or set your room');
+    expect(res.json().error.message).toContain('Your hostel block, room number, and WhatsApp phone number are not set');
     expect(mockPrisma.hostelRequest.create).not.toHaveBeenCalled();
 
     const bodyRes = await app.inject({
@@ -386,6 +386,7 @@ describe('Fastify App Integration & Contracts', () => {
       regNo: '23BCE1042',
       hostelBlock: 'Block A',
       roomNumber: '312',
+      phone: '+91 9876543210',
     });
     mockPrisma.hostelRequest.findFirst.mockResolvedValue(null);
     mockPrisma.hostelRequest.create.mockResolvedValue({
@@ -424,7 +425,9 @@ describe('Fastify App Integration & Contracts', () => {
       vitEmail: 'aarav@vitstudent.ac.in',
       fullName: 'Aarav Sharma',
       role: 'STUDENT',
+      hostelBlock: 'Block A',
       roomNumber: '312',
+      phone: '+91 9876543210',
     });
     mockPrisma.hostelRequest.findFirst.mockResolvedValue({ id: 'recent-cleaning' });
 
@@ -445,7 +448,9 @@ describe('Fastify App Integration & Contracts', () => {
       vitEmail: 'aarav@vitstudent.ac.in',
       fullName: 'Aarav Sharma',
       role: 'STUDENT',
+      hostelBlock: 'Block A',
       roomNumber: '312',
+      phone: '+91 9876543210',
     });
     mockPrisma.hostelRequest.create.mockResolvedValue({
       id: 'hostel-maintenance-1',
@@ -601,7 +606,7 @@ describe('Fastify App Integration & Contracts', () => {
         messId: MESS_ID,
         mealType: 'DINNER',
         validDate: '2026-12-08T14:00:00.000Z',
-        creditsCount: 1,
+        creditsCount: 100,
         askingPriceInr: 70,
       },
     });

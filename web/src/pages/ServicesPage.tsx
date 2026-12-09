@@ -3,10 +3,17 @@ import { Building2, Sparkles, WashingMachine, Wrench } from 'lucide-react';
 import {
   apiRequest,
   getStoredSession,
+  uploadHostelMaintenancePhoto,
   type CampusFacilityRecord,
   type HostelRequestRecord,
   type LaundryFacilityRecord,
 } from '../lib/api.ts';
+import {
+  HostelRoomSetupCard,
+  hasSavedHostelLocation,
+  useSyncedHostelSession,
+} from '../components/HostelRoomSetupCard.tsx';
+import { MaintenancePhotoPicker } from '../components/MaintenancePhotoPicker.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 
 type MaintenanceCategory = 'ELECTRICAL' | 'PLUMBING' | 'CARPENTRY' | 'INTERNET' | 'OTHER';
@@ -18,10 +25,12 @@ export function ServicesPage() {
   const [category, setCategory] = useState('');
   const [maintCategory, setMaintCategory] = useState<MaintenanceCategory>('ELECTRICAL');
   const [maintDescription, setMaintDescription] = useState('');
+  const [maintPhoto, setMaintPhoto] = useState<File | null>(null);
   const [hostelBusy, setHostelBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const session = getStoredSession();
+  const [session, setSession] = useSyncedHostelSession();
+  const hasHostelLocation = hasSavedHostelLocation(session);
 
   async function loadServices(cat = '') {
     setError('');
@@ -115,6 +124,9 @@ export function ServicesPage() {
     setNotice('');
     setError('');
     try {
+      const photoPath = maintPhoto
+        ? await uploadHostelMaintenancePhoto(maintPhoto)
+        : undefined;
       const res = await apiRequest<{ request: HostelRequestRecord; deliveryStatus: string }>(
         '/api/v1/hostel/maintenance',
         {
@@ -122,10 +134,12 @@ export function ServicesPage() {
           body: JSON.stringify({
             category: maintCategory,
             description: maintDescription.trim(),
+            ...(photoPath ? { photoPath } : {}),
           }),
         }
       );
       setMaintDescription('');
+      setMaintPhoto(null);
       setNotice(
         `Maintenance ticket queued for room ${res.request.roomNumber} (${res.deliveryStatus}).`
       );
@@ -161,26 +175,51 @@ export function ServicesPage() {
       )}
 
       <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Wrench className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
-          <h2 className="font-anton text-lg tracking-wide text-white">Hostel Room Cleaning &amp; Maintenance</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wrench className="h-4 w-4 text-[#fdd633]" aria-hidden="true" />
+            <h2 className="font-anton text-lg tracking-wide text-white">Hostel Room Cleaning &amp; Maintenance</h2>
+          </div>
+          {session && (
+            <StatusBadge
+              label={
+                hasHostelLocation
+                  ? `${session.user.hostelBlock} · Room ${session.user.roomNumber}`
+                  : 'Setup Required'
+              }
+              tone={hasHostelLocation ? 'good' : 'warn'}
+            />
+          )}
         </div>
+        <HostelRoomSetupCard
+          session={session}
+          onSaved={(next) => {
+            setSession(next);
+            setNotice(
+              `Saved ${next.user.hostelBlock} · Room ${next.user.roomNumber}. It will be reused for all future requests.`
+            );
+          }}
+        />
         <div className="grid gap-4 md:grid-cols-2">
           <div className="flex flex-col justify-between gap-3 vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-4 text-xs">
             <div>
               <h3 className="text-sm font-bold text-white">Room Cleaning Dispatch</h3>
               <p className="mt-1 text-[#d4d4dc]">
-                Queues a cleaning notice for your VTOP-linked hostel room to the block WhatsApp desk.
+                Queues a cleaning notice for your saved hostel block and room to the block WhatsApp desk.
               </p>
             </div>
             <button
               type="button"
-              disabled={!session || hostelBusy}
+              disabled={!session || !hasHostelLocation || hostelBusy}
               onClick={() => void handleCleaningRequest()}
               className="inline-flex h-8 w-fit cursor-pointer items-center gap-1.5 rounded border border-[#d9772c]/70 bg-[#16161c] px-3 text-xs font-semibold text-white hover:bg-[#3d342b] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5 text-[#fdd633]" aria-hidden="true" />
-              {session ? 'Request Room Cleaning' : 'Sign in to Request'}
+              {!session
+                ? 'Sign in to Request'
+                : !hasHostelLocation
+                  ? 'Save Block & Room Above'
+                  : 'Request Room Cleaning'}
             </button>
           </div>
 
@@ -212,12 +251,17 @@ export function ServicesPage() {
                 className="h-8 rounded border border-[#272730] bg-black px-2.5 text-xs text-white placeholder:text-[#9e9eae]"
               />
             </div>
+            <MaintenancePhotoPicker photo={maintPhoto} onChange={setMaintPhoto} />
             <button
               type="submit"
-              disabled={!session || hostelBusy || !maintDescription.trim()}
+              disabled={!session || !hasHostelLocation || hostelBusy || !maintDescription.trim()}
               className="inline-flex h-8 cursor-pointer items-center rounded border border-[#3f3f4d] bg-black px-3 text-xs font-semibold text-white hover:bg-[#16161c] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {session ? 'Submit Maintenance Ticket' : 'Sign in to Submit'}
+              {!session
+                ? 'Sign in to Submit'
+                : !hasHostelLocation
+                  ? 'Save Block & Room Above'
+                  : 'Submit Maintenance Ticket'}
             </button>
           </form>
         </div>

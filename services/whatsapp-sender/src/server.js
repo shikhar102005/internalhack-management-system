@@ -1,9 +1,12 @@
 import { timingSafeEqual } from 'node:crypto';
+import { createRequire } from 'node:module';
 import express from 'express';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import qrcode from 'qrcode-terminal';
-import { Client, LocalAuth, MessageMedia } from 'whatsapp-web.js';
+import whatsappWeb from 'whatsapp-web.js';
+
+const { Client, LocalAuth, MessageMedia } = whatsappWeb;
 
 const port = Number(process.env.PORT ?? 3001);
 const secret = process.env.WHATSAPP_SENDER_SECRET;
@@ -32,17 +35,101 @@ const client = new Client({
   authStrategy: new LocalAuth({
     dataPath: authDataPath,
   }),
-  puppeteer: { args: ['--no-sandbox', '--disable-setuid-sandbox'] },
+  puppeteer: {
+    ...(process.env.PUPPETEER_EXECUTABLE_PATH
+      ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH }
+      : {}),
+    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+  },
 });
 let ready = false;
+let latestQr = '';
+const require = createRequire(import.meta.url);
+const QRCode = require('qrcode-terminal/vendor/QRCode');
+const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel');
+
+function renderQrSvg(text) {
+  const qr = new QRCode(-1, QRErrorCorrectLevel.L);
+  qr.addData(text);
+  qr.make();
+  const count = qr.getModuleCount();
+  const cells = [];
+  for (let r = 0; r < count; r += 1) {
+    for (let c = 0; c < count; c += 1) {
+      if (qr.isDark(r, c)) {
+        cells.push(`<rect x="${c + 2}" y="${r + 2}" width="1" height="1" fill="#000"/>`);
+      }
+    }
+  }
+  const size = count + 4;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="220" height="220" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/>${cells.join('')}</svg>`;
+}
+
+const defaultInviteUrl = process.env.WHATSAPP_GROUP_INVITE_URL ?? '';
+
+function extractInviteCode(inviteUrl) {
+  const parsedInvite = new URL(inviteUrl);
+  if (
+    parsedInvite.protocol !== 'https:' ||
+    parsedInvite.hostname !== 'chat.whatsapp.com' ||
+    parsedInvite.pathname.split('/').filter(Boolean).length !== 1
+  ) {
+    throw new Error('Invalid WhatsApp group invite URL');
+  }
+  return parsedInvite.pathname.split('/').filter(Boolean)[0];
+}
+
+async function joinAndSaveGroup(target, inviteCode) {
+  const inviteInfo = await client.getInviteInfo(inviteCode);
+  let groupId = inviteInfo?.id?._serialized;
+  try {
+    const acceptedId = await client.acceptInvite(inviteCode);
+    if (typeof acceptedId === 'string' && acceptedId.endsWith('@g.us')) {
+      groupId = acceptedId;
+    }
+  } catch {
+    // Account may already be a participant; fall back to inviteInfo.id or chat lookup
+    if (typeof groupId !== 'string' || !groupId.endsWith('@g.us')) {
+      const chats = await client.getChats();
+      const match = chats.find(
+        (chat) => chat.isGroup && inviteInfo?.subject && chat.name === inviteInfo.subject
+      );
+      groupId = match?.id?._serialized;
+    }
+  }
+  if (typeof groupId !== 'string' || !groupId.endsWith('@g.us')) {
+    throw new Error('Could not resolve the WhatsApp group.');
+  }
+
+  groups[target] = groupId;
+  await mkdir(dirname(groupConfigPath), { recursive: true });
+  const tempPath = `${groupConfigPath}.${process.pid}.tmp`;
+  await writeFile(tempPath, JSON.stringify(groups), { mode: 0o600 });
+  await rename(tempPath, groupConfigPath);
+  return groupId;
+}
 
 client.on('qr', (qr) => {
-  console.info('Scan this QR code to connect the dedicated WhatsApp account:');
-  qrcode.generate(qr, { small: true });
+  latestQr = qr;
+  console.info('Scan QR at http://localhost:' + port + '/qr');
 });
-client.on('ready', () => {
+client.on('ready', async () => {
   ready = true;
+  latestQr = '';
   console.info('WhatsApp sender is ready.');
+  if (defaultInviteUrl && (!groups.cleaning || !groups.maintenance)) {
+    try {
+      const inviteCode = extractInviteCode(defaultInviteUrl);
+      for (const target of ['cleaning', 'maintenance']) {
+        if (!groups[target]) {
+          const groupId = await joinAndSaveGroup(target, inviteCode);
+          console.info(`Linked ${target} target to WhatsApp group ${groupId}.`);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to auto-join configured WHATSAPP_GROUP_INVITE_URL:', err?.message ?? err);
+    }
+  }
 });
 client.on('authenticated', () => console.info('WhatsApp account authenticated.'));
 client.on('auth_failure', () => {
@@ -80,6 +167,23 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
 
+app.get('/qr', (_request, response) => {
+  response.setHeader('content-type', 'text/html; charset=utf-8');
+  if (ready) {
+    return response.send(
+      '<!doctype html><html><body style="font-family:sans-serif;background:#111;color:#67f5ae;display:grid;place-items:center;min-height:100vh;margin:0"><div style="text-align:center"><h2>WhatsApp Connected & Ready</h2><p style="color:#ccc">You can close this tab and send hostel messages.</p></div></body></html>'
+    );
+  }
+  if (!latestQr) {
+    return response.send(
+      '<!doctype html><html><head><meta http-equiv="refresh" content="2"></head><body style="font-family:sans-serif;background:#111;color:#fff;display:grid;place-items:center;min-height:100vh;margin:0"><p>Generating QR code...</p></body></html>'
+    );
+  }
+  return response.send(
+    `<!doctype html><html><head><meta http-equiv="refresh" content="5"></head><body style="font-family:sans-serif;background:#111;color:#fff;display:grid;place-items:center;min-height:100vh;margin:0"><div style="text-align:center"><h3 style="margin:0 0 12px">Scan with WhatsApp</h3>${renderQrSvg(latestQr)}<p style="color:#aaa;font-size:12px">Linked Devices &rarr; Link a Device (auto-refreshes)</p></div></body></html>`
+  );
+});
+
 app.post('/groups/:target/invite', async (request, response) => {
   if (!isAuthorized(request.get('x-secret'))) {
     return response.status(401).json({ error: 'Unauthorized' });
@@ -96,15 +200,7 @@ app.post('/groups/:target/invite', async (request, response) => {
 
   let inviteCode;
   try {
-    const parsedInvite = new URL(inviteUrl);
-    if (
-      parsedInvite.protocol !== 'https:' ||
-      parsedInvite.hostname !== 'chat.whatsapp.com' ||
-      parsedInvite.pathname.split('/').filter(Boolean).length !== 1
-    ) {
-      return response.status(400).json({ error: 'Upload a valid WhatsApp group invite QR' });
-    }
-    inviteCode = parsedInvite.pathname.split('/').filter(Boolean)[0];
+    inviteCode = extractInviteCode(inviteUrl);
   } catch {
     return response.status(400).json({ error: 'Upload a valid WhatsApp group invite QR' });
   }
@@ -114,20 +210,47 @@ app.post('/groups/:target/invite', async (request, response) => {
   }
 
   try {
-    await client.getInviteInfo(inviteCode);
-    const groupId = await client.acceptInvite(inviteCode);
-    if (typeof groupId !== 'string' || !groupId.endsWith('@g.us')) {
-      throw new Error('Could not resolve the WhatsApp group.');
-    }
-
-    groups[target] = groupId;
-    await mkdir(dirname(groupConfigPath), { recursive: true });
-    const tempPath = `${groupConfigPath}.${process.pid}.tmp`;
-    await writeFile(tempPath, JSON.stringify(groups), { mode: 0o600 });
-    await rename(tempPath, groupConfigPath);
+    await joinAndSaveGroup(target, inviteCode);
     return response.status(200).json({ status: 'configured', target });
   } catch {
     return response.status(502).json({ error: 'Unable to join and configure that WhatsApp group' });
+  }
+});
+
+app.post('/groups/:target/check-member', async (request, response) => {
+  if (!isAuthorized(request.get('x-secret'))) {
+    return response.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const { target } = request.params;
+  const { phone } = request.body ?? {};
+  if ((target !== 'cleaning' && target !== 'maintenance') || typeof phone !== 'string') {
+    return response.status(400).json({ error: 'Invalid member check payload' });
+  }
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 7) {
+    return response.status(400).json({ error: 'Invalid phone number' });
+  }
+  if (!ready) {
+    return response.status(503).json({ error: 'WhatsApp sender is not ready' });
+  }
+  const groupId = groups[target];
+  if (!groupId) {
+    return response.status(503).json({ error: 'WhatsApp destination group has not been configured' });
+  }
+
+  try {
+    const chat = await client.getChatById(groupId);
+    const participants = Array.isArray(chat.participants) ? chat.participants : [];
+    const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
+    const inGroup = participants.some((participant) => {
+      const userDigits = String(participant?.id?.user ?? '').replace(/\D/g, '');
+      if (!userDigits) return false;
+      return userDigits === digits || (last10.length >= 10 && userDigits.endsWith(last10));
+    });
+    return response.status(200).json({ inGroup });
+  } catch {
+    return response.status(502).json({ error: 'Unable to verify WhatsApp group membership' });
   }
 });
 

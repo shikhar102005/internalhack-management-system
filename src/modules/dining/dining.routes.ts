@@ -289,6 +289,7 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
           const listings = await prisma.messCreditListing.findMany({
             where: {
               status: request.query.status,
+              mess: { type: 'PAID' },
               ...(request.query.messId ? { messId: request.query.messId } : {}),
             },
             include: {
@@ -304,6 +305,7 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
           listings: FALLBACK_LISTINGS.filter(
             (l) =>
               l.status === request.query.status &&
+              l.mess.type === 'PAID' &&
               (!request.query.messId || l.messId === request.query.messId)
           ),
         })
@@ -322,8 +324,8 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
         messId: z.string().uuid(),
         mealType: z.enum(['BREAKFAST', 'LUNCH', 'SNACKS', 'DINNER']),
         validDate: z.string().datetime(),
-        creditsCount: z.number().int().min(1).max(10).default(1),
-        askingPriceInr: z.number().int().min(0).max(1000),
+        creditsCount: z.number().int().min(100).max(9000).default(100),
+        askingPriceInr: z.number().int().min(0).max(9000),
         notes: z.string().max(400).optional(),
         contactHint: z.string().max(200).optional(),
       }),
@@ -505,7 +507,7 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
         .object({
           messId: z.string().uuid().optional(),
           messCode: z.string().min(2).max(40).optional(),
-          remainingCredits: z.number().int().min(0).max(500),
+          remainingCredits: z.number().int().min(0).max(9000),
         })
         .refine((data) => Boolean(data.messId || data.messCode), {
           message: 'Either messId or messCode must be provided.',

@@ -4,8 +4,15 @@ import { BedDouble, Sparkles, Wrench } from 'lucide-react';
 import {
   apiRequest,
   getStoredSession,
+  uploadHostelMaintenancePhoto,
   type HostelRequestRecord,
 } from '../lib/api.ts';
+import {
+  HostelRoomSetupCard,
+  hasSavedHostelLocation,
+  useSyncedHostelSession,
+} from '../components/HostelRoomSetupCard.tsx';
+import { MaintenancePhotoPicker } from '../components/MaintenancePhotoPicker.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 
 type MaintenanceCategory = 'ELECTRICAL' | 'PLUMBING' | 'CARPENTRY' | 'INTERNET' | 'OTHER';
@@ -14,11 +21,13 @@ export function HostelPage() {
   const [hostelRequests, setHostelRequests] = useState<HostelRequestRecord[]>([]);
   const [maintCategory, setMaintCategory] = useState<MaintenanceCategory>('ELECTRICAL');
   const [maintDescription, setMaintDescription] = useState('');
+  const [maintPhoto, setMaintPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(getStoredSession()));
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const session = getStoredSession();
+  const [session, setSession] = useSyncedHostelSession();
+  const hasHostelLocation = hasSavedHostelLocation(session);
 
   async function loadHostelRequests() {
     if (!getStoredSession()) return;
@@ -64,6 +73,9 @@ export function HostelPage() {
     setNotice('');
     setError('');
     try {
+      const photoPath = maintPhoto
+        ? await uploadHostelMaintenancePhoto(maintPhoto)
+        : undefined;
       const res = await apiRequest<{ request: HostelRequestRecord; deliveryStatus: string }>(
         '/api/v1/hostel/maintenance',
         {
@@ -71,10 +83,12 @@ export function HostelPage() {
           body: JSON.stringify({
             category: maintCategory,
             description: maintDescription.trim(),
+            ...(photoPath ? { photoPath } : {}),
           }),
         }
       );
       setMaintDescription('');
+      setMaintPhoto(null);
       setNotice(
         `Maintenance ticket queued for room ${res.request.roomNumber} (${res.deliveryStatus}).`
       );
@@ -116,6 +130,16 @@ export function HostelPage() {
         </div>
       )}
 
+      <HostelRoomSetupCard
+        session={session}
+        onSaved={(next) => {
+          setSession(next);
+          setNotice(
+            `Saved ${next.user.hostelBlock} · Room ${next.user.roomNumber}. It will be reused for all future requests.`
+          );
+        }}
+      />
+
       <div className="grid gap-4 md:grid-cols-2">
         <section
           className="vitsy-card vitsy-stagger flex flex-col justify-between gap-4 rounded-lg border border-[#272730] bg-[#0c0c0f] p-5 text-xs"
@@ -130,23 +154,35 @@ export function HostelPage() {
                 </h2>
               </div>
               <StatusBadge
-                label={session?.user.hostelBlock ? `Block ${session.user.hostelBlock}` : 'VTOP Room'}
-                tone="good"
+                label={
+                  hasHostelLocation
+                    ? `${session?.user.hostelBlock} · Room ${session?.user.roomNumber}`
+                    : session
+                      ? 'Setup Required'
+                      : 'Sign in Required'
+                }
+                tone={hasHostelLocation ? 'good' : 'warn'}
               />
             </div>
             <p className="text-sm text-[#d4d4dc]">
-              Queues an instant cleaning notice for your VTOP-linked hostel room to the block WhatsApp
-              housekeeping desk.
+              Queues an instant cleaning notice for your saved hostel block and room to the block
+              WhatsApp housekeeping desk.
             </p>
           </div>
           <button
             type="button"
-            disabled={!session || busy}
+            disabled={!session || !hasHostelLocation || busy}
             onClick={() => void handleCleaningRequest()}
             className="vitsy-btn inline-flex h-9 w-fit cursor-pointer items-center gap-2 rounded bg-[#55d89a] px-4 text-xs font-bold text-black hover:bg-[#67f5ae] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <BedDouble className="h-4 w-4" aria-hidden="true" />
-            <span>{session ? 'Request Room Cleaning' : 'Sign in to Request'}</span>
+            <span>
+              {!session
+                ? 'Sign in to Request'
+                : !hasHostelLocation
+                  ? 'Save Block & Room Above'
+                  : 'Request Room Cleaning'}
+            </span>
           </button>
         </section>
 
@@ -184,12 +220,17 @@ export function HostelPage() {
               className="h-9 rounded border border-[#3f3f4d] bg-black px-3 text-xs text-white placeholder:text-[#7c7c8e]"
             />
           </div>
+          <MaintenancePhotoPicker photo={maintPhoto} onChange={setMaintPhoto} />
           <button
             type="submit"
-            disabled={!session || busy || !maintDescription.trim()}
+            disabled={!session || !hasHostelLocation || busy || !maintDescription.trim()}
             className="vitsy-btn inline-flex h-9 cursor-pointer items-center rounded bg-white px-4 text-xs font-bold text-black hover:bg-[#e8e8ee] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {session ? 'Submit Maintenance Ticket' : 'Sign in to Submit'}
+            {!session
+              ? 'Sign in to Submit'
+              : !hasHostelLocation
+                ? 'Save Block & Room Above'
+                : 'Submit Maintenance Ticket'}
           </button>
         </form>
       </div>

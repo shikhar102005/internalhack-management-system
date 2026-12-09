@@ -92,7 +92,6 @@ export function LandingPage() {
               )}
             </section>
             <DominoRun color="yellow" />
-            <DominoRun color="green" />
             <DominoRun color="orange" />
           </main>
         </div>

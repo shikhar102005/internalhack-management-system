@@ -136,33 +136,25 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
   }
 
   return (
-    <form
-      onSubmit={(e) => void handleSave(e)}
-      className="vitsy-card space-y-3 rounded-lg border border-[#4ca1fe]/50 bg-[#0c111a] p-5 text-xs"
-    >
-      <div className="flex items-center gap-2">
-        <DoorOpen className="h-4 w-4 text-[#4ca1fe]" aria-hidden="true" />
-        <h2 className="font-anton text-base tracking-wide text-white">
-          One-Time Hostel Room Setup
-        </h2>
+    <form onSubmit={(e) => void handleSave(e)} className="dash-card dash-form">
+      <div className="dash-row">
+        <DoorOpen aria-hidden="true" />
+        <h2>One-Time Hostel Room Setup</h2>
       </div>
-      <p className="text-[#d4d4dc]">
+      <p className="dash-meta">
         Tell us your hostel block, room number, and WhatsApp phone number once. It will be saved to
         your account and used to verify group membership and dispatch cleaning/maintenance messages.
       </p>
 
       {error && (
-        <div
-          role="alert"
-          className="rounded border border-[#ff4d5a]/60 bg-[#2a0c10] px-3 py-2 text-xs text-[#ff9aa2]"
-        >
+        <div role="alert" className="dash-feedback dash-error">
           {error}
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <label className="space-y-1">
-          <span className="block font-semibold text-white">Which block are you in?</span>
+      <div className="dash-form-fields sm:grid-cols-3">
+        <label>
+          <span>Which block are you in?</span>
           <input
             type="text"
             required
@@ -171,11 +163,10 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
             onChange={(e) => setHostelBlock(e.target.value)}
             placeholder="e.g. MH-Q or LH-G"
             aria-label="Hostel block"
-            className="h-9 w-full rounded border border-[#3f3f4d] bg-black px-3 text-xs text-white placeholder:text-[#7c7c8e]"
           />
         </label>
-        <label className="space-y-1">
-          <span className="block font-semibold text-white">What is your room number?</span>
+        <label>
+          <span>What is your room number?</span>
           <input
             type="text"
             required
@@ -184,11 +175,10 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
             onChange={(e) => setRoomNumber(e.target.value)}
             placeholder="e.g. 312"
             aria-label="Room number"
-            className="h-9 w-full rounded border border-[#3f3f4d] bg-black px-3 text-xs text-white placeholder:text-[#7c7c8e]"
           />
         </label>
-        <label className="space-y-1">
-          <span className="block font-semibold text-white">WhatsApp phone number</span>
+        <label>
+          <span>WhatsApp phone number</span>
           <input
             type="tel"
             required
@@ -198,7 +188,6 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
             onChange={(e) => setPhone(e.target.value)}
             placeholder="e.g. +91 9876543210"
             aria-label="WhatsApp phone number"
-            className="h-9 w-full rounded border border-[#3f3f4d] bg-black px-3 text-xs text-white placeholder:text-[#7c7c8e]"
           />
         </label>
       </div>
@@ -206,7 +195,7 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
       <button
         type="submit"
         disabled={saving || !hostelBlock.trim() || !roomNumber.trim() || phone.trim().length < 7}
-        className="vitsy-btn inline-flex h-9 cursor-pointer items-center rounded bg-[#4ca1fe] px-4 text-xs font-bold text-black hover:bg-[#6eb3ff] disabled:cursor-not-allowed disabled:opacity-50"
+        className="dash-button dash-primary justify-self-start"
       >
         {saving ? 'Saving...' : 'Save Block & Room'}
       </button>

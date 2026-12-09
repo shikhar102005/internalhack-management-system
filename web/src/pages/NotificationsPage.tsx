@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { Bell, KeyRound, ShieldCheck } from 'lucide-react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { Bell, ShieldCheck } from 'lucide-react';
 import { DashboardPage, DashboardPages, DashboardTabs } from '../components/DashboardPage.tsx';
+import { VtopConnectPanel } from '../components/VtopConnectPanel.tsx';
 import {
   apiRequest,
   getStoredSession,
@@ -187,15 +188,7 @@ export function NotificationsPage() {
       <div className="dash-panel">
         {error && <p className="dash-feedback dash-error" role="alert">{error}</p>}
         {notice && <p className="dash-feedback" role="status">{notice}</p>}
-        {session && (
-          <section className="dash-card" aria-labelledby="vtop-portal-connector">
-            <div className="dash-row"><KeyRound aria-hidden="true" /><h2 id="vtop-portal-connector">VTOP Live Portal Connector</h2></div>
-            <div className="dash-row">
-              <Link className="dash-button" to="/dashboard/academics?view=timetable">Open my VTOP timetable</Link>
-              <Link className="dash-button" to="/dashboard/events?view=vtop">Open private VTOP events</Link>
-            </div>
-          </section>
-        )}
+        {session && <VtopConnectPanel onSynced={() => void loadNotifications()} />}
         {tab === 'alerts' ? (
           <DashboardPages
             items={alerts}

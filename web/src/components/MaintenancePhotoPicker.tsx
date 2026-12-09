@@ -103,10 +103,10 @@ export function MaintenancePhotoPicker({ photo, onChange }: MaintenancePhotoPick
   }
 
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded border border-[#3f3f4d] bg-black px-3 text-xs text-[#d4d4dc] hover:border-[#6e6e82] hover:text-white">
-          <ImagePlus className="h-3.5 w-3.5 text-[#fdd633]" aria-hidden="true" />
+    <div className="dash-form">
+      <div className="dash-row" style={{ flexWrap: 'wrap' }}>
+        <label className="dash-button" style={{ cursor: 'pointer' }}>
+          <ImagePlus aria-hidden="true" />
           <span>From Gallery (optional)</span>
           <input
             ref={galleryInputRef}
@@ -121,9 +121,9 @@ export function MaintenancePhotoPicker({ photo, onChange }: MaintenancePhotoPick
         <button
           type="button"
           onClick={() => void handleOpenCamera()}
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded border border-[#3f3f4d] bg-black px-3 text-xs text-[#d4d4dc] hover:border-[#6e6e82] hover:text-white"
+          className="dash-button"
         >
-          <Camera className="h-3.5 w-3.5 text-[#4ca1fe]" aria-hidden="true" />
+          <Camera aria-hidden="true" />
           <span>Take Photo</span>
         </button>
 
@@ -142,38 +142,38 @@ export function MaintenancePhotoPicker({ photo, onChange }: MaintenancePhotoPick
             type="button"
             aria-label="Remove selected photo"
             onClick={handleClear}
-            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-[#3f3f4d] px-2.5 text-xs text-[#ff9aa2] hover:bg-[#2a0c10]"
+            className="dash-button"
           >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            <X aria-hidden="true" />
             <span>Remove ({photo.name})</span>
           </button>
         )}
       </div>
 
-      {cameraError && <p className="text-[11px] text-[#fdd633]">{cameraError}</p>}
+      {cameraError && <p className="dash-meta">{cameraError}</p>}
 
       {cameraOpen && (
-        <div className="space-y-2 rounded border border-[#4ca1fe]/60 bg-black p-2.5">
+        <div className="dash-card dash-form">
           <video
             ref={videoRef}
             autoPlay
             playsInline
             muted
-            className="max-h-56 w-full rounded bg-black object-contain"
+            className="max-h-56 w-full bg-black object-contain"
           />
-          <div className="flex items-center gap-2">
+          <div className="dash-row">
             <button
               type="button"
               onClick={handleCaptureFrame}
-              className="vitsy-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded bg-[#4ca1fe] px-3 text-xs font-bold text-black hover:bg-[#6eb3ff]"
+              className="dash-button dash-primary"
             >
-              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+              <Camera aria-hidden="true" />
               <span>Capture Photo</span>
             </button>
             <button
               type="button"
               onClick={stopCameraStream}
-              className="inline-flex h-8 cursor-pointer items-center rounded border border-[#3f3f4d] px-3 text-xs text-[#d4d4dc] hover:text-white"
+              className="dash-button"
             >
               Cancel
             </button>
@@ -182,13 +182,13 @@ export function MaintenancePhotoPicker({ photo, onChange }: MaintenancePhotoPick
       )}
 
       {previewUrl && !cameraOpen && (
-        <div className="flex items-center gap-2 rounded border border-[#272730] bg-black/60 p-2">
+        <div className="dash-card dash-row">
           <img
             src={previewUrl}
             alt="Selected maintenance issue preview"
-            className="h-12 w-12 rounded object-cover"
+            className="h-12 w-12 border-2 border-[#111] object-cover"
           />
-          <span className="truncate text-[11px] text-[#d4d4dc]">{photo?.name}</span>
+          <span className="dash-meta truncate">{photo?.name}</span>
         </div>
       )}
     </div>

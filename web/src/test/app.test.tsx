@@ -226,7 +226,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       .toHaveAttribute('href', '/dashboard/academics?view=timetable');
     expect(await screen.findByRole('link', { name: 'Open private VTOP events' }))
       .toHaveAttribute('href', '/dashboard/events?view=vtop');
-    expect(screen.queryByLabelText(/vtop password/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/vtop password/i)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^sign in$/i })).not.toBeInTheDocument();
 
     localStorage.removeItem('vit_campus_session');

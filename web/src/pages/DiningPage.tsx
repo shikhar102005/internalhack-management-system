@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react';
-import { MessageSquare, Plus, UtensilsCrossed } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { MessageSquare, Navigation, Plus, UtensilsCrossed, X } from 'lucide-react';
 import {
   apiRequest,
   getStoredSession,
   type MessCreditListingRecord,
+  type MessMenuRecord,
   type MessRecord,
 } from '../lib/api.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
+
+const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 export function DiningPage() {
   const [messes, setMesses] = useState<MessRecord[]>([]);
@@ -21,7 +25,43 @@ export function DiningPage() {
     'DINNER'
   );
   const [newNotes, setNewNotes] = useState('');
+  const [selectedMess, setSelectedMess] = useState<MessRecord | null>(null);
+  const [selectedDay, setSelectedDay] = useState<number>(() => new Date().getDay());
+  const [menuEntries, setMenuEntries] = useState<MessMenuRecord[]>([]);
+  const [menuLoading, setMenuLoading] = useState(false);
+  const navigate = useNavigate();
   const session = getStoredSession();
+
+  async function loadMessMenu(messId: string, day: number) {
+    setMenuLoading(true);
+    try {
+      const res = await apiRequest<{ menus: MessMenuRecord[] }>(
+        `/api/v1/dining/messes/${messId}/menus?dayOfWeek=${day}`
+      );
+      setMenuEntries(res.menus);
+    } catch {
+      setMenuEntries([]);
+    } finally {
+      setMenuLoading(false);
+    }
+  }
+
+  function handleOpenPlace(mess: MessRecord) {
+    const today = new Date().getDay();
+    setSelectedMess(mess);
+    setSelectedDay(today);
+    void loadMessMenu(mess.id, today);
+  }
+
+  function handleTakeMeThere(mess: MessRecord) {
+    const params = new URLSearchParams({ route: '1' });
+    if (mess.mapPoiId) {
+      params.set('poi', mess.mapPoiId);
+    } else {
+      params.set('q', mess.name);
+    }
+    navigate(`/dashboard/navigation?${params.toString()}`);
+  }
 
   async function refreshDining() {
     const [m, l] = await Promise.all([
@@ -134,7 +174,16 @@ export function DiningPage() {
           messes.map((mess) => (
             <article
               key={mess.id}
-              className="vitsy-card rounded-lg border border-[#272730] bg-[#0c0c0f] p-5"
+onClick={() => handleOpenPlace(mess)}
+onKeyDown={(e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    handleOpenPlace(mess);
+  }
+}}
+role="button"
+tabIndex={0}
+className="vitsy-card cursor-pointer rounded-lg border border-[#272730] bg-[#0c0c0f] p-5 transition-colors hover:border-[#d9772c]/70"
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -168,6 +217,9 @@ export function DiningPage() {
                   </div>
                 ))}
               </div>
+              <p className="mt-3 text-[11px] font-medium text-[#d9772c]">
+                Click to view menu &amp; directions →
+              </p>
             </article>
           ))
         )}
@@ -322,6 +374,107 @@ export function DiningPage() {
           </form>
         </section>
       </div>
+
+      {/* Menu + Take Me There Modal */}
+      {selectedMess && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mess-menu-title"
+          onClick={() => setSelectedMess(null)}
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-[#3d342b] bg-[#241f1a] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#3d342b] px-5 py-4">
+              <div>
+                <h2 id="mess-menu-title" className="text-lg font-bold text-[#f3ece3]">
+                  {selectedMess.name}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#a69888]">
+                  {selectedMess.block} · {selectedMess.type} · ~
+                  {selectedMess.queue.estimatedWaitMinutes}m wait
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedMess(null)}
+                aria-label="Close menu"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-[#3d342b] text-[#c4b6a6] hover:bg-[#322b24] hover:text-[#f3ece3]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 border-b border-[#3d342b] bg-[#1a1714] px-5 py-2.5">
+              {DAY_LABELS.map((label, idx) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDay(idx);
+                    void loadMessMenu(selectedMess.id, idx);
+                  }}
+                  className={`cursor-pointer rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                    selectedDay === idx
+                      ? 'bg-[#d9772c] text-[#1a1714] font-bold'
+                      : 'bg-[#241f1a] text-[#c4b6a6] hover:bg-[#322b24]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-5">
+              {menuLoading ? (
+                <div className="space-y-2">
+                  <div className="h-16 animate-pulse rounded border border-[#3d342b] bg-[#1a1714]" />
+                  <div className="h-16 animate-pulse rounded border border-[#3d342b] bg-[#1a1714]" />
+                </div>
+              ) : menuEntries.length === 0 ? (
+                <p className="text-xs text-[#a69888]">
+                  No menu items available for this day.
+                </p>
+              ) : (
+                menuEntries.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="rounded border border-[#3d342b] bg-[#1a1714] p-3.5"
+                  >
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#d9772c]">
+                      {entry.mealType}
+                    </h3>
+                    <ul className="mt-2 flex flex-wrap gap-1.5">
+                      {(Array.isArray(entry.items) ? entry.items : []).map((item) => (
+                        <li
+                          key={item}
+                          className="rounded border border-[#3d342b] bg-[#241f1a] px-2.5 py-1 text-xs text-[#f3ece3]"
+                        >
+                          {String(item)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="border-t border-[#3d342b] bg-[#1a1714] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => handleTakeMeThere(selectedMess)}
+                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded bg-[#d9772c] px-4 text-sm font-bold text-[#1a1714] transition-colors hover:bg-[#e5883e]"
+              >
+                <Navigation className="h-4 w-4" aria-hidden="true" />
+                <span>Take me there</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

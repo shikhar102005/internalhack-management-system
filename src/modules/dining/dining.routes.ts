@@ -6,11 +6,24 @@ import { Errors } from '../../lib/errors.js';
 import { createRequireAuth } from '../../plugins/auth.js';
 import {
   addMessCreditInquiry,
+  buyMessCreditListing,
+  cancelMessCreditTransaction,
+  completeMessCreditTransaction,
   createMessCreditListing,
   estimateMessQueue,
+  getMessCreditBalances,
+  listMessCreditTransactions,
   resolveQueueSource,
   updateMessCreditStatus,
+  upsertMessCreditBalance,
 } from './dining.service.js';
+import {
+  FALLBACK_LISTINGS,
+  FALLBACK_MESSES,
+  getFallbackMenusForMess,
+  MESS_MAP_POI_BY_CODE,
+  withDevDbFallback,
+} from './dining.fallback.js';
 
 /**
  * Registers Module 2 (Food & Dining + Notification-Based Mess Credit Marketplace) routes.
@@ -24,35 +37,114 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
     url: '/api/v1/dining/messes',
     schema: {
       tags: ['Dining'],
-      summary: 'Discover campus messes with timings, average ratings, and live queue estimates',
+      summary: 'Discover campus messes and restaurants with timings, average ratings, and live queue estimates',
+      security: [],
+      querystring: z.object({
+        type: z.enum(['VEG', 'NON_VEG', 'SPECIAL', 'PAID', 'FOOD_PARK', 'RESTAURANT']).optional(),
+        category: z.enum(['MESS', 'RESTAURANT']).optional(),
+      }),
+    },
+    handler: async (request) => {
+      const { type, category } = request.query;
+      return withDevDbFallback(
+        async () => {
+          const prisma = getPrisma();
+          const where = type
+            ? { type }
+            : category === 'RESTAURANT'
+              ? { type: { in: ['FOOD_PARK' as const, 'RESTAURANT' as const] } }
+              : category === 'MESS'
+                ? { type: { in: ['VEG' as const, 'NON_VEG' as const, 'SPECIAL' as const, 'PAID' as const] } }
+                : undefined;
+
+          const messes = await prisma.mess.findMany({ where, orderBy: { name: 'asc' } });
+
+          const enriched = await Promise.all(
+            messes.map(async (mess) => {
+              const [queue, ratingAgg] = await Promise.all([
+                estimateMessQueue(mess.id),
+                prisma.messReview.aggregate({
+                  where: { messId: mess.id },
+                  _avg: { rating: true },
+                  _count: { rating: true },
+                }),
+              ]);
+              return {
+                ...mess,
+                mapPoiId: MESS_MAP_POI_BY_CODE[mess.code],
+                queue,
+                ratingSummary: {
+                  average: ratingAgg._avg.rating ? Number(ratingAgg._avg.rating.toFixed(2)) : null,
+                  reviewCount: ratingAgg._count.rating,
+                },
+              };
+            })
+          );
+
+          return { messes: enriched };
+        },
+        () => ({
+          messes: FALLBACK_MESSES.filter((m) =>
+            type
+              ? m.type === type
+              : category === 'RESTAURANT'
+                ? m.type === 'FOOD_PARK' || m.type === 'RESTAURANT'
+                : category === 'MESS'
+                  ? m.type === 'VEG' || m.type === 'NON_VEG' || m.type === 'SPECIAL' || m.type === 'PAID'
+                  : true
+          ),
+        })
+      );
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/dining/restaurants',
+    schema: {
+      tags: ['Dining'],
+      summary: 'List VIT Vellore campus restaurants and food courts with timings, ratings, and queue estimates',
       security: [],
     },
     handler: async () => {
-      const prisma = getPrisma();
-      const messes = await prisma.mess.findMany({ orderBy: { name: 'asc' } });
+      return withDevDbFallback(
+        async () => {
+          const prisma = getPrisma();
+          const restaurants = await prisma.mess.findMany({
+            where: { type: { in: ['FOOD_PARK', 'RESTAURANT'] } },
+            orderBy: { name: 'asc' },
+          });
 
-      const enriched = await Promise.all(
-        messes.map(async (mess) => {
-          const [queue, ratingAgg] = await Promise.all([
-            estimateMessQueue(mess.id),
-            prisma.messReview.aggregate({
-              where: { messId: mess.id },
-              _avg: { rating: true },
-              _count: { rating: true },
-            }),
-          ]);
-          return {
-            ...mess,
-            queue,
-            ratingSummary: {
-              average: ratingAgg._avg.rating ? Number(ratingAgg._avg.rating.toFixed(2)) : null,
-              reviewCount: ratingAgg._count.rating,
-            },
-          };
+          const enriched = await Promise.all(
+            restaurants.map(async (restaurant) => {
+              const [queue, ratingAgg] = await Promise.all([
+                estimateMessQueue(restaurant.id),
+                prisma.messReview.aggregate({
+                  where: { messId: restaurant.id },
+                  _avg: { rating: true },
+                  _count: { rating: true },
+                }),
+              ]);
+              return {
+                ...restaurant,
+                mapPoiId: MESS_MAP_POI_BY_CODE[restaurant.code],
+                queue,
+                ratingSummary: {
+                  average: ratingAgg._avg.rating ? Number(ratingAgg._avg.rating.toFixed(2)) : null,
+                  reviewCount: ratingAgg._count.rating,
+                },
+              };
+            })
+          );
+
+          return { restaurants: enriched };
+        },
+        () => ({
+          restaurants: FALLBACK_MESSES.filter(
+            (m) => m.type === 'FOOD_PARK' || m.type === 'RESTAURANT'
+          ),
         })
       );
-
-      return { messes: enriched };
     },
   });
 
@@ -69,15 +161,23 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
       }),
     },
     handler: async (request) => {
-      const prisma = getPrisma();
-      const menus = await prisma.messMenu.findMany({
-        where: {
-          messId: request.params.id,
-          ...(request.query.dayOfWeek !== undefined ? { dayOfWeek: request.query.dayOfWeek } : {}),
+      return withDevDbFallback(
+        async () => {
+          const prisma = getPrisma();
+          const menus = await prisma.messMenu.findMany({
+            where: {
+              messId: request.params.id,
+              ...(request.query.dayOfWeek !== undefined
+                ? { dayOfWeek: request.query.dayOfWeek }
+                : {}),
+            },
+            orderBy: [{ dayOfWeek: 'asc' }, { mealType: 'asc' }],
+          });
+          if (menus.length > 0) return { menus };
+          return { menus: getFallbackMenusForMess(request.params.id, request.query.dayOfWeek) };
         },
-        orderBy: [{ dayOfWeek: 'asc' }, { mealType: 'asc' }],
-      });
-      return { menus };
+        () => ({ menus: getFallbackMenusForMess(request.params.id, request.query.dayOfWeek) })
+      );
     },
   });
 
@@ -183,20 +283,31 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
       }),
     },
     handler: async (request) => {
-      const prisma = getPrisma();
-      const listings = await prisma.messCreditListing.findMany({
-        where: {
-          status: request.query.status,
-          ...(request.query.messId ? { messId: request.query.messId } : {}),
+      return withDevDbFallback(
+        async () => {
+          const prisma = getPrisma();
+          const listings = await prisma.messCreditListing.findMany({
+            where: {
+              status: request.query.status,
+              ...(request.query.messId ? { messId: request.query.messId } : {}),
+            },
+            include: {
+              mess: { select: { id: true, name: true, block: true, type: true } },
+              seller: { select: { id: true, fullName: true, regNo: true } },
+              _count: { select: { inquiries: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+          });
+          return { listings };
         },
-        include: {
-          mess: { select: { id: true, name: true, block: true, type: true } },
-          seller: { select: { id: true, fullName: true, regNo: true } },
-          _count: { select: { inquiries: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-      return { listings };
+        () => ({
+          listings: FALLBACK_LISTINGS.filter(
+            (l) =>
+              l.status === request.query.status &&
+              (!request.query.messId || l.messId === request.query.messId)
+          ),
+        })
+      );
     },
   });
 
@@ -365,6 +476,120 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
       if (!existing) throw Errors.notFound('Mess credit watch');
       await prisma.messCreditWatch.delete({ where: { id: existing.id } });
       return { deleted: true };
+    },
+  });
+
+  // Paid Mess Credit Balances (L-PAID, K-PAID, F-PAID, T-PAID)
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/dining/mess-credits/balances',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'Get remaining mess credits for the authenticated student across paid messes (L-PAID, K-PAID, F-PAID, T-PAID)',
+    },
+    handler: async (request) => {
+      const balances = await getMessCreditBalances(request.currentUser!.id);
+      return { balances };
+    },
+  });
+
+  typed.route({
+    method: 'PUT',
+    url: '/api/v1/dining/mess-credits/balances',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'Set or update remaining mess credits for a paid mess (by messId or messCode)',
+      body: z
+        .object({
+          messId: z.string().uuid().optional(),
+          messCode: z.string().min(2).max(40).optional(),
+          remainingCredits: z.number().int().min(0).max(500),
+        })
+        .refine((data) => Boolean(data.messId || data.messCode), {
+          message: 'Either messId or messCode must be provided.',
+        }),
+    },
+    handler: async (request) => {
+      const balance = await upsertMessCreditBalance({
+        userId: request.currentUser!.id,
+        messId: request.body.messId,
+        messCode: request.body.messCode,
+        remainingCredits: request.body.remainingCredits,
+      });
+      return { balance };
+    },
+  });
+
+  // Mess Credit Transactions (Buy, Transfer Complete, Cancel, History)
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/dining/mess-credits/listings/:id/buy',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'Reserve and initiate purchase of an open mess credit listing',
+      params: z.object({ id: z.string().uuid() }),
+    },
+    handler: async (request, reply) => {
+      const transaction = await buyMessCreditListing({
+        listingId: request.params.id,
+        buyerId: request.currentUser!.id,
+        buyerName: request.currentUser!.fullName,
+      });
+      reply.code(201);
+      return { transaction };
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/dining/mess-credits/transactions',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'List mess credit buy/sell transaction history for the authenticated student',
+    },
+    handler: async (request) => {
+      const transactions = await listMessCreditTransactions(request.currentUser!.id);
+      return { transactions };
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/dining/mess-credits/transactions/:id/complete',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'Complete a pending mess credit transaction and transfer credit balances',
+      params: z.object({ id: z.string().uuid() }),
+    },
+    handler: async (request) => {
+      const transaction = await completeMessCreditTransaction({
+        transactionId: request.params.id,
+        userId: request.currentUser!.id,
+      });
+      return { transaction };
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/dining/mess-credits/transactions/:id/cancel',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'Cancel a pending mess credit transaction and reopen the listing',
+      params: z.object({ id: z.string().uuid() }),
+    },
+    handler: async (request) => {
+      const transaction = await cancelMessCreditTransaction({
+        transactionId: request.params.id,
+        userId: request.currentUser!.id,
+      });
+      return { transaction };
     },
   });
 }

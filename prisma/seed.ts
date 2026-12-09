@@ -273,6 +273,133 @@ async function main(): Promise<void> {
     },
   });
 
+  // Paid Messes (L-paid, K-paid, F-paid, T-paid)
+  const paidMessTimings = {
+    breakfast: '07:00 - 09:30',
+    lunch: '12:00 - 14:30',
+    snacks: '16:30 - 18:00',
+    dinner: '19:30 - 21:45',
+  };
+
+  const paidMessSpecs = [
+    { code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
+    { code: 'K-PAID', name: 'K-Block Paid Mess', block: 'MH-K Block' },
+    { code: 'F-PAID', name: 'F-Block Paid Mess', block: 'LH-F Block' },
+    { code: 'T-PAID', name: 'T-Block Paid Mess', block: 'MH-T Block' },
+  ] as const;
+
+  const paidMesses = await Promise.all(
+    paidMessSpecs.map((spec) =>
+      prisma.mess.upsert({
+        where: { code: spec.code },
+        update: {},
+        create: {
+          code: spec.code,
+          name: spec.name,
+          block: spec.block,
+          type: 'PAID',
+          timings: paidMessTimings,
+        },
+      })
+    )
+  );
+
+  // VIT Vellore Campus Restaurants & Food Courts
+  const restaurantSpecs = [
+    {
+      code: 'DARLING-FC',
+      name: 'Darling Food Court (FC)',
+      block: 'Near TT / SJT',
+      type: 'FOOD_PARK' as const,
+      timings: { morning: '08:00 - 11:30', lunch: '11:30 - 16:00', evening: '16:00 - 21:30' },
+    },
+    {
+      code: 'FOOD-PARK',
+      name: 'Food Park (Foodcy)',
+      block: 'MH-L / K Block Area',
+      type: 'FOOD_PARK' as const,
+      timings: { morning: '08:00 - 12:00', lunch: '12:00 - 16:00', dinner: '16:00 - 22:30' },
+    },
+    {
+      code: 'GDN-CANTEEN',
+      name: 'GDN Canteen',
+      block: 'GDN Block',
+      type: 'RESTAURANT' as const,
+      timings: { allDay: '07:30 - 19:30' },
+    },
+    {
+      code: 'DOMINOS-SJT',
+      name: "Domino's Pizza",
+      block: 'Near SJT',
+      type: 'RESTAURANT' as const,
+      timings: { allDay: '11:00 - 22:30' },
+    },
+    {
+      code: 'DC-BAKERY',
+      name: 'DC Bakery & Cafe',
+      block: 'Near TT',
+      type: 'RESTAURANT' as const,
+      timings: { allDay: '08:00 - 21:00' },
+    },
+    {
+      code: 'MADRAS-COFFEE',
+      name: 'Madras Coffee House',
+      block: 'Main Campus Walkway',
+      type: 'RESTAURANT' as const,
+      timings: { allDay: '07:30 - 20:30' },
+    },
+    {
+      code: 'GOOD-VIBES',
+      name: 'Good Vibes Cafe',
+      block: 'Near LH-F Block',
+      type: 'RESTAURANT' as const,
+      timings: { allDay: '09:00 - 21:30' },
+    },
+    {
+      code: 'NESCAFE-SJT',
+      name: 'Nescafe Kiosk',
+      block: 'SJT / PRP Courtyard',
+      type: 'RESTAURANT' as const,
+      timings: { allDay: '08:00 - 20:00' },
+    },
+    {
+      code: 'SRRC-DINING',
+      name: 'SRRC Mess & Dining',
+      block: 'MH-L / K Block Area',
+      type: 'RESTAURANT' as const,
+      timings: { breakfast: '07:30 - 09:30', lunch: '12:00 - 14:30', dinner: '19:30 - 21:30' },
+    },
+  ];
+
+  await Promise.all(
+    restaurantSpecs.map((spec) =>
+      prisma.mess.upsert({
+        where: { code: spec.code },
+        update: {},
+        create: spec,
+      })
+    )
+  );
+
+  // Seed initial Paid Mess credit balances for demo students
+  const initialBalances = [
+    { userId: student.id, messId: paidMesses[0]!.id, remainingCredits: 18 },
+    { userId: student.id, messId: paidMesses[1]!.id, remainingCredits: 12 },
+    { userId: student.id, messId: paidMesses[3]!.id, remainingCredits: 6 },
+    { userId: peerStudent.id, messId: paidMesses[2]!.id, remainingCredits: 22 },
+    { userId: peerStudent.id, messId: paidMesses[0]!.id, remainingCredits: 9 },
+  ];
+
+  await Promise.all(
+    initialBalances.map((bal) =>
+      prisma.messCreditBalance.upsert({
+        where: { userId_messId: { userId: bal.userId, messId: bal.messId } },
+        update: {},
+        create: bal,
+      })
+    )
+  );
+
   for (const day of [1, 2, 3, 4, 5]) {
     await prisma.messMenu.upsert({
       where: { messId_dayOfWeek_mealType: { messId: darlingMess.id, dayOfWeek: day, mealType: 'LUNCH' } },

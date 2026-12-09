@@ -52,6 +52,24 @@ export async function createHostelRequest(params: {
   const prisma = getPrisma();
 
   return prisma.$transaction(async (transaction) => {
+    if (params.type === 'CLEANING') {
+      // Serialize check-and-create for a student's cleaning requests.
+      await transaction.$queryRaw`
+        SELECT id FROM user_profiles WHERE id = ${params.userId}::uuid FOR UPDATE
+      `;
+      const recentRequest = await transaction.hostelRequest.findFirst({
+        where: {
+          userId: params.userId,
+          type: 'CLEANING',
+          createdAt: { gte: new Date(Date.now() - CLEANING_COOLDOWN_MS) },
+        },
+        select: { id: true },
+      });
+      if (recentRequest) {
+        throw Errors.tooManyRequests('A room cleaning request was already submitted in the last 2 hours.');
+      }
+    }
+
     const request = await transaction.hostelRequest.create({
       data: {
         type: params.type,
@@ -72,5 +90,5 @@ export async function createHostelRequest(params: {
     });
 
     return request;
-  });
+  }, { isolationLevel: 'ReadCommitted' });
 }

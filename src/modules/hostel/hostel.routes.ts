@@ -70,6 +70,10 @@ function hostelRequestRateLimit() {
   };
 }
 
+function hostelRequestResponse<T extends { room: string }>(request: T) {
+  return { ...request, roomNumber: request.room };
+}
+
 async function requireHostelMemberLocation(
   user: { hostelBlock?: string | null; roomNumber?: string | null; phone?: string | null },
   target: 'cleaning' | 'maintenance'
@@ -116,6 +120,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
     method: 'POST',
     url: '/api/v1/hostel/cleaning',
     preHandler: [requireAuth],
+    config: { rateLimit: hostelRequestRateLimit() },
     schema: {
       tags: ['Hostel'],
       summary: 'Request room cleaning',
@@ -137,7 +142,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
         notification,
       });
       reply.code(201);
-      return { request: created, deliveryStatus: 'PENDING' as const };
+      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const };
     },
   });
 
@@ -176,7 +181,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
         notification,
       });
       reply.code(201);
-      return { request: created, deliveryStatus: 'PENDING' as const };
+      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const };
     },
   });
 
@@ -196,7 +201,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
       });
       return {
         requests: requests.map(({ outbox, ...hostelRequest }) => ({
-          ...hostelRequest,
+          ...hostelRequestResponse(hostelRequest),
           deliveryStatus: outbox?.status ?? 'PENDING',
         })),
       };

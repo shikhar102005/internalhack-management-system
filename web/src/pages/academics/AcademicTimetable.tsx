@@ -3,7 +3,7 @@ import { BookOpen, CalendarDays, Clock3, FileUp, MapPin, X } from 'lucide-react'
 import { Link } from 'react-router-dom';
 import { apiRequest } from '../../lib/api.ts';
 import { isDashboardPreview } from '../../lib/dashboard-preview.ts';
-import { DashboardPages } from '../../components/DashboardPage.tsx';
+import { defaultTimetableDay, TimetableDayPicker } from './TimetableDayPicker.tsx';
 import {
   academicsApi, clockTime, days, messageFrom, textField, useAcademicRequest,
   type Course, type Timetable, type TimetableEntry,
@@ -192,7 +192,7 @@ function TimetableEditor({ initialSlots, courses, token, finish }: EditorProps) 
 }
 
 export function AcademicTimetable({ token, courses }: { token?: string; courses: Course[] }) {
-  const [selectedDay, setSelectedDay] = useState(0);
+  const [selectedDay, setSelectedDay] = useState<number>();
   const [minDuration, setMinDuration] = useState(40);
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -207,7 +207,7 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
     <div className="academic-state">
       <CalendarDays aria-hidden="true" />
       <h2>Your weekly timetable</h2>
-      <p>Sign in to add classes and see available study windows.</p>
+      <p>Sign in to VITSY to connect your own VTOP timetable.</p>
       <Link to="/login" className="academic-button">Sign in to use the timetable</Link>
     </div>
   );
@@ -231,30 +231,23 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
     }} />
   );
 
+  const day = selectedDay ?? defaultTimetableDay(timetable.occupiedSlots, days.length);
   const entries = [
     ...timetable.occupiedSlots.map((slot) => ({ kind: 'class' as const, slot })),
     ...timetable.freeSlots.map((slot) => ({ kind: 'free' as const, slot })),
-  ].filter(({ slot }) => !selectedDay || slot.dayOfWeek === selectedDay)
-    .sort((a, b) => a.slot.dayOfWeek - b.slot.dayOfWeek || a.slot.startMinute - b.slot.startMinute);
+  ].filter(({ slot }) => slot.dayOfWeek === day)
+    .sort((a, b) => a.slot.startMinute - b.slot.startMinute);
 
   return (
     <>
       {saved !== undefined && <p className="academic-feedback" role="status">Saved {saved} {saved === 1 ? 'class' : 'classes'} to your timetable.</p>}
       <div className="academic-toolbar academic-spread">
         {timetable.hasTimetable ? (
-          <div className="academic-row">
-            <label className="academic-select"><span className="sr-only">Show day</span>
-              <select value={selectedDay} onChange={(event) => setSelectedDay(Number(event.target.value))}>
-                <option value={0}>All days</option>
-                {days.map((day, i) => <option key={day} value={i + 1}>{day}</option>)}
-              </select>
-            </label>
-            <label className="academic-select">Min. free time
-              <select value={minDuration} onChange={(event) => setMinDuration(Number(event.target.value))}>
-                {[15, 30, 40, 60, 90].map((duration) => <option key={duration} value={duration}>{duration} min</option>)}
-              </select>
-            </label>
-          </div>
+          <label className="academic-select">Min. free time
+            <select value={minDuration} onChange={(event) => setMinDuration(Number(event.target.value))}>
+              {[15, 30, 40, 60, 90].map((duration) => <option key={duration} value={duration}>{duration} min</option>)}
+            </select>
+          </label>
         ) : <h2 className="academic-subtitle">Set up your timetable</h2>}
         {!preview && <button type="button" className="academic-button" onClick={() => { setEditing(true); setSaved(undefined); }}>
           {timetable.hasTimetable ? 'Edit timetable' : 'Add classes'}
@@ -263,43 +256,47 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
       {!timetable.hasTimetable ? (
         <p className="academic-state">Add classes manually or import a timetable JSON file to find free slots.</p>
       ) : (
-        <DashboardPages key={selectedDay + ':' + minDuration} compact limit={3} items={entries} label="Timetable" empty="No classes or free windows for this day."
-          renderItem={(entry) => {
-                    if (entry.kind === 'class') {
-                      const { slot } = entry;
-                      return (
-                        <article className="academic-slot academic-day" key={slot.id}>
-                          <span className="academic-slot-time"><BookOpen aria-hidden="true" />{clockTime(slot.startMinute)}–{clockTime(slot.endMinute)}</span>
-                          <div>
-                            <p>{days[slot.dayOfWeek - 1]}</p>
-                            <strong>{slot.course.code} · {slot.course.title}</strong>
-                            {(slot.roomCode || slot.facultyName) && <p>{[slot.roomCode, slot.facultyName].filter(Boolean).join(' · ')}</p>}
-                          </div>
-                        </article>
-                      );
-                    }
-                    const { slot } = entry;
-                    const suggestions = slot.suggestedStudyGroups.length || slot.suggestedFacilities.length;
-                    return (
-                      <article className="academic-slot academic-day academic-free" key={`free-${slot.dayOfWeek}-${slot.startMinute}`}>
-                        <span className="academic-slot-time"><Clock3 aria-hidden="true" />{slot.startLabel}–{slot.endLabel}</span>
-                        <div>
-                          <p>{days[slot.dayOfWeek - 1]}</p><strong>{slot.durationMinutes} min free</strong>
-                          {Boolean(suggestions) && <details>
-                            <summary>Study suggestions</summary>
-                            <ul>
-                              {slot.suggestedStudyGroups.map((group) => (
-                                <li key={group.id}><Link to={`?view=groups&group=${encodeURIComponent(group.id)}`}>{group.name}</Link></li>
-                              ))}
-                              {slot.suggestedFacilities.map((place) => (
-                                <li key={place.id}><MapPin aria-hidden="true" />{place.name} · {place.locationText}</li>
-                              ))}
-                            </ul>
-                          </details>}
-                        </div>
-                      </article>
-                    );
-          }} />
+        <>
+          <TimetableDayPicker selected={day} onSelect={setSelectedDay} />
+          <section className="academic-day academic-day-schedule" aria-labelledby="saved-timetable-day-title">
+            <h3 id="saved-timetable-day-title">{days[day - 1]}</h3>
+            {entries.length ? entries.map((entry) => {
+              if (entry.kind === 'class') {
+                const { slot } = entry;
+                return (
+                  <article className="academic-slot" key={slot.id}>
+                    <span className="academic-slot-time"><BookOpen aria-hidden="true" />{clockTime(slot.startMinute)}–{clockTime(slot.endMinute)}</span>
+                    <div>
+                      <strong>{slot.course.code} · {slot.course.title}</strong>
+                      {(slot.roomCode || slot.facultyName) && <p>{[slot.roomCode, slot.facultyName].filter(Boolean).join(' · ')}</p>}
+                    </div>
+                  </article>
+                );
+              }
+              const { slot } = entry;
+              const suggestions = slot.suggestedStudyGroups.length || slot.suggestedFacilities.length;
+              return (
+                <article className="academic-slot academic-free" key={`free-${slot.dayOfWeek}-${slot.startMinute}`}>
+                  <span className="academic-slot-time"><Clock3 aria-hidden="true" />{slot.startLabel}–{slot.endLabel}</span>
+                  <div>
+                    <strong>{slot.durationMinutes} min free</strong>
+                    {Boolean(suggestions) && <details>
+                      <summary>Study suggestions</summary>
+                      <ul>
+                        {slot.suggestedStudyGroups.map((group) => (
+                          <li key={group.id}><Link to={`?view=groups&group=${encodeURIComponent(group.id)}`}>{group.name}</Link></li>
+                        ))}
+                        {slot.suggestedFacilities.map((place) => (
+                          <li key={place.id}><MapPin aria-hidden="true" />{place.name} · {place.locationText}</li>
+                        ))}
+                      </ul>
+                    </details>}
+                  </div>
+                </article>
+              );
+            }) : <p className="academic-day-empty">No classes or free windows for this day.</p>}
+          </section>
+        </>
       )}
     </>
   );

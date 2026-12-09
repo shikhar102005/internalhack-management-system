@@ -185,7 +185,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     ).toBeInTheDocument();
   });
 
-  it('hides sidebar Sign in button and shows VTOP Credential Vault on Alerts & Account when logged in', async () => {
+  it('shows the VTOP connector in Alerts for signed-in students', async () => {
     localStorage.setItem(
       'vit_campus_session',
       JSON.stringify({
@@ -209,15 +209,6 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
-      if (url.includes('/api/v1/integration/vtop/status')) {
-        return okJson({
-          connected: false,
-          savedCredentials: false,
-          vtopUsername: null,
-          portal: 'VTOP',
-          lastSyncedAt: null,
-        });
-      }
       if (url.includes('/api/v1/notifications')) {
         return okJson({ notifications: [] });
       }
@@ -230,12 +221,12 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       </MemoryRouter>
     );
 
-    expect(
-      await screen.findByRole('heading', { name: /vtop live portal connector/i })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByLabelText(/permanently save vtop credentials/i)
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'VTOP Live Portal Connector' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open my VTOP timetable' }))
+      .toHaveAttribute('href', '/dashboard/academics?view=timetable');
+    expect(await screen.findByRole('link', { name: 'Open private VTOP events' }))
+      .toHaveAttribute('href', '/dashboard/events?view=vtop');
+    expect(screen.queryByLabelText(/vtop password/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^sign in$/i })).not.toBeInTheDocument();
 
     localStorage.removeItem('vit_campus_session');
@@ -263,15 +254,6 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
           session: { accessToken: 'oauth-jwt', refreshToken: 'ref1' },
         });
       }
-      if (url.includes('/api/v1/integration/vtop/status')) {
-        return okJson({
-          connected: false,
-          savedCredentials: false,
-          vtopUsername: null,
-          portal: 'VTOP',
-          lastSyncedAt: null,
-        });
-      }
       if (url.includes('/api/v1/notifications')) {
         return okJson({ notifications: [] });
       }
@@ -287,7 +269,8 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     );
 
     expect(await screen.findByText(/signed in with google as shikhar pandey/i)).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: /vtop live portal connector/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+    expect(await screen.findByRole('link', { name: 'Open private VTOP events' })).toBeInTheDocument();
     localStorage.removeItem('vit_campus_session');
     window.history.replaceState(null, '', '/');
   });

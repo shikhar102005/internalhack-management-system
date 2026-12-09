@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
-import { Bell, ShieldCheck } from 'lucide-react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Bell, KeyRound, ShieldCheck } from 'lucide-react';
 import { DashboardPage, DashboardPages, DashboardTabs } from '../components/DashboardPage.tsx';
-import { VtopConnectPanel } from '../components/VtopConnectPanel.tsx';
 import {
   apiRequest,
   getStoredSession,
   saveStoredSession,
+  TIMETABLE_REAUTH_KEY,
   type NotificationRecord,
   type StoredSession,
 } from '../lib/api.ts';
@@ -29,6 +29,7 @@ function readOAuthCallbackParams() {
       queryParams.get('error'),
     accessToken: hashParams.get('access_token'),
     refreshToken: hashParams.get('refresh_token') ?? '',
+    returnToTimetable: sessionStorage.getItem(TIMETABLE_REAUTH_KEY) === '1',
   };
 }
 
@@ -40,17 +41,14 @@ export function NotificationsPage() {
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState<typeof tabs[number]['id']>('alerts');
 
-  const callbackRef = useRef<ReturnType<typeof readOAuthCallbackParams> | null>(null);
-  if (callbackRef.current === null) {
-    callbackRef.current = readOAuthCallbackParams();
-  }
+  const [callback] = useState(readOAuthCallbackParams);
   const exchangePromiseRef = useRef<Promise<{
     user: StoredSession['user'];
     session: { accessToken: string; refreshToken: string };
   }> | null>(null);
 
   const [exchangingOAuth, setExchangingOAuth] = useState<boolean>(() =>
-    Boolean(callbackRef.current?.accessToken || callbackRef.current?.oauthError)
+    Boolean(callback.accessToken || callback.oauthError)
   );
 
   async function loadNotifications() {
@@ -65,16 +63,13 @@ export function NotificationsPage() {
 
   useEffect(() => {
     let active = true;
-    const { oauthError, accessToken, refreshToken } = callbackRef.current ?? {
-      oauthError: null,
-      accessToken: null,
-      refreshToken: '',
-    };
+    const { oauthError, accessToken, refreshToken, returnToTimetable } = callback;
 
     if (oauthError) {
       window.history.replaceState(null, '', window.location.pathname);
       queueMicrotask(() => {
         if (!active) return;
+        sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
         setError(oauthError);
         setExchangingOAuth(false);
       });
@@ -100,9 +95,14 @@ export function NotificationsPage() {
           saveStoredSession(next);
           setSession(next);
           setNotice(`Signed in with Google as ${res.user.fullName}.`);
+          if (returnToTimetable) {
+            sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
+            void navigate('/dashboard/academics?view=timetable', { replace: true });
+          }
         })
         .catch((err: unknown) => {
           if (!active) return;
+          sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
           saveStoredSession(null);
           setSession(null);
           setError(err instanceof Error ? err.message : 'Google sign-in rejected');
@@ -119,7 +119,7 @@ export function NotificationsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [callback, navigate]);
 
   useEffect(() => {
     if (!session) return;
@@ -187,7 +187,15 @@ export function NotificationsPage() {
       <div className="dash-panel">
         {error && <p className="dash-feedback dash-error" role="alert">{error}</p>}
         {notice && <p className="dash-feedback" role="status">{notice}</p>}
-        {session && <VtopConnectPanel onSynced={() => void loadNotifications()} />}
+        {session && (
+          <section className="dash-card" aria-labelledby="vtop-portal-connector">
+            <div className="dash-row"><KeyRound aria-hidden="true" /><h2 id="vtop-portal-connector">VTOP Live Portal Connector</h2></div>
+            <div className="dash-row">
+              <Link className="dash-button" to="/dashboard/academics?view=timetable">Open my VTOP timetable</Link>
+              <Link className="dash-button" to="/dashboard/events?view=vtop">Open private VTOP events</Link>
+            </div>
+          </section>
+        )}
         {tab === 'alerts' ? (
           <DashboardPages
             items={alerts}

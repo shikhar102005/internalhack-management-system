@@ -426,6 +426,11 @@
 .dash-overview { align-items: stretch; }
 .dash-overview .dash-card { height: 100%; min-height: 7.2rem; }
 .dash-overview .dash-card > header { flex-wrap: wrap; }
+.dash-transport-page { min-height: calc(100dvh - 6.8rem); grid-template-rows: auto auto 1fr; }
+.dash-transport-page .dash-panel { align-content: space-between; min-height: 100%; padding: clamp(.85rem, 2vw, 1.35rem); gap: .85rem; }
+.dash-transport-page .dash-pages { flex: 1; align-content: space-between; gap: .85rem; }
+.dash-transport-page .dash-cards { align-items: stretch; gap: .85rem; }
+.dash-transport-page .dash-card { min-height: 10.5rem; align-content: space-between; padding: clamp(.85rem, 1.9vw, 1.25rem); }
 .dash-notification-body { white-space: pre-wrap; }
 
 .dash-content :is(.events-hub, .academics-workspace, .utilities-workspace) { background: transparent; min-height: 0; overflow: visible; }

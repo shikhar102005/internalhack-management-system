@@ -10,7 +10,14 @@ import {
   type NotificationRecord,
   type StoredSession,
 } from '../lib/api.ts';
-import { StatusBadge } from '../components/StatusBadge.tsx';
+import { DashboardPage, DashboardPages, DashboardTabs } from '../components/DashboardPage.tsx';
+import { isDashboardPreview } from '../lib/dashboard-preview.ts';
+
+const tabs = [{ id: 'alerts', label: 'Alerts' }, { id: 'account', label: 'Account' }] as const;
+const previewAlerts = [
+  { id: 'preview-alert-1', title: 'Possible match for your notebook', body: 'A found item was reported near the Central Library. Review it in Lost & Found.', tier: 1, module: 'UTILITIES', isRead: false },
+  { id: 'preview-alert-2', title: 'Campus Innovation Showcase', body: 'Upcoming student projects and live demos at PRP Auditorium.', tier: 2, module: 'EVENTS', isRead: false },
+];
 
 export function NotificationsPage() {
   const [session, setSession] = useState<StoredSession | null>(() => getStoredSession());
@@ -24,6 +31,7 @@ export function NotificationsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<typeof tabs[number]['id']>();
 
   async function loadNotifications() {
     if (!getStoredSession()) return;
@@ -212,57 +220,45 @@ export function NotificationsPage() {
     }
   }
 
+  const preview = isDashboardPreview();
+  const activeTab = tab ?? (session || preview ? 'alerts' : 'account');
+  const alerts = preview ? previewAlerts : notifications;
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-[#f3ece3]">
-          2-Tier Smart Alerts &amp; Supabase Account
-        </h1>
-        <p className="mt-1 text-sm text-[#c4b6a6]">
-          Tier 1 active personal matches always surface before Tier 2 module preference notifications.
-        </p>
-      </div>
-
-      {error && (
-        <div role="alert" className="rounded border border-[#9d433a] bg-[#381d1b] px-4 py-2.5 text-xs text-[#f49f96]">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="rounded border border-[#2f7b50] bg-[#1d3326] px-4 py-2.5 text-xs text-[#8fe2b0]">
-          {notice}
-        </div>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-12">
-        <section className="lg:col-span-5">
-          {session ? (
-            <div className="space-y-3 rounded-lg border border-[#3d342b] bg-[#241f1a] p-5 text-xs">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-[#3fa66b]" aria-hidden="true" />
-                <h2 className="text-sm font-bold text-[#f3ece3]">Authenticated Session</h2>
-              </div>
-              <div className="space-y-1.5 rounded border border-[#3d342b] bg-[#1a1714] p-3">
-                <p className="font-semibold text-[#f3ece3]">{session.user.fullName}</p>
-                <p className="font-mono-tabular text-[#c4b6a6]">{session.user.vitEmail}</p>
-                <p className="font-mono-tabular text-[#a69888]">
-                  Role: {session.user.role}
-                  {session.user.regNo ? ` · ${session.user.regNo}` : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  saveStoredSession(null);
-                  setSession(null);
-                  setNotifications([]);
-                }}
-                className="inline-flex h-9 w-full cursor-pointer items-center justify-center rounded border border-[#5a4d40] bg-[#1a1714] text-xs font-semibold text-[#f3ece3] hover:bg-[#322b24]"
-              >
-                Sign Out
-              </button>
-            </div>
-          ) : (
+    <DashboardPage title="Alerts & Account" icon={Bell} color="pink">
+      <DashboardTabs tabs={tabs} selected={activeTab} onSelect={setTab} label="Alerts and account sections" />
+      <div className="dash-panel">
+        {error && <p className="dash-feedback dash-error" role="alert">{error}</p>}
+        {notice && <p className="dash-feedback" role="status">{notice}</p>}
+        {activeTab === 'alerts' ? (
+          <DashboardPages items={session || preview ? alerts : []} label="Alert" limit={2}
+            empty={session ? 'No notifications yet.' : 'Sign in to see your notifications.'}
+            renderItem={(alert) => (
+              <article key={alert.id} className="dash-card">
+                <div className="dash-row dash-between">
+                  <span className={`dash-chip${alert.tier === 1 ? ' dash-chip-warn' : ''}`}>
+                    {alert.tier === 1 ? 'Tier 1 · Personal' : 'Tier 2 · Module'}
+                  </span>
+                  <span className="dash-meta capitalize">{alert.module.toLowerCase()}</span>
+                </div>
+                <h2>{alert.title}</h2>
+                <p className="dash-notification-body">{alert.body}</p>
+                {!alert.isRead && !preview && (
+                  <button type="button" className="dash-button justify-self-start" onClick={() => void handleMarkRead(alert.id)}>Mark read</button>
+                )}
+              </article>
+            )} />
+        ) : session ? (
+          <section className="dash-card">
+            <div className="dash-row"><ShieldCheck aria-hidden="true" /><h2>Signed-in account</h2></div>
+            <p><strong>{session.user.fullName}</strong> · {session.user.vitEmail}</p>
+            <p className="dash-meta">{session.user.role}{session.user.regNo ? ' · ' + session.user.regNo : ''}</p>
+            <button type="button" className="dash-button justify-self-start" onClick={() => {
+              saveStoredSession(null);
+              setSession(null);
+              setNotifications([]);
+            }}>Sign Out</button>
+          </section>
+        ) : (
             <form
               onSubmit={handleAuthSubmit}
               className="space-y-3 rounded-lg border border-[#3d342b] bg-[#241f1a] p-5 text-xs"
@@ -370,56 +366,8 @@ export function NotificationsPage() {
                 </p>
               )}
             </form>
-          )}
-        </section>
-
-        <section className="space-y-3 lg:col-span-7">
-          <div className="flex items-center gap-2">
-            <Bell className="h-4 w-4 text-[#d9772c]" aria-hidden="true" />
-            <h2 className="text-base font-bold text-[#f3ece3]">Ranked Notification Feed</h2>
-          </div>
-
-          {!session ? (
-            <div className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-5 text-xs text-[#c4b6a6]">
-              Sign in on the left to inspect your personalized Tier 1 requirement alerts and Tier 2
-              module notifications.
-            </div>
-          ) : notifications.length === 0 ? (
-            <div className="rounded-lg border border-[#3d342b] bg-[#241f1a] p-5 text-xs text-[#c4b6a6]">
-              No notifications yet. Posting a Lost &amp; Found item, syncing VTOP, or registering for
-              an event triggers ranked alerts here.
-            </div>
-          ) : (
-            notifications.map((n) => (
-              <article
-                key={n.id}
-                className="space-y-2 rounded-lg border border-[#3d342b] bg-[#241f1a] p-4 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <StatusBadge
-                      label={n.tier === 1 ? 'Tier 1 · Requirement' : 'Tier 2 · Module'}
-                      tone={n.tier === 1 ? 'warn' : 'neutral'}
-                    />
-                    <span className="font-mono-tabular text-[#a69888]">{n.module}</span>
-                  </div>
-                  {!n.isRead && (
-                    <button
-                      type="button"
-                      onClick={() => void handleMarkRead(n.id)}
-                      className="cursor-pointer text-[#a7c6ff] hover:underline"
-                    >
-                      Mark read
-                    </button>
-                  )}
-                </div>
-                <h3 className="text-sm font-bold text-[#f3ece3]">{n.title}</h3>
-                <p className="text-[#c4b6a6]">{n.body}</p>
-              </article>
-            ))
-          )}
-        </section>
+        )}
       </div>
-    </div>
+    </DashboardPage>
   );
 }

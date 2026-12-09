@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, PackageSearch, Search, ShoppingBag, UsersRound } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FluidGrid } from '../components/landing/FluidGrid.tsx';
+import { DashboardPages } from '../components/DashboardPage.tsx';
 import { getStoredSession } from '../lib/api.ts';
 import { ListingCard, ProjectCard, ReportCard } from './utilities/UtilityCards.tsx';
 import { createLabels, UtilityCreateForm, type UtilitySection } from './utilities/UtilityForms.tsx';
@@ -119,11 +119,10 @@ export function UtilitiesPage() {
 
   return (
     <div className="vitsy utilities-workspace">
-      <FluidGrid />
       <div className="utility-stage">
         <header className="utility-hero">
           <div className="utility-title">
-            <h1>Student<br />Utilities</h1>
+            <h1>Student <br />Utilities</h1>
           </div>
           <div className="utility-hero-action">
             <h2><SectionIcon aria-hidden="true" /> {selected.name}</h2>
@@ -211,10 +210,10 @@ export function UtilitiesPage() {
                   {(query || category || kind || status) && <button type="button" className="utility-link-button" onClick={clearFilters}>Clear filters</button>}
                 </div>
               ) : (
-                <div className="utility-cards">
-                  {view === 'lost-found' && reports.data?.items.map((item) => <ReportCard key={item.id} item={item} {...cardControls} />)}
-                  {view === 'marketplace' && listings.data?.items.map((item) => <ListingCard key={item.id} item={item} {...cardControls} />)}
-                  {view === 'collaborators' && visibleProjects.map((post) => <ProjectCard key={post.id} post={post} {...cardControls} />)}
+                <div>
+                  {!compose && view === 'lost-found' && <DashboardPages key={endpoint} items={reports.data?.items ?? []} label="Report" limit={2} renderItem={(item) => <ReportCard key={item.id} item={item} {...cardControls} />} />}
+                  {!compose && view === 'marketplace' && <DashboardPages key={endpoint} items={listings.data?.items ?? []} label="Listing" limit={2} renderItem={(item) => <ListingCard key={item.id} item={item} {...cardControls} />} />}
+                  {!compose && view === 'collaborators' && <DashboardPages key={endpoint + query} items={visibleProjects} label="Project" limit={2} renderItem={(post) => <ProjectCard key={post.id} post={post} {...cardControls} />} />}
                 </div>
               )}
           </div>

@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Accessibility,
   Compass,
   ExternalLink,
   Layers,
-  Menu,
   RefreshCw,
   Route,
   X,
@@ -19,15 +18,14 @@ import {
 import { CAMPUS_MAP_URL } from '../lib/constants.ts';
 
 interface CampusMapEmbedProps {
-  onOpenMobileMenu?: () => void;
-  showMenuTrigger?: boolean;
+  menuToggle?: ReactNode;
 }
 
 /**
  * Full-bleed navigation workspace embedding the local self-hosted VIT campus map,
  * paired with an optional collapsible Indoor A* Assist drawer backed by Fastify APIs.
  */
-export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: CampusMapEmbedProps) {
+export function CampusMapEmbed({ menuToggle }: CampusMapEmbedProps) {
   const [mapUrl, setMapUrl] = useState<string>(CAMPUS_MAP_URL);
   const [iframeKey, setIframeKey] = useState<number>(0);
   const [loaded, setLoaded] = useState<boolean>(false);
@@ -138,16 +136,7 @@ export function CampusMapEmbed({ onOpenMobileMenu, showMenuTrigger = false }: Ca
     <div className="flex h-full min-h-0 flex-col bg-[#1a1714]">
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#3d342b] bg-[#1a1714] px-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          {showMenuTrigger && (
-            <button
-              type="button"
-              onClick={onOpenMobileMenu}
-              aria-label="Open dashboard menu"
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[#3d342b] bg-[#241f1a] text-[#f3ece3] transition-colors duration-150 hover:bg-[#322b24] lg:hidden"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-          )}
+          {menuToggle}
           <div className="flex items-center gap-2">
             <Compass className="h-4 w-4 shrink-0 text-[#d9772c]" aria-hidden="true" />
             <span className="truncate text-sm font-semibold text-[#f3ece3]">

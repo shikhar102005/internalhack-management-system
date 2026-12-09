@@ -1,3 +1,5 @@
+import { dashboardPreviewResponse } from './dashboard-preview.ts';
+
 const AUTH_STORAGE_KEY = 'vit_campus_session';
 
 export interface StoredSession {
@@ -51,6 +53,8 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit & { token?: string } = {}
 ): Promise<T> {
+  const preview = dashboardPreviewResponse(path, options);
+  if (preview) return preview as T;
   const session = getStoredSession();
   const token = options.token ?? session?.accessToken;
   const headers = new Headers(options.headers);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUpRight, CalendarDays, Clock3, MapPin, Search, Users, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FluidGrid } from '../components/landing/FluidGrid.tsx';
+import { DashboardPages } from '../components/DashboardPage.tsx';
 import { apiRequest, getStoredSession, type CampusEventRecord, type MeetupRecord } from '../lib/api.ts';
 import { EventForm, MeetupForm } from './events/CommunityForms.tsx';
 import { meetupCategories, type ClubRecord } from './events/types.ts';
@@ -194,11 +194,10 @@ export function EventsPage() {
 
   return (
     <div className="vitsy events-hub">
-      <FluidGrid />
       <div className="events-stage">
         <header className="events-hero">
           <div className="events-hero-main">
-            <h1>Events &amp;<br />Communities</h1>
+            <h1>Events &amp; <br />Communities</h1>
             <p>Find what’s happening at VIT.</p>
           </div>
           <section className="events-hero-side" aria-labelledby="next-on-campus">
@@ -292,8 +291,8 @@ export function EventsPage() {
                 {term || category || clubId ? 'Nothing matches your filters.' : section === 'clubs' ? 'No clubs have been listed yet.' : `No upcoming ${section}.`}
               </p>
             ) : (
-              <div className="events-grid">
-                {section === 'events' && visibleEvents.map((event) => {
+              <div>
+                {!form && section === 'events' && <DashboardPages key={term + (clubId ?? '')} items={visibleEvents} label="Event" limit={2} renderItem={(event) => {
                   const url = registrationLink(event.registrationUrl);
                   const internal = event.isInternalRegistration !== false;
                   return (
@@ -337,8 +336,8 @@ export function EventsPage() {
                       </div>
                     </article>
                   );
-                })}
-                {section === 'clubs' && visibleClubs.map((club) => {
+                }} />}
+                {section === 'clubs' && <DashboardPages key={term} items={visibleClubs} label="Club" limit={2} renderItem={(club) => {
                   const upcoming = events.items.filter((event) => event.club?.id === club.id);
                   return (
                     <article className="events-card" key={club.id}>
@@ -357,8 +356,8 @@ export function EventsPage() {
                       </div>
                     </article>
                   );
-                })}
-                {section === 'meetups' && visibleMeetups.map((meetup) => {
+                }} />}
+                {!form && section === 'meetups' && <DashboardPages key={term + category} items={visibleMeetups} label="Meetup" limit={2} renderItem={(meetup) => {
                   const full = meetup._count.participants >= meetup.maxPeople;
                   return (
                     <article className="events-card events-meetup" key={meetup.id}>
@@ -383,7 +382,7 @@ export function EventsPage() {
                       </div>
                     </article>
                   );
-                })}
+                }} />}
               </div>
             )}
           </div>

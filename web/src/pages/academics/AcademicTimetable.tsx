@@ -2,6 +2,8 @@ import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { BookOpen, CalendarDays, Clock3, FileUp, MapPin, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiRequest } from '../../lib/api.ts';
+import { isDashboardPreview } from '../../lib/dashboard-preview.ts';
+import { DashboardPages } from '../../components/DashboardPage.tsx';
 import {
   academicsApi, clockTime, days, messageFrom, textField, useAcademicRequest,
   type Course, type Timetable, type TimetableEntry,
@@ -195,12 +197,13 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<number>();
+  const preview = isDashboardPreview();
   const request = useAcademicRequest<Timetable>(
-    token ? `${academicsApi}/timetable/free-slots?includeSaturday=true&minDurationMinutes=${minDuration}` : null,
+    token || preview ? `${academicsApi}/timetable/free-slots?includeSaturday=true&minDurationMinutes=${minDuration}` : null,
     token, revision,
   );
 
-  if (!token) return (
+  if (!token && !preview) return (
     <div className="academic-state">
       <CalendarDays aria-hidden="true" />
       <h2>Your weekly timetable</h2>
@@ -218,7 +221,7 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
   );
 
   const timetable = request.data;
-  if (editing) return (
+  if (editing && token && !preview) return (
     <TimetableEditor initialSlots={timetable.occupiedSlots} courses={courses} token={token} finish={(count) => {
       setEditing(false);
       if (count !== undefined) {
@@ -227,6 +230,12 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
       }
     }} />
   );
+
+  const entries = [
+    ...timetable.occupiedSlots.map((slot) => ({ kind: 'class' as const, slot })),
+    ...timetable.freeSlots.map((slot) => ({ kind: 'free' as const, slot })),
+  ].filter(({ slot }) => !selectedDay || slot.dayOfWeek === selectedDay)
+    .sort((a, b) => a.slot.dayOfWeek - b.slot.dayOfWeek || a.slot.startMinute - b.slot.startMinute);
 
   return (
     <>
@@ -247,48 +256,35 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
             </label>
           </div>
         ) : <h2 className="academic-subtitle">Set up your timetable</h2>}
-        <button type="button" className="academic-button" onClick={() => { setEditing(true); setSaved(undefined); }}>
+        {!preview && <button type="button" className="academic-button" onClick={() => { setEditing(true); setSaved(undefined); }}>
           {timetable.hasTimetable ? 'Edit timetable' : 'Add classes'}
-        </button>
+        </button>}
       </div>
       {!timetable.hasTimetable ? (
         <p className="academic-state">Add classes manually or import a timetable JSON file to find free slots.</p>
       ) : (
-        <div className="academic-week">
-          {days.map((day, index) => {
-            const dayNumber = index + 1;
-            if (selectedDay && selectedDay !== dayNumber) return null;
-            const classes = timetable.occupiedSlots.filter((slot) => slot.dayOfWeek === dayNumber);
-            const windows = timetable.freeSlots.filter((slot) => slot.dayOfWeek === dayNumber);
-            const entries = [
-              ...classes.map((slot) => ({ kind: 'class' as const, slot, time: slot.startMinute })),
-              ...windows.map((slot) => ({ kind: 'free' as const, slot, time: slot.startMinute })),
-            ].sort((a, b) => a.time - b.time);
-            return (
-              <section key={day} className="academic-day" aria-labelledby={`academic-day-${index}`}>
-                <h2 id={`academic-day-${index}`}>{day}</h2>
-                {!entries.length && <p className="academic-day-empty">No classes or free windows for this day.</p>}
-                <ul>
-                  {entries.map((entry) => {
+        <DashboardPages key={selectedDay + ':' + minDuration} compact limit={3} items={entries} label="Timetable" empty="No classes or free windows for this day."
+          renderItem={(entry) => {
                     if (entry.kind === 'class') {
                       const { slot } = entry;
                       return (
-                        <li className="academic-slot" key={slot.id}>
+                        <article className="academic-slot academic-day" key={slot.id}>
                           <span className="academic-slot-time"><BookOpen aria-hidden="true" />{clockTime(slot.startMinute)}–{clockTime(slot.endMinute)}</span>
                           <div>
+                            <p>{days[slot.dayOfWeek - 1]}</p>
                             <strong>{slot.course.code} · {slot.course.title}</strong>
                             {(slot.roomCode || slot.facultyName) && <p>{[slot.roomCode, slot.facultyName].filter(Boolean).join(' · ')}</p>}
                           </div>
-                        </li>
+                        </article>
                       );
                     }
                     const { slot } = entry;
                     const suggestions = slot.suggestedStudyGroups.length || slot.suggestedFacilities.length;
                     return (
-                      <li className="academic-slot academic-free" key={`free-${slot.startMinute}`}>
+                      <article className="academic-slot academic-day academic-free" key={`free-${slot.dayOfWeek}-${slot.startMinute}`}>
                         <span className="academic-slot-time"><Clock3 aria-hidden="true" />{slot.startLabel}–{slot.endLabel}</span>
                         <div>
-                          <strong>{slot.durationMinutes} min free</strong>
+                          <p>{days[slot.dayOfWeek - 1]}</p><strong>{slot.durationMinutes} min free</strong>
                           {Boolean(suggestions) && <details>
                             <summary>Study suggestions</summary>
                             <ul>
@@ -301,15 +297,9 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
                             </ul>
                           </details>}
                         </div>
-                      </li>
+                      </article>
                     );
-                  })}
-                </ul>
-                {!windows.length && classes.length > 0 && <p className="academic-day-empty">No gaps of at least {minDuration} minutes.</p>}
-              </section>
-            );
-          })}
-        </div>
+          }} />
       )}
     </>
   );

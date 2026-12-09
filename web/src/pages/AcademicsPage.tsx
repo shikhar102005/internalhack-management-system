@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Clock3, MapPin, Search, Users } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FluidGrid } from '../components/landing/FluidGrid.tsx';
+import { DashboardPages } from '../components/DashboardPage.tsx';
 import { apiRequest, getStoredSession } from '../lib/api.ts';
 import { CourseOptions, ShareNoteForm, StudyGroupForm } from './academics/AcademicForms.tsx';
 import { AcademicTimetable } from './academics/AcademicTimetable.tsx';
@@ -84,7 +84,6 @@ export function AcademicsPage() {
 
   return (
     <div className="vitsy academics-workspace">
-      <FluidGrid />
       <div className="academic-stage">
         <header className="academic-header">
           <div className="academic-title-panel">
@@ -175,14 +174,14 @@ export function AcademicsPage() {
                     <button type="button" className="academic-button academic-secondary" onClick={() => setRevision((value) => value + 1)}>Try again</button>
                   </div>
                 ) : (
-                  <div className="academic-cards">
+                  <div>
                     {view === 'notes' && notes.length === 0 &&
                       <p className="academic-state academic-wide">{search || course || faculty ? 'No notes match your filters.' : 'No notes have been shared yet.'}</p>}
                     {view === 'groups' && groups.length === 0 &&
                       <p className="academic-state academic-wide">
                         {selectedGroup ? 'This study group is no longer listed.' : search || course ? 'No groups match your filters.' : 'No study groups have been posted yet.'}
                       </p>}
-                    {view === 'notes' && notes.map((note) => {
+                    {!openForm && view === 'notes' && <DashboardPages key={search + course + faculty} items={notes} label="Note" limit={2} renderItem={(note) => {
                       const href = safeNoteLink(note.fileUrl);
                       const upvoted = Boolean(session && note.upvoted);
                       return (
@@ -216,8 +215,8 @@ export function AcademicsPage() {
                           </footer>
                         </article>
                       );
-                    })}
-                    {view === 'groups' && groups.map((group) => {
+                    }} />}
+                    {!openForm && view === 'groups' && <DashboardPages key={search + course + (selectedGroup ?? '')} items={groups} label="Study group" limit={2} renderItem={(group) => {
                       const joined = session && (group.hasJoined || session.user.id === group.creator?.id);
                       const full = group._count.members >= group.maxMembers;
                       return (
@@ -249,7 +248,7 @@ export function AcademicsPage() {
                           </footer>
                         </article>
                       );
-                    })}
+                    }} />}
                   </div>
                 )}
               </>

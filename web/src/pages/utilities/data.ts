@@ -18,6 +18,10 @@ export const conditions = [
 export const marketStatuses = [
   ['AVAILABLE', 'Available'], ['RESERVED', 'Reserved'], ['SOLD', 'Sold'],
 ] as const;
+export const directoryCategories = [
+  ['CAFE', 'Cafés'], ['SPORTS_COURT', 'Sports courts'], ['LIBRARY', 'Libraries'],
+  ['GYM', 'Gyms'], ['ATM', 'ATMs'], ['MEDICAL', 'Medical'],
+] as const;
 
 export type Report = LostFoundRecord & { occurredAt?: string; imageUrl?: string | null; pendingMatches?: number };
 export type Listing = MarketplaceRecord & { imageUrl?: string | null };
@@ -28,7 +32,7 @@ export type Match = {
 };
 export interface Application { id: string; message: string; user: { id: string; fullName: string } }
 
-const labels = new Map<string, string>([...categories, ...conditions, ...marketStatuses]);
+const labels = new Map<string, string>([...categories, ...conditions, ...marketStatuses, ...directoryCategories]);
 const moneyFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 const campusDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
 

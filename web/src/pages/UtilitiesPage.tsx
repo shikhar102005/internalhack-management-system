@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, PackageSearch, Search, ShoppingBag, UsersRound } from 'lucide-react';
+import { ArrowDown, Building2, PackageSearch, Search, ShoppingBag, UsersRound } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
-import { getStoredSession } from '../lib/api.ts';
-import { ListingCard, ProjectCard, ReportCard } from './utilities/UtilityCards.tsx';
-import { createLabels, UtilityCreateForm, type UtilitySection } from './utilities/UtilityForms.tsx';
+import { getStoredSession, type CampusFacilityRecord } from '../lib/api.ts';
+import { DirectoryCard, ListingCard, ProjectCard, ReportCard } from './utilities/UtilityCards.tsx';
+import { createLabels, UtilityCreateForm } from './utilities/UtilityForms.tsx';
 import {
-  categories, marketStatuses, requestError, useUtilityRequest, utilityApi, writeUtility,
+  categories, directoryCategories, label, marketStatuses, requestError, useUtilityRequest, utilityApi, writeUtility,
   type Listing, type Project, type Report, type RunUtilityAction,
 } from './utilities/data.ts';
 import './utilities/utilities.css';
@@ -15,7 +15,9 @@ const sections = [
   { id: 'lost-found', name: 'Lost & Found', icon: PackageSearch, about: 'Report a missing or found item and get alerts when a report looks like a match.' },
   { id: 'marketplace', name: 'Marketplace', icon: ShoppingBag, about: 'List an item for sale, exchange, or giveaway on campus.' },
   { id: 'collaborators', name: 'Collaborators', icon: UsersRound, about: 'Find teammates by project interests and skills.' },
+  { id: 'directory', name: 'Campus directory', icon: Building2, about: 'Browse campus cafés, libraries, gyms, ATMs, sports courts, and medical facilities with live hours.' },
 ] as const;
+type PageSection = typeof sections[number]['id'];
 
 export function UtilitiesPage() {
   const [params, setParams] = useSearchParams();
@@ -52,18 +54,24 @@ export function UtilitiesPage() {
 
   const filters = new URLSearchParams();
   if (mine && session) filters.set('mine', 'true');
-  if (view !== 'collaborators') {
+  if (view === 'lost-found' || view === 'marketplace') {
     if (query) filters.set('q', query);
     if (category) filters.set('category', category);
     if (kind) filters.set('kind', kind);
     if (status) filters.set('status', status);
   }
   const endpoint = utilityApi + '/' + view + (filters.size ? '?' + filters : '');
+  const directoryEndpoint = '/api/v1/services/directory' + (category ? '?category=' + encodeURIComponent(category) : '');
   const token = session?.accessToken;
   const reports = useUtilityRequest<{ items: Report[] }>(view === 'lost-found' ? endpoint : null, token, revision);
   const listings = useUtilityRequest<{ items: Listing[] }>(view === 'marketplace' ? endpoint : null, token, revision);
   const projects = useUtilityRequest<{ posts: Project[] }>(view === 'collaborators' ? endpoint : null, token, revision);
-  const feed = view === 'lost-found' ? reports : view === 'marketplace' ? listings : projects;
+  const directory = useUtilityRequest<{ facilities: CampusFacilityRecord[] }>(
+    view === 'directory' ? directoryEndpoint : null, token, revision,
+  );
+  const feed = view === 'lost-found' ? reports :
+    view === 'marketplace' ? listings :
+      view === 'collaborators' ? projects : directory;
 
   function clearFilters() {
     setSearch('');
@@ -73,7 +81,7 @@ export function UtilitiesPage() {
     setStatus('');
   }
 
-  function changeSection(section: UtilitySection) {
+  function changeSection(section: PageSection) {
     setParams(section === 'lost-found' ? {} : { view: section });
     clearFilters();
     setMine(false);
@@ -113,8 +121,12 @@ export function UtilitiesPage() {
 
   const visibleProjects = (projects.data?.posts ?? []).filter((post) =>
     [post.title, post.description, post.domain, ...post.skillsNeeded].some((part) => part.toLowerCase().includes(query.toLowerCase())));
+  const visibleFacilities = (directory.data?.facilities ?? []).filter((place) =>
+    !query || [place.name, place.locationText, place.openHours, label(place.category), place.building?.name, place.building?.code]
+      .some((part) => part?.toLowerCase().includes(query.toLowerCase())));
   const hasResults = view === 'lost-found' ? reports.data?.items.length :
-    view === 'marketplace' ? listings.data?.items.length : visibleProjects.length;
+    view === 'marketplace' ? listings.data?.items.length :
+      view === 'collaborators' ? visibleProjects.length : visibleFacilities.length;
   const cardControls = { session, busy, revision, run };
 
   return (
@@ -127,7 +139,11 @@ export function UtilitiesPage() {
           <div className="utility-hero-action">
             <h2><SectionIcon aria-hidden="true" /> {selected.name}</h2>
             <p>{selected.about}</p>
-            {session ? (
+            {view === 'directory' ? (
+              <a href="#utility-content" className="utility-button utility-white">
+                Browse directory <ArrowDown aria-hidden="true" />
+              </a>
+            ) : session ? (
               <button type="button" className="utility-button utility-white" aria-expanded={compose} onClick={() => {
                 setCompose(true);
                 document.getElementById('utility-content')?.scrollIntoView({ block: 'start' });
@@ -145,7 +161,9 @@ export function UtilitiesPage() {
           </nav>
 
           <div className={`utility-board utility-board-${view}`}>
-            {compose && session && <UtilityCreateForm key={view} section={view} pending={busy} submit={create} cancel={() => setCompose(false)} />}
+            {compose && session && view !== 'directory' && (
+              <UtilityCreateForm key={view} section={view} pending={busy} submit={create} cancel={() => setCompose(false)} />
+            )}
             <form className="utility-toolbar" aria-label={`Search ${selected.name}`} onSubmit={(event) => {
               event.preventDefault();
               setQuery(search.trim());
@@ -154,17 +172,19 @@ export function UtilitiesPage() {
                 <Search aria-hidden="true" />
                 <span className="sr-only">Search term</span>
                 <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
-                  maxLength={120} placeholder={view === 'collaborators' ? 'Projects or skills' : 'Search items…'} />
+                  maxLength={120} placeholder={view === 'collaborators' ? 'Projects or skills' : view === 'directory' ? 'Facilities or locations…' : 'Search items…'} />
               </label>
               <button className="utility-button utility-white" type="submit">Search</button>
-              {view !== 'collaborators' && <>
+              {view !== 'collaborators' && (
                 <label className="utility-select">
                   <span className="sr-only">Category</span>
                   <select value={category} onChange={(event) => setCategory(event.target.value)}>
                     <option value="">All categories</option>
-                    {categories.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                    {(view === 'directory' ? directoryCategories : categories).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
                   </select>
                 </label>
+              )}
+              {(view === 'lost-found' || view === 'marketplace') && (
                 <label className="utility-select">
                   <span className="sr-only">{view === 'lost-found' ? 'Report type' : 'Listing type'}</span>
                   <select value={kind} onChange={(event) => setKind(event.target.value)}>
@@ -174,7 +194,7 @@ export function UtilitiesPage() {
                     </> : <><option value="SALE">Sale or giveaway</option><option value="EXCHANGE">Exchange</option></>}
                   </select>
                 </label>
-              </>}
+              )}
               {view === 'lost-found' && <label className="utility-select">
                 <span className="sr-only">Report status</span>
                 <select value={status} onChange={(event) => setStatus(event.target.value)}>
@@ -189,7 +209,7 @@ export function UtilitiesPage() {
                   {marketStatuses.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
                 </select>
               </label>}
-              {session && <label className="utility-own">
+              {session && view !== 'directory' && <label className="utility-own">
                 <input type="checkbox" checked={mine} onChange={(event) => { setMine(event.target.checked); setStatus(''); }} />
                 {view === 'lost-found' ? 'My reports' : view === 'marketplace' ? 'My listings' : 'My projects'}
               </label>}
@@ -206,7 +226,7 @@ export function UtilitiesPage() {
                 </div>
               ) : !hasResults ? (
                 <div className="utility-state" role="status">
-                  <p>{query || category || kind || status ? 'Nothing matches your filters.' : mine ? 'You haven’t posted here yet.' : 'No posts yet.'}</p>
+                  <p>{query || category || kind || status ? 'Nothing matches your filters.' : view === 'directory' ? 'No facilities found.' : mine ? 'You haven’t posted here yet.' : 'No posts yet.'}</p>
                   {(query || category || kind || status) && <button type="button" className="utility-link-button" onClick={clearFilters}>Clear filters</button>}
                 </div>
               ) : (
@@ -214,6 +234,7 @@ export function UtilitiesPage() {
                   {!compose && view === 'lost-found' && <DashboardPages key={endpoint} items={reports.data?.items ?? []} label="Report" limit={2} renderItem={(item) => <ReportCard key={item.id} item={item} {...cardControls} />} />}
                   {!compose && view === 'marketplace' && <DashboardPages key={endpoint} items={listings.data?.items ?? []} label="Listing" limit={2} renderItem={(item) => <ListingCard key={item.id} item={item} {...cardControls} />} />}
                   {!compose && view === 'collaborators' && <DashboardPages key={endpoint + query} items={visibleProjects} label="Project" limit={2} renderItem={(post) => <ProjectCard key={post.id} post={post} {...cardControls} />} />}
+                  {!compose && view === 'directory' && <DashboardPages key={directoryEndpoint + query} items={visibleFacilities} label="Directory" limit={4} renderItem={(place) => <DirectoryCard key={place.id} place={place} />} />}
                 </div>
               )}
           </div>

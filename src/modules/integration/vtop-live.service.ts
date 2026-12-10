@@ -808,6 +808,10 @@ export async function connectVtopAccount(
     if (!pending || pending.userId !== user.id) {
       throw Errors.badRequest('CAPTCHA challenge expired or invalid. Please retry.');
     }
+    if (pending.username.trim().toLowerCase() !== input.username.trim().toLowerCase() ||
+      (input.portal && pending.portal !== input.portal)) {
+      throw Errors.badRequest('This CAPTCHA belongs to the previous login. Start a new VTOP login to change accounts.');
+    }
     pendingChallenges.delete(input.challengeId);
   } else {
     clearPendingVtopChallenges(user.id);

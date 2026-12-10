@@ -1,18 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   parseNsNoticeText,
+  nsPortalSubmissionProblem,
   fillNsFormWithPlaywright,
   setNsAutofillAdapterForTest,
 } from '../../src/modules/integration/ns-autofill.service.js';
 
 const mockUpsert = vi.fn().mockResolvedValue({ id: 'tpl-ns-1', code: 'NS_LATE_HOUR' });
 const mockCreateSubmission = vi.fn().mockResolvedValue({ id: 'sub-1' });
+const mockUpdateSubmission = vi.fn().mockResolvedValue({ id: 'sub-1' });
+const mockFindSubmission = vi.fn().mockResolvedValue(null);
 const mockDispatchNotification = vi.fn().mockResolvedValue({ id: 'notif-1' });
 
 vi.mock('../../src/lib/prisma.js', () => ({
   getPrisma: () => ({
     formTemplate: { upsert: mockUpsert },
-    formAutofillSubmission: { create: mockCreateSubmission },
+    formAutofillSubmission: { create: mockCreateSubmission, update: mockUpdateSubmission, findFirst: mockFindSubmission },
   }),
 }));
 
@@ -21,6 +24,13 @@ vi.mock('../../src/modules/notifications/notification.service.js', () => ({
 }));
 
 describe('NS Autofill Image Parser & Playwright Flow', () => {
+  it('recognizes a VTOP rejection in the submit response body and leaves an empty reply alone', () => {
+    expect(nsPortalSubmissionProblem('<h4>Already an approved request exists. One request at a time.</h4>')).toEqual({
+      sessionExpired: false, message: 'Already an approved request exists. One request at a time.',
+    });
+    expect(nsPortalSubmissionProblem('<form id="vtopLoginForm"></form>')).toEqual({ sessionExpired: true });
+    expect(nsPortalSubmissionProblem('')).toBeUndefined();
+  });
   it('accurately extracts faculty, venue, club work, dates, and 24h times from notice text', () => {
     const sampleNotice = `
       School: SCOPE
@@ -37,7 +47,9 @@ describe('NS Autofill Image Parser & Playwright Flow', () => {
     expect(parsed.faculty).toBe('12392. Boominathan P');
     expect(parsed.venue).toBe('TT 207');
     expect(parsed.venueType).toBe('ACADEMIC');
+    expect(parsed.academicBlock).toBe('Technology Tower');
     expect(parsed.workRelatedTo).toBe('Clubs/Chapters Work');
+    expect(parsed.workCategory).toBe('Clubs and Chapters');
     expect(parsed.briefDetail).toBe('Work Related to Riviera');
     expect(parsed.fromDate).toBe('2026-12-08');
     expect(parsed.toDate).toBe('2026-12-11');
@@ -46,10 +58,24 @@ describe('NS Autofill Image Parser & Playwright Flow', () => {
     expect(parsed.confidence).toBe('HIGH');
   });
 
+  it('reads stacked screenshot labels and leaves missing dates and times blank', () => {
+    expect(parseNsNoticeText('Faculty / Coordinator\nDr. Kavitha Nair\nVenue / Room\nSJT-404\nEvent: IEEE CS Hackathon')).toMatchObject({
+      faculty: 'Dr. Kavitha Nair', venue: 'SJT-404', workRelatedTo: 'IEEE CS Hackathon',
+      fromDate: '', toDate: '', fromTime: '', toTime: '',
+    });
+  });
+
+  it('extracts VTOP venue types, block names, and work categories from a notice', () => {
+    expect(parseNsNoticeText('Venue Type: MH-Music Room\nAcademic Block: Pearl Research Park Annexe\nWork: Cultural Events'))
+      .toMatchObject({ venueType: 'MH_MUSIC_ROOM', academicBlock: 'Pearl Research Park Annexe', workCategory: 'Cultural Events' });
+    expect(parseNsNoticeText('Venue: SJTA-405\nWork: Workshop and Conferences'))
+      .toMatchObject({ academicBlock: 'SJT - Annexe', workCategory: 'Workshop and Conferences' });
+  });
+
   it('fills form via Playwright adapter and dispatches success notification', async () => {
     setNsAutofillAdapterForTest({
       executeBrowserFill: async ({ fields }) => ({
-        submitted: true,
+        sent: true,
         filledFields: ['faculty', 'venueType', 'workRelatedTo', 'fromDate', 'toDate', 'fromTime', 'toTime'],
         message: `Filled ${fields.workRelatedTo} cleanly.`,
       }),
@@ -76,12 +102,12 @@ describe('NS Autofill Image Parser & Playwright Flow', () => {
     });
 
     expect(res.ok).toBe(true);
-    expect(res.status).toBe('SUBMITTED');
+    expect(res.status).toBe('SENT');
     expect(res.filledFields.length).toBe(7);
     expect(mockDispatchNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: 'user-1',
-        title: 'NS Form Autofill Completed',
+        title: 'NS Application Sent to VTOP',
       })
     );
 
@@ -121,11 +147,36 @@ describe('NS Autofill Image Parser & Playwright Flow', () => {
     expect(mockDispatchNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: 'user-1',
-        title: 'NS Form Autofill Failed',
+        title: 'NS Application Failed',
       })
     );
 
     setNsAutofillAdapterForTest(null);
+  });
+
+  it('records a submission timeout and returns it without sending again for the same request', async () => {
+    const executeBrowserFill = vi.fn().mockResolvedValue({
+      sent: false, unconfirmed: true, filledFields: ['faculty', 'venue'], message: 'The connection to VTOP timed out during submission.',
+    });
+    setNsAutofillAdapterForTest({ executeBrowserFill });
+    try {
+      const user = { id: 'user-1', vtopCookiesEncrypted: null } as never;
+      const input = {
+        requestId: '8c37ebfb-b50b-430b-a3d4-c8d2ab41d6d5', faculty: 'Dr. Kavitha Nair', venueType: 'ACADEMIC' as const,
+        venue: 'SJT-404', workRelatedTo: 'Clubs/Chapters Work', briefDetail: 'Test notice',
+        fromDate: '2026-12-12', toDate: '2026-12-12', fromTime: '20:30', toTime: '23:30', submit: true,
+      };
+      const result = await fillNsFormWithPlaywright(user, input);
+      expect(result).toMatchObject({ ok: false, status: 'UNCONFIRMED' });
+      expect(mockUpdateSubmission).toHaveBeenLastCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'UNCONFIRMED' }),
+      }));
+      mockFindSubmission.mockResolvedValueOnce({ id: result.submissionId, filledData: { result } });
+      expect(await fillNsFormWithPlaywright(user, input)).toEqual(result);
+      expect(executeBrowserFill).toHaveBeenCalledTimes(1);
+    } finally {
+      setNsAutofillAdapterForTest(null);
+    }
   });
 
   it('strips ANSI escape codes from Playwright errors and handles 10x concurrent autofill stress calls', async () => {
@@ -135,7 +186,7 @@ describe('NS Autofill Image Parser & Playwright Flow', () => {
           throw new Error('\u001b[2mnavigating to "https://vtop.vit.ac.in/vtop/content"\u001b[22m');
         }
         return {
-          submitted: true,
+          sent: true,
           filledFields: ['faculty', 'venueType', 'briefDetail'],
           message: 'Playwright filled 3 field(s) cleanly.',
         };
@@ -179,7 +230,7 @@ describe('NS Autofill Image Parser & Playwright Flow', () => {
         })
       )
     );
-    expect(batch.every((r) => r.ok && r.status === 'SUBMITTED')).toBe(true);
+    expect(batch.every((r) => r.ok && r.status === 'SENT')).toBe(true);
 
     setNsAutofillAdapterForTest(null);
   });

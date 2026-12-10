@@ -38,6 +38,15 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
     if (nextStatus) setStatus(nextStatus);
   }
 
+  function startNewLogin() {
+    setChallengeId(null);
+    setCaptchaDataUrl(null);
+    setCaptchaText('');
+    setPassword('');
+    setError('');
+    setNotice('');
+  }
+
   useEffect(() => {
     if (!userId) return;
     let active = true;
@@ -64,10 +73,9 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         method: 'POST',
         body: JSON.stringify({
           username: username.trim(),
-          password,
           saveCredentials,
           portal,
-          ...(challengeId ? { challengeId, captcha: captchaText.trim() } : {}),
+          ...(challengeId ? { challengeId, captcha: captchaText.trim() } : { password }),
         }),
       });
 
@@ -112,9 +120,12 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         message?: string;
       }>('/api/v1/integration/vtop/sync-events', { method: 'POST', body: JSON.stringify({}) });
       if (res.status === 'CAPTCHA_REQUIRED') {
+        if (status?.vtopUsername) setUsername(status.vtopUsername);
+        if (status?.portal) setPortal(status.portal);
         setChallengeId(res.challengeId ?? null);
         setCaptchaDataUrl(res.captchaDataUrl ?? null);
         setCaptchaText('');
+        setPassword('');
         setNotice('VTOP requested a fresh CAPTCHA. Enter it below to complete sync.');
       } else {
         setNotice(res.message ?? 'Portal sync finished.');
@@ -230,6 +241,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
               <span>Portal</span>
               <select
                 value={portal}
+                disabled={busy || Boolean(challengeId)}
                 onChange={(e) => setPortal(e.target.value as 'VTOP' | 'EVENTS_PORTAL')}
               >
                 <option value="VTOP">VTOP Student Portal</option>
@@ -241,23 +253,29 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
               <span>{portal === 'VTOP' ? 'VTOP Username / RegNo' : 'VIT Events Email'}</span>
               <input
                 type="text"
+                name="username"
+                autoComplete="username"
                 required
+                readOnly={busy || Boolean(challengeId)}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder={portal === 'VTOP' ? '23BCE1042' : 'name@vitstudent.ac.in'}
               />
             </label>
 
-            <label>
+            {!challengeId && <label>
               <span>VTOP Password</span>
               <input
                 type="password"
-                required={!challengeId}
+                name="password"
+                autoComplete="current-password"
+                required
+                readOnly={busy}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter VTOP password"
               />
-            </label>
+            </label>}
           </div>
 
           {(challengeId || captchaDataUrl) && (
@@ -281,7 +299,11 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
                     className="dash-input font-mono-tabular"
                   />
                 </label>
+                <p className="dash-meta">Enter the CAPTCHA to continue. To enter a different password, start a new VTOP login.</p>
               </div>
+              <button type="button" className="dash-button" disabled={busy} onClick={startNewLogin}>
+                Start a new VTOP login
+              </button>
             </div>
           )}
 
@@ -291,6 +313,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
                 id="vtop-save-creds"
                 type="checkbox"
                 checked={saveCredentials}
+                disabled={busy || Boolean(challengeId)}
                 onChange={(e) => setSaveCredentials(e.target.checked)}
                 className="h-4 w-4 accent-[#111]"
               />

@@ -1055,6 +1055,13 @@ describe('Fastify App Integration & Contracts', () => {
       expect(step1Body.status).toBe('CAPTCHA_REQUIRED');
       expect(step1Body.challengeId).toBeTruthy();
 
+      const changedLogin = await app.inject({
+        method: 'POST', url: '/api/v1/integration/vtop/connect', headers: { authorization: `Bearer ${token}` },
+        payload: { username: 'another-login', challengeId: step1Body.challengeId, captcha: 'AB12CD', portal: 'VTOP' },
+      });
+      expect(changedLogin.statusCode).toBe(400);
+      expect(changedLogin.json().error.message).toContain('previous login');
+
       // Step 2: submit challengeId + captcha with empty password (should use pending password)
       const step2 = await app.inject({
         method: 'POST',

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { ArrowUpRight, CalendarDays, MapPin, MessageSquare, PackageSearch, ShoppingBag, UsersRound } from 'lucide-react';
+import { ArrowUpRight, Building2, CalendarDays, Clock3, MapPin, MessageSquare, PackageSearch, ShoppingBag, UsersRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import type { StoredSession } from '../../lib/api.ts';
+import type { CampusFacilityRecord, StoredSession } from '../../lib/api.ts';
 import {
   label, marketStatuses, price, reportDate, safeLink, useUtilityRequest, utilityApi, writeUtility,
   type Application, type Listing, type Match, type Project, type Report, type RunUtilityAction,
@@ -238,6 +238,28 @@ export function ProjectCard({ post, session, busy, revision, run }: CardControls
               ) : <p role="status">No applications yet.</p>}
         </div>
       )}
+    </article>
+  );
+}
+
+export function DirectoryCard({ place }: { place: CampusFacilityRecord }) {
+  return (
+    <article className="utility-card">
+      <div className="utility-card-head">
+        <span className="utility-icon utility-icon-directory"><Building2 aria-hidden="true" /></span>
+        <div>
+          <span className="utility-kicker">{label(place.category)}</span>
+          <h2>{place.name}</h2>
+        </div>
+      </div>
+      <p className="utility-row utility-meta"><MapPin aria-hidden="true" /> {place.locationText}</p>
+      <p className="utility-row utility-meta"><Clock3 aria-hidden="true" /> {place.openHours}</p>
+      <footer className="utility-row utility-spread">
+        <span className="utility-muted">{place.building ? `${place.building.code} · ${place.building.name}` : 'Campus facility'}</span>
+        <span className={`utility-chip ${place.isAvailable ? 'utility-chip-good' : 'utility-chip-warn'}`}>
+          {place.isAvailable ? 'Open' : 'Closed'}
+        </span>
+      </footer>
     </article>
   );
 }

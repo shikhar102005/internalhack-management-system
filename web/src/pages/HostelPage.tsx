@@ -59,15 +59,27 @@ export function HostelPage() {
     };
   }, [log]);
 
+  useEffect(() => {
+    if (!session || !hostelRequests.some((r) => r.deliveryStatus === 'PENDING')) return;
+    const timer = setTimeout(() => {
+      void loadHostelRequests();
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [hostelRequests, session]);
+
   async function handleCleaningRequest() {
     if (!session || busy) return;
     setBusy(true);
     try {
-      const res = await apiRequest<{ deliveryStatus: string }>(
+      const res = await apiRequest<{
+        deliveryStatus: string;
+        request?: { roomNumber?: string; room?: string };
+      }>(
         '/api/v1/hostel/cleaning',
         { method: 'POST', body: JSON.stringify({}) }
       );
-      log({ text: `Cleaning requested. WhatsApp delivery status: ${res.deliveryStatus}.` });
+      const roomLabel = res.request?.roomNumber ?? res.request?.room ?? session.user.roomNumber ?? '';
+      log({ text: `Cleaning requested for room ${roomLabel} (WhatsApp queue: ${res.deliveryStatus}).` });
       await loadHostelRequests();
     } catch (err: unknown) {
       log({ text: dashboardError(err, 'Unable to submit cleaning request.'), error: true });
@@ -84,7 +96,10 @@ export function HostelPage() {
       const photoPath = maintPhoto
         ? await uploadHostelMaintenancePhoto(maintPhoto)
         : undefined;
-      const res = await apiRequest<{ deliveryStatus: string }>(
+      const res = await apiRequest<{
+        deliveryStatus: string;
+        request?: { roomNumber?: string; room?: string };
+      }>(
         '/api/v1/hostel/maintenance',
         {
           method: 'POST',
@@ -97,7 +112,8 @@ export function HostelPage() {
       );
       setMaintDescription('');
       setMaintPhoto(null);
-      log({ text: `Maintenance ticket queued. WhatsApp delivery status: ${res.deliveryStatus}.` });
+      const roomLabel = res.request?.roomNumber ?? res.request?.room ?? session.user.roomNumber ?? '';
+      log({ text: `Maintenance ticket queued for room ${roomLabel} (${res.deliveryStatus}).` });
       await loadHostelRequests();
     } catch (err: unknown) {
       log({ text: dashboardError(err, 'Unable to submit maintenance request.'), error: true });
@@ -251,7 +267,7 @@ export function HostelPage() {
                     {req.deliveryStatus}
                   </span>
                 </header>
-                <p className="dash-meta">Room {req.roomNumber}</p>
+                <p className="dash-meta">Room {req.roomNumber ?? req.room}</p>
                 {req.description && <p>{req.description}</p>}
               </article>
             )}

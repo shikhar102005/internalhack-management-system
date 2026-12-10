@@ -349,6 +349,32 @@ export interface MessCreditTransactionRecord {
   buyer: { id: string; fullName: string };
 }
 
+export interface MonthlyCreditSummary {
+  totalCredits: number;
+  remainingCredits: number;
+  currentMonth: string;
+  renewed?: boolean;
+}
+
+export interface MessCreditUsageLogRecord {
+  id: string;
+  messId?: string | null;
+  consumedDate: string;
+  items: string[];
+  creditsUsed: number;
+  remainingCredits: number;
+  source: 'BILL_SCAN' | 'MANUAL' | string;
+  rawBillText?: string | null;
+}
+
+export interface ScannedMessBillResult {
+  rawText: string;
+  items: string[];
+  creditsUsed: number | null;
+  creditsLeft: number | null;
+  consumedDate: string;
+}
+
 export interface SharedNoteRecord {
   id: string;
   facultyName: string;
@@ -502,7 +528,8 @@ export interface GoogleOAuthUrlResponse {
 export interface HostelRequestRecord {
   id: string;
   type: 'CLEANING' | 'MAINTENANCE';
-  roomNumber: string;
+  room?: string;
+  roomNumber?: string;
   category: string | null;
   description: string | null;
   createdAt: string;

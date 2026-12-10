@@ -424,7 +424,7 @@ describe('Fastify App Integration & Contracts', () => {
     );
   });
 
-  it('rejects repeated cleaning requests within two hours with 429', async () => {
+  it('allows repeated cleaning requests without a two-hour cooldown', async () => {
     mockPrisma.userProfile.findUnique.mockResolvedValue({
       id: TEST_USER_ID,
       supabaseUserId: 'supa-student-1',
@@ -436,6 +436,13 @@ describe('Fastify App Integration & Contracts', () => {
       phone: '+91 9876543210',
     });
     mockPrisma.hostelRequest.findFirst.mockResolvedValue({ id: 'recent-cleaning' });
+    mockPrisma.hostelRequest.create.mockResolvedValue({
+      id: 'hostel-request-2',
+      type: 'CLEANING',
+      userId: TEST_USER_ID,
+      room: '312',
+      createdAt: new Date(),
+    });
 
     const res = await app.inject({
       method: 'POST',
@@ -443,9 +450,9 @@ describe('Fastify App Integration & Contracts', () => {
       headers: { authorization: `Bearer ${studentToken}` },
     });
 
-    expect(res.statusCode).toBe(429);
-    expect(mockPrisma.hostelRequest.create).not.toHaveBeenCalled();
-    expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(201);
+    expect(mockPrisma.hostelRequest.create).toHaveBeenCalledOnce();
+    expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledOnce();
   });
 
   it('validates maintenance requests and accepts one without a photo', async () => {

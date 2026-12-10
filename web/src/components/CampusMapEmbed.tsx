@@ -14,7 +14,7 @@ import {
   type NavNodeRecord,
 } from '../lib/api.ts';
 import { CAMPUS_MAP_URL } from '../lib/constants.ts';
-import { PageLogButton, usePageLog } from './PageLog.tsx';
+import { usePageLog } from './PageLog.tsx';
 
 interface CampusMapEmbedProps {
   menuToggle?: ReactNode;
@@ -159,7 +159,6 @@ export function CampusMapEmbed({ menuToggle, onMapUrlChange }: CampusMapEmbedPro
             </span>
           </div>
         </div>
-        <PageLogButton />
       </div>
 
       <div className="relative min-h-0 flex-1 overflow-hidden">

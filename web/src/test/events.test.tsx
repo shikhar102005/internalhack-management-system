@@ -34,16 +34,14 @@ describe('Events & communities page', () => {
 
     expect(screen.getByText('Sample data')).toBeInTheDocument();
     const sample = screen.getByRole('heading', { name: 'Robotics Open Lab' }).closest('article')!;
-    const portal = within(sample).getByRole('link', { name: 'Open VTOP to register' });
-    expect(portal).toHaveAttribute('href', 'https://vtop.vit.ac.in/vtop/login');
-    expect(portal).toHaveAttribute('target', '_blank');
+    expect(within(sample).getByRole('button', { name: 'Register via VTOP' })).toBeInTheDocument();
 
     response = feed('Synced event', '08');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh view' }));
     expect(await screen.findByRole('heading', { name: 'Synced event' })).toBeInTheDocument();
     expect(screen.getByText('Last synced')).toBeInTheDocument();
     expect(screen.queryByText('Synthetic student name')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/vtop/login');
+    expect(screen.getByRole('button', { name: 'Register via VTOP' })).toBeInTheDocument();
 
     response = feed('Rescheduled event', '09');
     fireEvent.focus(window);

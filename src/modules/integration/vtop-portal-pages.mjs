@@ -196,3 +196,82 @@ export async function captureVtopEvents(page) {
   throw new Error('Too many pages to verify the full event snapshot');
 }
 
+export async function registerForVtopEvent(page, { eventId, title }) {
+  await openEventListing(page);
+  const pageSize = page.locator('select[name="dataTable1_length"]');
+  await pageSize.selectOption('100').catch(() => undefined);
+
+  const norm = (s) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const targetTitle = norm(title);
+
+  const clicked = await page.evaluate(
+    ({ id, wantedTitle }) => {
+      const listing = document.querySelector('#dataTable1');
+      if (!listing?.tBodies.length) return { found: false, reason: 'Event table not loaded.' };
+      const rows = [...listing.tBodies[0].rows];
+      let matchedRow = null;
+      if (id) {
+        matchedRow = rows.find((r) => r.querySelector(`button[data-target="#${id}"]`));
+      }
+      if (!matchedRow && wantedTitle) {
+        matchedRow = rows.find((r) => (r.innerText ?? '').replace(/\s+/g, ' ').trim().toLowerCase().includes(wantedTitle));
+      }
+      if (!matchedRow) return { found: false, reason: 'Event was not found in your VTOP Event Registration list.' };
+
+      const actionBtn =
+        matchedRow.querySelector('button[onclick*="register" i], a[onclick*="register" i], button:not([data-toggle="modal"]), a.btn') ||
+        matchedRow.querySelector('button[data-target]');
+      if (!actionBtn) return { found: false, reason: 'No registration button found for this event on VTOP.' };
+      actionBtn.click();
+      return { found: true, openedModal: actionBtn.getAttribute('data-toggle') === 'modal' };
+    },
+    { id: eventId ?? null, wantedTitle: targetTitle }
+  );
+
+  if (!clicked.found) {
+    return { ok: false, message: clicked.reason };
+  }
+
+  await page.waitForTimeout(500);
+
+  if (clicked.openedModal) {
+    const modalBtn = page
+      .locator('.modal.show button:has-text("Register"), .modal.show button[type="submit"], .modal.in button:has-text("Register"), .modal.in button[type="submit"]')
+      .first();
+    if ((await modalBtn.count()) > 0) {
+      await modalBtn.click({ timeout: 5000 }).catch(() => undefined);
+      await page.waitForTimeout(600);
+    }
+  }
+
+  const portalMessage = await page
+    .evaluate(() => {
+      const selectors = [
+        '.alert-success',
+        '.alert-danger',
+        '.alert-warning',
+        '.text-success',
+        '.text-danger',
+        '#successMessage',
+        '#errorMessage',
+      ];
+      for (const sel of selectors) {
+        for (const el of document.querySelectorAll(sel)) {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
+          const txt = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+          if (txt.length >= 4 && txt.length <= 260) return txt;
+        }
+      }
+      return '';
+    })
+    .catch(() => '');
+
+  return {
+    ok: !/error|failed|closed|full|not eligible/i.test(portalMessage),
+    portalMessage: portalMessage || undefined,
+    message: portalMessage || 'Event registration action submitted on VTOP.',
+  };
+}
+
+

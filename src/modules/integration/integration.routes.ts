@@ -11,6 +11,7 @@ import {
   clearPendingVtopChallenges,
   connectVtopAccount,
   getLiveVtopSession,
+  registerStudentOnVtopEvent,
   syncVtopEventsForUser,
 } from './vtop-live.service.js';
 import { getVtopFeeds, readVtopConnection } from './vtop-student-sync.js';
@@ -238,12 +239,39 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     preHandler: [requireAuth],
     schema: {
       tags: ['Integration'],
-      summary: 'Refresh the connected portal’s events and, for VTOP Student Portal, timetable',
+      summary: 'Refresh the connected portal’s events (and optionally timetable manually)',
     },
     handler: async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
       const user = request.currentUser!;
-      return await withVtopOperation(user.id, () => syncVtopEventsForUser(user));
+      const bodySchema = z
+        .object({
+          syncTimetable: z.boolean().optional(),
+          syncEvents: z.boolean().optional(),
+        })
+        .optional();
+      const options = bodySchema.parse(request.body) ?? {};
+      return await withVtopOperation(user.id, () => syncVtopEventsForUser(user, options));
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/integration/vtop/events/register',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'],
+      summary: 'Register directly on VTOP Event Registration portal via Playwright',
+      body: z.object({
+        eventId: z.string().max(80).optional(),
+        title: z.string().trim().min(1).max(300),
+      }),
+    },
+    handler: async (request) => {
+      const user = request.currentUser!;
+      return await withVtopOperation(user.id, () =>
+        registerStudentOnVtopEvent(user, request.body)
+      );
     },
   });
 

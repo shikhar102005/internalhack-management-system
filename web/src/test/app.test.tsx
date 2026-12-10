@@ -220,6 +220,9 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
         synced = true;
         return okJson({ status: 'CONNECTED', message: 'Events synced (1). Timetable synced (1 class slots).' });
       }
+      if (url === '/api/v1/integration/vtop/events/register') {
+        return okJson({ registered: true, alreadyRegistered: false, eventId: 'event-1', title: 'Personal VTOP event', message: 'Registered on VTOP.' });
+      }
       if (url === '/api/v1/integration/vtop/feeds' && synced) {
         const capture = { source: 'VTOP', version: 1, capturedAt: '2026-12-09T08:00:00Z' };
         return okJson({
@@ -258,7 +261,12 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(await screen.findByText(/events synced .*timetable synced/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Open private VTOP events' }));
     expect(await screen.findByRole('heading', { name: 'Personal VTOP event' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/vtop/login');
+    expect(screen.queryByRole('link', { name: 'Open VTOP to register' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Register on VTOP' }));
+    expect(screen.getByRole('group', { name: 'Confirm registration for Personal VTOP event' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm registration' }));
+    expect(await screen.findByText('Registered on VTOP.')).toBeInTheDocument();
+    expect(screen.getByText('Registered', { exact: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Sync in Alerts & Account' }));
     fireEvent.click(await screen.findByRole('link', { name: 'Open my VTOP timetable' }));
     expect(await screen.findByText('Current VTOP Semester')).toBeInTheDocument();

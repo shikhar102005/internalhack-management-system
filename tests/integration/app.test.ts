@@ -1101,7 +1101,16 @@ describe('Fastify App Integration & Contracts', () => {
         studentCapture: availability,
       };
     });
-    setVtopLiveAdapterForTest({ authenticateAndFetchEvents: authenticate, submitEventRegistration: submitSpy });
+    const directRegisterSpy = vi.fn(async ({ eventId, title }) => {
+      expect(eventId).toBe('EVT-901');
+      expect(title).toBe('VTOP Live Hackathon');
+      return { registered: true, alreadyRegistered: false, message: 'Registered on VTOP.' };
+    });
+    setVtopLiveAdapterForTest({
+      authenticateAndFetchEvents: authenticate,
+      submitEventRegistration: submitSpy,
+      registerDirectVtopEvent: directRegisterSpy,
+    });
 
     try {
       // Step 1: initiate connect -> returns CAPTCHA_REQUIRED
@@ -1158,7 +1167,7 @@ describe('Fastify App Integration & Contracts', () => {
 
       expect(mockPrisma.campusEvent.upsert).not.toHaveBeenCalled();
       const record = mockPrisma.userProfile.update.mock.lastCall![0].data;
-      const student = {
+      let student = {
         id: TEST_USER_ID, supabaseUserId: 'supa-student-1', vitEmail: 'aarav@vitstudent.ac.in',
         fullName: 'Aarav Sharma', role: 'STUDENT', ...record,
       };
@@ -1173,6 +1182,29 @@ describe('Fastify App Integration & Contracts', () => {
         timetable: { state: 'ready', snapshot: timetable },
       });
       expect((await app.inject({ method: 'GET', url: feedsUrl })).statusCode).toBe(401);
+
+      const directReg = await app.inject({
+        method: 'POST',
+        url: '/api/v1/integration/vtop/events/register',
+        headers,
+        payload: { eventId: 'EVT-901', title: 'VTOP Live Hackathon' },
+      });
+      expect(directReg.statusCode).toBe(200);
+      expect(directReg.json()).toMatchObject({
+        registered: true,
+        alreadyRegistered: false,
+        eventId: 'EVT-901',
+        title: 'VTOP Live Hackathon',
+        message: 'Registered on VTOP.',
+      });
+      expect(directRegisterSpy).toHaveBeenCalledTimes(1);
+      const afterRegRecord = mockPrisma.userProfile.update.mock.lastCall![0].data;
+      student = { ...student, ...afterRegRecord };
+      mockPrisma.userProfile.findUnique.mockResolvedValue(student);
+      expect((await app.inject({ method: 'GET', url: feedsUrl, headers })).json().events.snapshot.events[0]).toMatchObject({
+        id: 'EVT-901',
+        registered: true,
+      });
 
       const refreshed = await app.inject({ method: 'POST', url: '/api/v1/integration/vtop/sync-events', headers });
       expect(refreshed.statusCode).toBe(200);

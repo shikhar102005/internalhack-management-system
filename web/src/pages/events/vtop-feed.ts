@@ -9,6 +9,7 @@ export interface VtopEvent {
   eventDate: string | null;
   eventTime: string | null;
   registrationDate: string | null;
+  registered?: boolean;
 }
 
 export interface VtopSnapshot {
@@ -45,6 +46,7 @@ function parseVtopSnapshot(data: unknown): VtopSnapshot {
     events.set(id, {
       id, title, organizer: field(row.organizer), venue: field(row.venue),
       eventDate: field(row.eventDate), eventTime: field(row.eventTime), registrationDate: field(row.registrationDate),
+      ...(row.registered === true ? { registered: true } : {}),
     });
   }
   return { capturedAt: data.capturedAt, events: [...events.values()] };

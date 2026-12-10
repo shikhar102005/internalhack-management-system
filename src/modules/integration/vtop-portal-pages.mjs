@@ -138,14 +138,20 @@ export function readVtopEventPage() {
     const title = text('Event Title');
     if (!title) throw new Error('VTOP event is missing a title');
     const target = cell('Description').querySelector('button[data-toggle="modal"]')?.getAttribute('data-target');
+    const id = target?.match(/^#([A-Z]{2,8}\d{6,20})$/)?.[1] ?? null;
+    const actionColIndex = headers.findIndex((name) => /^(action|status|register|registration status)$/i.test(name));
+    const actionText = actionColIndex >= 0 ? row.cells[actionColIndex]?.innerText.trim() ?? '' : '';
+    const registeredButton = [...row.querySelectorAll('button, a, span')].some((el) =>
+      /^\s*(?:already\s*)?registered\s*$/i.test(el.textContent?.trim() ?? ''));
     return {
-      id: target?.match(/^#([A-Z]{2,8}\d{6,20})$/)?.[1] ?? null,
+      id,
       title,
       organizer: text('Association'),
       venue: text('Venue'),
       eventDate: text('Event Date'),
       eventTime: text('Event Time'),
       registrationDate: text('Registration Date'),
+      registered: registeredButton || /^(?:already\s*)?registered$/i.test(actionText),
     };
   });
 }
@@ -194,5 +200,127 @@ export async function captureVtopEvents(page) {
     }, previous.trim());
   }
   throw new Error('Too many pages to verify the full event snapshot');
+}
+
+/**
+ * Finds the matching VTOP event row on Events -> Event Registration and submits
+ * registration directly without leaving VITSY or prompting the user on VTOP.
+ * @param {import('playwright-core').Page} page
+ * @param {{ eventId?: string; title: string }} target
+ */
+export async function registerVtopEventOnPage(page, target) {
+  await openEventListing(page);
+  const pageSize = page.locator('select[name="dataTable1_length"]');
+  await pageSize.selectOption('100').catch(() => undefined);
+
+  const next = page.locator(`${wrapper} .page-link`).filter({ hasText: /^\s*Next\s*$/ });
+  const current = page.locator(`${wrapper} [aria-current="page"]`);
+  const normalizedTitle = target.title.trim().toLowerCase();
+  const vtopModalId = target.eventId && /^[A-Z]{2,8}\d{6,20}$/.test(target.eventId) ? target.eventId : null;
+
+  const dialogMessages = [];
+  /** @param {import('playwright-core').Dialog} dialog */
+  const onDialog = (dialog) => {
+    dialogMessages.push(dialog.message());
+    void dialog.accept().catch(() => undefined);
+  };
+  page.on('dialog', onDialog);
+
+  try {
+    for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
+      const match = await page.evaluate(({ modalId, wantedTitle }) => {
+        const listing = document.querySelector('#dataTable1');
+        if (!listing?.tHead || !listing.tBodies.length) return null;
+        const headers = [...listing.tHead.rows[0].cells].map((c) => c.innerText.trim());
+        const titleIdx = headers.indexOf('Event Title');
+        if (titleIdx < 0) return null;
+
+        const rows = [...listing.tBodies[0].rows];
+        for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+          const row = rows[rowIndex];
+          if (row.cells.length !== headers.length) continue;
+          const modalTrigger = row.querySelector('button[data-toggle="modal"]')?.getAttribute('data-target');
+          const rowModalId = modalTrigger?.match(/^#([A-Z]{2,8}\d{6,20})$/)?.[1] ?? null;
+          const rowTitle = row.cells[titleIdx]?.innerText.replace(/\s+/g, ' ').trim().toLowerCase() ?? '';
+          if ((modalId && rowModalId === modalId) || rowTitle === wantedTitle) {
+            const actionControls = [...row.querySelectorAll('button, a, input[type="submit"], input[type="button"]')];
+            const already = actionControls.some((el) =>
+              /^\s*(?:already\s*)?registered\s*$/i.test((el.textContent || el.getAttribute('value') || '').trim())
+            ) || /\balready\s*registered\b/i.test(row.innerText);
+            return { rowIndex, rowModalId, already };
+          }
+        }
+        return null;
+      }, { modalId: vtopModalId, wantedTitle: normalizedTitle });
+
+      if (match) {
+        if (match.already) {
+          return { registered: true, alreadyRegistered: true, message: 'Already registered on VTOP for this event.' };
+        }
+
+        const rowLocator = page.locator('#dataTable1 tbody tr').nth(match.rowIndex);
+        const directAction = rowLocator
+          .locator('button, a, input[type="submit"], input[type="button"]')
+          .filter({ hasText: /register|enroll|join|apply/i })
+          .filter({ hasNotText: /registered/i })
+          .first();
+
+        if (await directAction.count()) {
+          await directAction.click();
+        } else if (match.rowModalId) {
+          await rowLocator.locator(`button[data-target="#${match.rowModalId}"]`).first().click();
+        } else {
+          throw new Error('NO_VTOP_REGISTER_ACTION');
+        }
+
+        await page.waitForTimeout(350);
+
+        // If VTOP opened an in-page Bootstrap modal or SweetAlert confirmation dialog, auto-confirm it.
+        const modalConfirm = page
+          .locator('.modal.show button, .modal.show input[type="submit"], .modal.show input[type="button"], .swal2-confirm')
+          .filter({ hasText: /register|confirm|yes|ok|submit|proceed|apply/i })
+          .first();
+        if (await modalConfirm.isVisible().catch(() => false)) {
+          await modalConfirm.click();
+          await page.waitForTimeout(450);
+        } else {
+          const modalSubmit = page.locator('.modal.show form button[type="submit"], .modal.show form input[type="submit"]').first();
+          if (await modalSubmit.isVisible().catch(() => false)) {
+            await modalSubmit.click();
+            await page.waitForTimeout(450);
+          }
+        }
+
+        const statusText = await page.evaluate(() => {
+          const nodes = [...document.querySelectorAll('.alert, #swal2-html-container, #swal2-title, .toast-message, .text-success, .text-danger')];
+          return nodes.map((n) => n.textContent?.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | ');
+        });
+        const combined = [statusText, ...dialogMessages].filter(Boolean).join(' ').trim();
+        if (/session.*expired|login/i.test(page.url()) || /vtopLoginForm/i.test(await page.content())) {
+          throw new Error('VTOP_SESSION_EXPIRED');
+        }
+        if (/error|failed|unable|closed|full|not eligible/i.test(combined) && !/already\s*registered|success/i.test(combined)) {
+          throw new Error(combined);
+        }
+        const already = /already\s*registered/i.test(combined);
+        return {
+          registered: true,
+          alreadyRegistered: already,
+          message: already ? 'Already registered on VTOP for this event.' : (combined || 'Registered on VTOP.'),
+        };
+      }
+
+      if (await next.count() === 0 || await next.getAttribute('aria-disabled') === 'true') break;
+      const previous = await current.innerText().catch(() => '');
+      await next.press('Enter');
+      await page.waitForFunction((value) => {
+        const active = document.querySelector('#dataTable1_wrapper [aria-current="page"]');
+        return active && active.textContent.trim() !== value;
+      }, previous.trim()).catch(() => undefined);
+    }
+    throw new Error('EVENT_NOT_FOUND');
+  } finally {
+    page.off('dialog', onDialog);
+  }
 }
 

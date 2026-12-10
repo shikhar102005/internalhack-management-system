@@ -258,7 +258,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(await screen.findByText(/events synced .*timetable synced/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Open private VTOP events' }));
     expect(await screen.findByRole('heading', { name: 'Personal VTOP event' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/');
+    expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/vtop/login');
     fireEvent.click(screen.getByRole('link', { name: 'Sync in Alerts & Account' }));
     fireEvent.click(await screen.findByRole('link', { name: 'Open my VTOP timetable' }));
     expect(await screen.findByText('Current VTOP Semester')).toBeInTheDocument();

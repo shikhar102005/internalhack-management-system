@@ -24,19 +24,20 @@
   opacity: 0.55;
 }
 .late-menu-links {
-  position: absolute; inset: 7.8% 16.89% auto 8.19%; display: grid; gap: .58cqw;
+  position: absolute; inset: 5.8% 16.89% 11.4% 8.19%;
+  display: flex; flex-direction: column; justify-content: space-between; gap: .32cqw;
 }
 .late-menu-links > a {
   display: flex; align-items: center; width: 100%; box-sizing: border-box;
-  height: 3.45cqw; position: relative; background: white;
-  padding-left: 6cqw; padding-right: 1.4cqw; color: black; font-size: 2cqw; line-height: 1.1;
+  flex: 1; min-height: 2.35cqw; max-height: 2.9cqw; position: relative; background: white;
+  padding-left: 5.6cqw; padding-right: 1.2cqw; color: black; font-size: 1.75cqw; line-height: 1.1;
 }
 .late-menu-links > a[aria-current] { box-shadow: inset 0 0 0 max(2px, .278cqw) var(--request-blue); }
 .late-menu-links > a:hover { background: #edf6ff; }
 .late-menu-links svg { position: absolute; left: 2cqw; width: 1.9cqw; height: 1.9cqw; stroke-width: 1.8; }
 .late-request {
-  position: absolute; top: 9.6cqw; left: 60.625%; width: 35.903%; display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  position: absolute; top: 9.6cqw; left: 60.625%; width: 35.903%; height: 44.94cqw;
+  display: flex; flex-direction: column;
 }
 .late-request h2, .late-upload, .late-details {
   background-color: var(--request-blue);
@@ -63,6 +64,29 @@
   margin-top: 1.667cqw; padding: 2.22cqw 2.43cqw 1.26cqw 2.15cqw; display: grid;
   gap: .764cqw; text-align: center;
 }
+.recent-updates-box {
+  margin-top: 0; padding: 1.8cqw; text-align: left; flex: 1; min-height: 0;
+  display: flex; flex-direction: column; overflow-y: auto;
+}
+.recent-updates-empty {
+  margin: 0; flex: 1; display: flex; align-items: center; justify-content: center;
+  padding: 2cqw 1.6cqw; border: var(--outline); background: white; color: black;
+  text-align: center; font: 400 2.55cqw/1.25 'Delicious Handrawn', cursive;
+}
+.recent-updates-list {
+  list-style: none; margin: 0; padding: 0; display: grid; gap: .85cqw;
+  overflow-y: auto;
+}
+.recent-update-item {
+  display: flex; align-items: center; gap: 1.1cqw; padding: .95cqw 1.1cqw;
+  border: var(--outline); background: white; color: black; text-decoration: none;
+}
+.recent-update-item:hover { background: #edf6ff; }
+.recent-update-item > svg:first-child { width: 1.85cqw; height: 1.85cqw; flex: none; }
+.recent-update-copy { min-width: 0; flex: 1; display: grid; gap: .2cqw; }
+.recent-update-copy strong { font: 400 2cqw/1.15 'Delicious Handrawn', cursive; }
+.recent-update-copy small { font: 400 1.45cqw/1.2 'Delicious Handrawn', cursive; color: #244d76; }
+.recent-update-arrow { width: 1.5cqw; height: 1.5cqw; flex: none; }
 .late-details input {
   width: 100%; min-width: 0; height: 3.82cqw; border: var(--outline); border-radius: 0;
   background: transparent; color: black; text-align: center; font: 400 1.597cqw/1 Anton, sans-serif;

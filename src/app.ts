@@ -13,6 +13,7 @@ import { registerAuthDecoration } from './plugins/auth.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
 import { registerDatabaseHealth } from './plugins/database-health.js';
 import { registerSwagger } from './plugins/swagger.js';
+import { registerStaticWeb } from './plugins/static-web.js';
 import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { registerIntegrationRoutes } from './modules/integration/integration.routes.js';
 import { registerNotificationRoutes } from './modules/notifications/notification.routes.js';
@@ -101,6 +102,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     registerServicesRoutes(app),
     registerHostelRoutes(app),
   ]);
+
+  registerStaticWeb(app);
 
   if (options.startHostelWorker ?? env.NODE_ENV !== 'test') {
     registerHostelOutboxWorker(app);

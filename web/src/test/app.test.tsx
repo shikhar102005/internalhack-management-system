@@ -121,7 +121,10 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       </MemoryRouter>
     );
 
-    await screen.findByText(/no mess records loaded/i);
+    await screen.findByRole('heading', { name: /^welcome/i });
+    expect(screen.getByRole('heading', { name: /^timetable$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^hostel$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^laundry$/i })).toBeInTheDocument();
     const navLink = screen.getAllByRole('link', { name: /^navigation/i })[0]!;
     fireEvent.click(navLink);
 

@@ -5,6 +5,14 @@ export const TIMETABLE_REAUTH_KEY = 'vitsy-return-to-timetable';
 export const vtopFeedsEndpoint = '/api/v1/integration/vtop/feeds';
 export const VIT_ALLOWED_DOMAINS = ['vitstudent.ac.in', 'vit.ac.in'] as const;
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  if (!API_BASE_URL) return path;
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export interface StoredSession {
   accessToken: string;
   refreshToken: string;
@@ -100,7 +108,7 @@ async function refreshSession(previous: StoredSession): Promise<StoredSession | 
   if (session.accessToken !== previous.accessToken) return session;
   if (!session.refreshToken) return null;
   try {
-    const res = await fetch('/api/v1/auth/refresh', {
+    const res = await fetch(resolveApiUrl('/api/v1/auth/refresh'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken: session.refreshToken }),
@@ -155,7 +163,8 @@ export async function apiRequest<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let res = await fetch(path, {
+  const targetUrl = resolveApiUrl(path);
+  let res = await fetch(targetUrl, {
     ...request,
     ...(token ? { cache: request.cache ?? 'no-store' } : {}),
     headers,
@@ -169,7 +178,7 @@ export async function apiRequest<T>(
       request.signal?.throwIfAborted();
       const retryHeaders = new Headers(headers);
       retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`);
-      res = await fetch(path, { ...request, cache: request.cache ?? 'no-store', headers: retryHeaders });
+      res = await fetch(targetUrl, { ...request, cache: request.cache ?? 'no-store', headers: retryHeaders });
     }
   }
 

@@ -194,13 +194,24 @@ export function DiningPage() {
           onClick={handleCloseMenuModal}
         >
           <div
-            className="dash-card flex max-h-[85vh] w-full max-w-xl flex-col gap-3 overflow-hidden"
-            style={{ background: '#7ce8a0', padding: '18px' }}
+            className="dash-card max-h-[85vh] w-full max-w-xl gap-3 overflow-hidden"
+            style={{
+              background: '#7ce8a0',
+              padding: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
             onClick={(e) => e.stopPropagation()}
           >
             <div
-              className="dash-card flex items-start justify-between gap-3"
-              style={{ padding: '14px 16px' }}
+              className="dash-card shrink-0"
+              style={{
+                padding: '14px 16px',
+                display: 'flex',
+                alignItems: 'flex-start',
+                justifyContent: 'space-between',
+                gap: '12px',
+              }}
             >
               <div>
                 <h2 id="mess-menu-title" className="text-lg font-bold">
@@ -226,7 +237,7 @@ export function DiningPage() {
             </div>
 
             {selectedCategory && (
-              <div className="dash-row" style={{ flexWrap: 'wrap', gap: '6px' }}>
+              <div className="dash-row shrink-0" style={{ flexWrap: 'wrap', gap: '6px' }}>
                 {FIXED_MENU_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
@@ -244,7 +255,7 @@ export function DiningPage() {
               </div>
             )}
 
-            <div className="dash-row" style={{ flexWrap: 'wrap', gap: '6px' }}>
+            <div className="dash-row shrink-0" style={{ flexWrap: 'wrap', gap: '6px' }}>
               {DAY_LABELS.map((label, idx) => (
                 <button
                   key={label}
@@ -265,7 +276,7 @@ export function DiningPage() {
               ))}
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
               {menuLoading ? (
                 <div className="dash-card">
                   <p className="dash-meta">Loading menu...</p>
@@ -288,7 +299,7 @@ export function DiningPage() {
               )}
             </div>
 
-            <div className="dash-row justify-end">
+            <div className="dash-row shrink-0 justify-end">
               <button
                 type="button"
                 onClick={handleCloseMenuModal}

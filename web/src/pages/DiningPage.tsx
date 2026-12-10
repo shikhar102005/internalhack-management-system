@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check, Clock3, Coins, Copy, Navigation, Plus, ShoppingBag, UtensilsCrossed, X } from 'lucide-react';
 import { DashboardPage, DashboardPages, DashboardTabs, dashboardError } from '../components/DashboardPage.tsx';
+import { usePageLog } from '../components/PageLog.tsx';
 import {
   apiRequest,
   getStoredSession,
@@ -22,7 +23,7 @@ const listingsPath = '/api/v1/dining/mess-credits/listings';
 export function DiningPage() {
   const [view, setView] = useState<View>('messes');
   const [revision, setRevision] = useState(0);
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const log = usePageLog();
   const [selectedPaidMessFilter, setSelectedPaidMessFilter] = useState<string>('ALL');
   const [busyListingId, setBusyListingId] = useState<string | null>(null);
   const [connectedTx, setConnectedTx] = useState<MessCreditTransactionRecord | null>(null);
@@ -76,6 +77,7 @@ export function DiningPage() {
       setMenuEntries(res.menus);
     } catch {
       setMenuEntries([]);
+      log({ text: 'Could not load the mess menu.', error: true });
     } finally {
       setMenuLoading(false);
     }
@@ -101,13 +103,11 @@ export function DiningPage() {
   async function handleCreateListing(e: React.FormEvent) {
     e.preventDefault();
     if (posting || !effectiveNewMessId) return;
-    setFeedback(undefined);
     setSellError('');
     const parsedCredits = Number(newCreditsCount);
     if (!Number.isInteger(parsedCredits) || parsedCredits < 100 || parsedCredits > 9000) {
       const msg = 'MRP credits must be at least 100 (and within monthly limit).';
       setSellError(msg);
-      setFeedback({ text: msg, error: true });
       return;
     }
     setPosting(true);
@@ -135,13 +135,12 @@ export function DiningPage() {
         }),
       });
       setNewCreditsCount('100');
-      setFeedback({ text: 'MRP credit sell request published for your Paid Mess.' });
+      log({ text: 'MRP credit sell request published for your Paid Mess.' });
       setRevision((v) => v + 1);
       setView('credits');
     } catch (err: unknown) {
       const msg = dashboardError(err, 'Failed to post MRP credit listing.');
-      setSellError(msg);
-      setFeedback({ text: msg, error: true });
+      log({ text: msg, error: true });
     } finally {
       setPosting(false);
     }
@@ -150,19 +149,18 @@ export function DiningPage() {
   async function handleBuyListing(listing: MessCreditListingRecord) {
     if (!session || busyListingId) return;
     setBusyListingId(listing.id);
-    setFeedback(undefined);
     try {
       const res = await apiRequest<{ transaction: MessCreditTransactionRecord }>(
         `${listingsPath}/${listing.id}/buy`,
         { method: 'POST' }
       );
       setConnectedTx(res.transaction);
-      setFeedback({
-        text: `Requested ${listing.creditsCount} MRP credit(s) from ${listing.seller.fullName} for ${listing.mess.name} (₹${listing.askingPriceInr}).`,
+      log({
+        text: `Requested ${listing.creditsCount} MRP credits for ${listing.mess.name}.`,
       });
       setRevision((v) => v + 1);
     } catch (err: unknown) {
-      setFeedback({ text: dashboardError(err, 'Failed to buy MRP credits.'), error: true });
+      log({ text: dashboardError(err, 'Failed to buy MRP credits.'), error: true });
     } finally {
       setBusyListingId(null);
     }
@@ -171,28 +169,26 @@ export function DiningPage() {
   async function handleCancelListing(listingId: string) {
     if (!session || busyListingId) return;
     setBusyListingId(listingId);
-    setFeedback(undefined);
     try {
       await apiRequest(`${listingsPath}/${listingId}/status`, {
         method: 'POST',
         body: JSON.stringify({ status: 'CANCELLED' }),
       });
-      setFeedback({ text: 'MRP credit listing cancelled.' });
+      log({ text: 'MRP credit listing cancelled.' });
       setRevision((v) => v + 1);
     } catch (err: unknown) {
-      setFeedback({ text: dashboardError(err, 'Failed to cancel listing.'), error: true });
+      log({ text: dashboardError(err, 'Failed to cancel listing.'), error: true });
     } finally {
       setBusyListingId(null);
     }
   }
 
   async function handleTransactionAction(txId: string, action: 'complete' | 'cancel') {
-    setFeedback(undefined);
     try {
       await apiRequest(`/api/v1/dining/mess-credits/transactions/${txId}/${action}`, {
         method: 'POST',
       });
-      setFeedback({
+      log({
         text:
           action === 'complete'
             ? 'MRP credit transfer completed.'
@@ -200,7 +196,7 @@ export function DiningPage() {
       });
       setRevision((v) => v + 1);
     } catch (err: unknown) {
-      setFeedback({ text: dashboardError(err, `Failed to ${action} transaction.`), error: true });
+      log({ text: dashboardError(err, `Failed to ${action} transaction.`), error: true });
     }
   }
 
@@ -211,7 +207,7 @@ export function DiningPage() {
       // Clipboard API may be blocked in non-HTTPS contexts
     }
     setCopiedPhone(phone);
-    setFeedback({ text: 'Seller phone number copied to clipboard.' });
+    log({ text: 'Seller phone number copied to clipboard.' });
   }
 
   return (
@@ -220,15 +216,6 @@ export function DiningPage() {
         <DashboardTabs tabs={tabs} selected={view} onSelect={setView} label="Dining sections" />
       )}
       <div className="dash-panel">
-        {feedback && (
-          <p
-            className={`dash-feedback${feedback.error ? ' dash-error' : ''}`}
-            role={feedback.error ? 'alert' : 'status'}
-          >
-            {feedback.text}
-          </p>
-        )}
-
         {view === 'messes' && (
           <DashboardPages
             items={messes}

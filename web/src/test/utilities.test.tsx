@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { saveStoredSession } from '../lib/api.ts';
 import { UtilitiesPage } from '../pages/UtilitiesPage.tsx';
+import { PageLogButton, PageLogProvider } from '../components/PageLog.tsx';
 
 const api = '/api/v1/utilities';
 const own = { id: 'student', fullName: 'Test Student' };
@@ -25,7 +26,9 @@ function renderUtilities(view = '') {
     accessToken: 'test-token', refreshToken: 'test-refresh',
     user: { ...own, vitEmail: 'test@vitstudent.ac.in', role: 'STUDENT' },
   });
-  return render(<MemoryRouter initialEntries={['/dashboard/utilities' + view]}><UtilitiesPage /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={['/dashboard/utilities' + view]}>
+    <PageLogProvider page="/dashboard/utilities"><PageLogButton /><UtilitiesPage /></PageLogProvider>
+  </MemoryRouter>);
 }
 
 function json(data: object, status = 200) {
@@ -54,10 +57,33 @@ describe('Student Utilities', () => {
     expect(await screen.findByText('88% match score')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm return' }));
 
-    expect(await screen.findByText('Return confirmed. Both reports are resolved.')).toBeInTheDocument();
     expect(await screen.findByText('Confirmed', { exact: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(within(screen.getByRole('dialog')).getByText('Return confirmed. Both reports are resolved.')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found/matches/match-1',
       expect.objectContaining({ method: 'PATCH', body: '{"status":"CONFIRMED"}' }));
+  });
+
+  it('opens the contact form on another student’s Lost & Found report and sends a message', async () => {
+    const openReport = {
+      id: 'lost-2', kind: 'LOST', title: 'JBL Live Pro 2 TWS', description: 'Black charging case near TT',
+      category: 'ELECTRONICS', status: 'OPEN', locationNote: 'Around TT', reporter: other,
+    };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) =>
+      path === api + '/lost-found/lost-2/contact' ? json({ sent: true, alreadySent: false }, 201) : json({ items: [openReport] }));
+
+    renderUtilities();
+    expect(await screen.findByText('Status: Open')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Contact reporter' }));
+
+    const form = screen.getByRole('form', { name: 'Send message' });
+    expect(within(form).getByText(`Your message and VIT email go privately to ${other.fullName} in Alerts & Account.`)).toBeInTheDocument();
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Message' }), { target: { value: 'Found near TT block.' } });
+    fireEvent.submit(form);
+
+    expect(await screen.findByText('Message sent', { exact: true })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found/lost-2/contact',
+      expect.objectContaining({ method: 'POST', body: '{"message":"Found near TT block."}' }));
   });
 
   it('sends an inquiry from an exchange listing and updates the card', async () => {
@@ -107,12 +133,13 @@ describe('Student Utilities', () => {
 
   it('browses and filters the campus directory inside Utilities', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) => {
-      if (String(path).startsWith('/api/v1/services/directory?category=LIBRARY')) {
+      if (String(path).startsWith('/api/v1/services/directory?source=vit&category=LIBRARY')) {
         return json({
           facilities: [{
             id: 'lib-1', name: 'Periyar Central Library', category: 'LIBRARY',
             locationText: 'Central Lawn', openHours: '8:00 AM - 12:00 AM',
             isAvailable: true, building: { id: 'b1', code: 'LIB', name: 'Central Library' },
+            aliases: ['PCL'],
           }],
         });
       }
@@ -140,6 +167,13 @@ describe('Student Utilities', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'LIBRARY' } });
     expect(await screen.findByRole('heading', { name: 'Periyar Central Library' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'DC Bakery' })).toBeNull();
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/services/directory?category=LIBRARY', expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/services/directory?source=vit&category=LIBRARY', expect.anything());
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'PCL' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(screen.getByRole('heading', { name: 'Periyar Central Library' })).toBeInTheDocument();
+    const maps = new URL((screen.getByRole('link', { name: 'Open in Google Maps' }) as HTMLAnchorElement).href);
+    expect(maps.origin + maps.pathname).toBe('https://www.google.com/maps/dir/');
+    expect(maps.searchParams.get('destination')).toBe('Periyar Central Library, VIT Vellore');
+    expect(maps.searchParams.get('travelmode')).toBe('walking');
   });
 });

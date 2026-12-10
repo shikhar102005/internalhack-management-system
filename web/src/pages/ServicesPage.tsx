@@ -2,23 +2,23 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { WashingMachine } from 'lucide-react';
 import { DashboardPage, DashboardPages, dashboardError } from '../components/DashboardPage.tsx';
+import { usePageLog } from '../components/PageLog.tsx';
 import { apiRequest, getStoredSession, type LaundryFacilityRecord } from '../lib/api.ts';
 import { useDashboardResource } from '../lib/dashboard-resource.ts';
 
 export function ServicesPage() {
   const [pending, setPending] = useState('');
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const log = usePageLog();
   const laundry = useDashboardResource<{ facilities: LaundryFacilityRecord[] }>('/api/v1/services/laundry');
   const session = getStoredSession();
 
   async function subscribe(id: string) {
     setPending(id);
-    setFeedback(undefined);
     try {
       await apiRequest(`/api/v1/services/laundry/${id}/subscribe`, { method: 'POST' });
-      setFeedback({ text: 'You’ll receive an alert when a machine is free.' });
+      log({ text: 'You’ll receive an alert when a machine is free.' });
     } catch (error) {
-      setFeedback({ text: dashboardError(error, 'Could not subscribe to laundry alerts.'), error: true });
+      log({ text: dashboardError(error, 'Could not subscribe to laundry alerts.'), error: true });
     } finally {
       setPending('');
     }
@@ -27,7 +27,6 @@ export function ServicesPage() {
   return (
     <DashboardPage title="Laundry" icon={WashingMachine} color="pink">
       <div className="dash-panel">
-        {feedback && <p className={`dash-feedback${feedback.error ? ' dash-error' : ''}`} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
         <DashboardPages items={laundry.data?.facilities ?? []} label="Laundry room" limit={2}
           empty={laundry.loading ? 'Loading laundry rooms…' : laundry.failed ? 'Laundry status is unavailable.' : 'No laundry rooms listed.'}
           renderItem={(room) => (

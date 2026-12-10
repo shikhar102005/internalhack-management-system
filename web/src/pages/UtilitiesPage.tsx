@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowDown, Building2, PackageSearch, Search, ShoppingBag, UsersRound } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
+import { usePageLog } from '../components/PageLog.tsx';
 import { getStoredSession, type CampusFacilityRecord } from '../lib/api.ts';
 import { DirectoryCard, ListingCard, ProjectCard, ReportCard } from './utilities/UtilityCards.tsx';
 import { createLabels, UtilityCreateForm } from './utilities/UtilityForms.tsx';
@@ -15,7 +16,7 @@ const sections = [
   { id: 'lost-found', name: 'Lost & Found', icon: PackageSearch, about: 'Report a missing or found item and get alerts when a report looks like a match.' },
   { id: 'marketplace', name: 'Marketplace', icon: ShoppingBag, about: 'List an item for sale, exchange, or giveaway on campus.' },
   { id: 'collaborators', name: 'Collaborators', icon: UsersRound, about: 'Find teammates by project interests and skills.' },
-  { id: 'directory', name: 'Campus directory', icon: Building2, about: 'Browse campus cafés, libraries, gyms, ATMs, sports courts, and medical facilities with live hours.' },
+  { id: 'directory', name: 'Campus directory', icon: Building2, about: 'Find VIT Vellore landmarks, published hours, and walking directions.' },
 ] as const;
 type PageSection = typeof sections[number]['id'];
 
@@ -32,7 +33,7 @@ export function UtilitiesPage() {
   const [mine, setMine] = useState(false);
   const [compose, setCompose] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const log = usePageLog();
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -61,7 +62,7 @@ export function UtilitiesPage() {
     if (status) filters.set('status', status);
   }
   const endpoint = utilityApi + '/' + view + (filters.size ? '?' + filters : '');
-  const directoryEndpoint = '/api/v1/services/directory' + (category ? '?category=' + encodeURIComponent(category) : '');
+  const directoryEndpoint = '/api/v1/services/directory?source=vit' + (category ? '&category=' + encodeURIComponent(category) : '');
   const token = session?.accessToken;
   const reports = useUtilityRequest<{ items: Report[] }>(view === 'lost-found' ? endpoint : null, token, revision);
   const listings = useUtilityRequest<{ items: Listing[] }>(view === 'marketplace' ? endpoint : null, token, revision);
@@ -86,19 +87,17 @@ export function UtilitiesPage() {
     clearFilters();
     setMine(false);
     setCompose(false);
-    setFeedback(undefined);
   }
 
   const run: RunUtilityAction = (action, finish) => {
     if (!session || busy) return;
     setBusy(true);
-    setFeedback(undefined);
     void action().then((text) => {
       finish?.();
-      setFeedback({ text });
+      log({ text });
       setRevision((value) => value + 1);
     }).catch((error) => {
-      setFeedback({ error: true, text: requestError(error, 'Could not complete that action. Try again.') });
+      log({ error: true, text: requestError(error, 'Could not complete that action. Try again.') });
     }).finally(() => setBusy(false));
   };
 
@@ -122,7 +121,7 @@ export function UtilitiesPage() {
   const visibleProjects = (projects.data?.posts ?? []).filter((post) =>
     [post.title, post.description, post.domain, ...post.skillsNeeded].some((part) => part.toLowerCase().includes(query.toLowerCase())));
   const visibleFacilities = (directory.data?.facilities ?? []).filter((place) =>
-    !query || [place.name, place.locationText, place.openHours, label(place.category), place.building?.name, place.building?.code]
+    !query || [place.name, place.locationText, place.openHours, label(place.category), place.building?.name, place.building?.code, ...(place.aliases ?? [])]
       .some((part) => part?.toLowerCase().includes(query.toLowerCase())));
   const hasResults = view === 'lost-found' ? reports.data?.items.length :
     view === 'marketplace' ? listings.data?.items.length :
@@ -130,26 +129,22 @@ export function UtilitiesPage() {
   const cardControls = { session, busy, revision, run };
 
   return (
-    <div className="vitsy utilities-workspace">
+    <div className={`vitsy utilities-workspace${view === 'directory' ? ' utilities-directory-workspace' : ''}`}>
       <div className="utility-stage">
         <header className="utility-hero">
           <div className="utility-title">
-            <h1>Student <br />Utilities</h1>
+            <h1>{view === 'directory' ? 'Campus Directory' : <>Student <br />Utilities</>}</h1>
           </div>
-          <div className="utility-hero-action">
+          {view !== 'directory' && <div className="utility-hero-action">
             <h2><SectionIcon aria-hidden="true" /> {selected.name}</h2>
             <p>{selected.about}</p>
-            {view === 'directory' ? (
-              <a href="#utility-content" className="utility-button utility-white">
-                Browse directory <ArrowDown aria-hidden="true" />
-              </a>
-            ) : session ? (
+            {session ? (
               <button type="button" className="utility-button utility-white" aria-expanded={compose} onClick={() => {
                 setCompose(true);
                 document.getElementById('utility-content')?.scrollIntoView({ block: 'start' });
               }}>{createLabels[view]} <ArrowDown aria-hidden="true" /></button>
             ) : <Link to="/login" className="utility-button utility-white">Sign in to post</Link>}
-          </div>
+          </div>}
         </header>
 
         <section id="utility-content" aria-label="Utilities tools">
@@ -215,9 +210,6 @@ export function UtilitiesPage() {
               </label>}
             </form>
 
-            {feedback && <p className={`utility-feedback${feedback.error ? ' utility-error' : ''}`}
-              role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-
             {feed.loading ? <p className="utility-state" role="status">Loading {selected.name.toLowerCase()}…</p> :
               feed.failed ? (
                 <div className="utility-state" role="status">
@@ -234,7 +226,7 @@ export function UtilitiesPage() {
                   {!compose && view === 'lost-found' && <DashboardPages key={endpoint} items={reports.data?.items ?? []} label="Report" limit={2} renderItem={(item) => <ReportCard key={item.id} item={item} {...cardControls} />} />}
                   {!compose && view === 'marketplace' && <DashboardPages key={endpoint} items={listings.data?.items ?? []} label="Listing" limit={2} renderItem={(item) => <ListingCard key={item.id} item={item} {...cardControls} />} />}
                   {!compose && view === 'collaborators' && <DashboardPages key={endpoint + query} items={visibleProjects} label="Project" limit={2} renderItem={(post) => <ProjectCard key={post.id} post={post} {...cardControls} />} />}
-                  {!compose && view === 'directory' && <DashboardPages key={directoryEndpoint + query} items={visibleFacilities} label="Directory" limit={4} renderItem={(place) => <DirectoryCard key={place.id} place={place} />} />}
+                  {!compose && view === 'directory' && <DashboardPages key={directoryEndpoint + query} items={visibleFacilities} label="Directory" desktopSize={4} renderItem={(place) => <DirectoryCard key={place.id} place={place} />} />}
                 </div>
               )}
           </div>

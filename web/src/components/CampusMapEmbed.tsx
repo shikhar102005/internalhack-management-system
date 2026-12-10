@@ -14,6 +14,7 @@ import {
   type NavNodeRecord,
 } from '../lib/api.ts';
 import { CAMPUS_MAP_URL } from '../lib/constants.ts';
+import { PageLogButton, usePageLog } from './PageLog.tsx';
 
 interface CampusMapEmbedProps {
   menuToggle?: ReactNode;
@@ -38,7 +39,7 @@ export function CampusMapEmbed({ menuToggle, onMapUrlChange }: CampusMapEmbedPro
   const [toNodeId, setToNodeId] = useState<string>('');
   const [accessibleOnly, setAccessibleOnly] = useState<boolean>(false);
   const [routeResult, setRouteResult] = useState<IndoorRouteResponse | null>(null);
-  const [assistError, setAssistError] = useState<string>('');
+  const log = usePageLog();
   const [routingBusy, setRoutingBusy] = useState<boolean>(false);
 
   useEffect(() => {
@@ -51,12 +52,12 @@ export function CampusMapEmbed({ menuToggle, onMapUrlChange }: CampusMapEmbedPro
         }
       })
       .catch(() => {
-        // Keep CAMPUS_MAP_URL default so map always opens immediately
+        if (active) log({ text: 'Could not load map settings. Showing the default campus map.', key: 'map-settings', error: true });
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [log, onMapUrlChange]);
 
   useEffect(() => {
     if (!drawerOpen || buildings.length > 0) return;
@@ -71,13 +72,13 @@ export function CampusMapEmbed({ menuToggle, onMapUrlChange }: CampusMapEmbedPro
       })
       .catch((err: unknown) => {
         if (active) {
-          setAssistError(err instanceof Error ? err.message : 'Unable to load indoor blocks');
+          log({ text: err instanceof Error ? err.message : 'Unable to load indoor blocks.', error: true });
         }
       });
     return () => {
       active = false;
     };
-  }, [drawerOpen, buildings.length]);
+  }, [drawerOpen, buildings.length, log]);
 
   useEffect(() => {
     if (!drawerOpen || !selectedCode) return;
@@ -108,25 +109,25 @@ export function CampusMapEmbed({ menuToggle, onMapUrlChange }: CampusMapEmbedPro
       })
       .catch((err: unknown) => {
         if (active) {
-          setAssistError(err instanceof Error ? err.message : 'Unable to load floor nodes');
+          log({ text: err instanceof Error ? err.message : 'Unable to load floor nodes.', error: true });
         }
       });
     return () => {
       active = false;
     };
-  }, [drawerOpen, selectedCode]);
+  }, [drawerOpen, selectedCode, log]);
 
   async function handleComputeRoute() {
     if (!fromNodeId || !toNodeId) return;
     setRoutingBusy(true);
-    setAssistError('');
     try {
       const result = await apiRequest<IndoorRouteResponse>(
         `/api/v1/navigation/route?fromNodeId=${encodeURIComponent(fromNodeId)}&toNodeId=${encodeURIComponent(toNodeId)}&accessibleOnly=${String(accessibleOnly)}`
       );
       setRouteResult(result);
+      log({ text: 'Indoor route calculated.' });
     } catch (err: unknown) {
-      setAssistError(err instanceof Error ? err.message : 'Could not compute indoor route');
+      log({ text: err instanceof Error ? err.message : 'Could not compute indoor route.', error: true });
     } finally {
       setRoutingBusy(false);
     }
@@ -158,6 +159,7 @@ export function CampusMapEmbed({ menuToggle, onMapUrlChange }: CampusMapEmbedPro
             </span>
           </div>
         </div>
+        <PageLogButton />
       </div>
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -220,7 +222,6 @@ export function CampusMapEmbed({ menuToggle, onMapUrlChange }: CampusMapEmbedPro
                   id="assist-block"
                   value={selectedCode}
                   onChange={(e) => {
-                    setAssistError('');
                     setRouteResult(null);
                     setSelectedCode(e.target.value);
                   }}
@@ -294,11 +295,6 @@ export function CampusMapEmbed({ menuToggle, onMapUrlChange }: CampusMapEmbedPro
                 {routingBusy ? 'Computing A* Route…' : 'Compute Indoor Route'}
               </button>
 
-              {assistError && (
-                <p role="alert" className="rounded border border-[#9d433a] bg-[#381d1b] p-2.5 text-[#f49f96]">
-                  {assistError}
-                </p>
-              )}
 
               {routeResult && (
                 <div className="space-y-2.5 border-t border-[#3d342b] pt-3">

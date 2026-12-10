@@ -248,6 +248,19 @@
 .utility-icon-market { background: var(--utility-green); }
 .utility-icon-project { background: var(--utility-pink); }
 .utility-icon-directory { background: var(--utility-blue); }
+.dash-content .utilities-directory-workspace .utility-stage { gap: .52rem; }
+.dash-content .utilities-directory-workspace .utility-hero { grid-template-columns: minmax(0, 1fr); }
+.dash-content .utilities-directory-workspace .utility-title { min-height: 4.2rem; padding: .65rem 1.3rem; }
+.dash-content .utilities-directory-workspace .utility-title h1 { font-size: clamp(1.75rem, 4cqw, 2.75rem); }
+.dash-content .utilities-directory-workspace .utility-board { padding: .55rem .7rem; gap: .45rem; }
+.utilities-directory-workspace :is(.utility-tab, .utility-search, .utility-select, .utility-toolbar .utility-button) { min-height: 2.15rem; }
+.utility-board-directory .dash-cards { align-items: stretch; }
+.utility-board-directory .dash-pagination .dash-button { min-height: 1.8rem; }
+.utility-directory-card.utility-card { min-height: 0; padding: .65rem .8rem; gap: .4rem; }
+.utility-directory-card .utility-card-head h2 { font-size: clamp(1.05rem, 2vw, 1.3rem); }
+.utility-directory-card .utility-meta { font-size: .86rem; line-height: 1.25; }
+.utility-directory-card .utility-button { min-height: 1.85rem; font-size: .88rem; }
+.utility-directory-card footer { padding-top: .3rem; }
 .utility-icon svg { width: 1.32rem; height: 1.32rem; }
 .utility-kicker { color: #413c52; font-size: .8rem; font-weight: 800; }
 .utility-muted { color: #4b4655; font-size: .85rem; }

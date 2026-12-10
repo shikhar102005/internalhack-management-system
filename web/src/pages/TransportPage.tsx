@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import { Car, ExternalLink } from 'lucide-react';
 import type { RideVehicle, TransportComparisonResponse, TransportFare, TransportFaresResponse, TransportPlace } from '../../../shared/transport.ts';
 import { DashboardPage, DashboardPages, DashboardTabs, dashboardError } from '../components/DashboardPage.tsx';
+import { usePageLog } from '../components/PageLog.tsx';
 import { apiRequest } from '../lib/api.ts';
 
 const endpoint = '/api/v1/transport';
@@ -20,7 +21,8 @@ function PlaceSearch({ label, field, onChange }: {
   const list = id + '-places';
   const [expanded, setExpanded] = useState(false);
   const [active, setActive] = useState(-1);
-  const [result, setResult] = useState<{ query: string; places: TransportPlace[]; error?: string }>();
+  const [result, setResult] = useState<{ query: string; places: TransportPlace[]; failed?: true }>();
+  const log = usePageLog();
   const query = expanded && !field.place ? field.text.trim() : '';
   const current = result?.query === query ? result : undefined;
   const suggestions = current?.places ?? [];
@@ -35,14 +37,17 @@ function PlaceSearch({ label, field, onChange }: {
       }).then(({ places }) => {
         if (!controller.signal.aborted) setResult({ query, places });
       }).catch((error: unknown) => {
-        if (!controller.signal.aborted) setResult({ query, places: [], error: dashboardError(error, 'Place search is unavailable.') });
+        if (!controller.signal.aborted) {
+          setResult({ query, places: [], failed: true });
+          log({ text: dashboardError(error, 'Place search is unavailable.'), error: true, key: 'transport-place-search' });
+        }
       });
     }, 375);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, log]);
 
   function pick(place: TransportPlace) {
     onChange({ text: place.label, place });
@@ -91,7 +96,7 @@ function PlaceSearch({ label, field, onChange }: {
           key={place.placeId} id={list + '-' + index} role="option" aria-selected={active === index}
           onMouseDown={(event) => event.preventDefault()} onClick={() => pick(place)}
         >{place.label}</li>)}
-      </ul> : <p role="status">{current?.error ?? (current ? 'No matching places.' : 'Searching Google Maps…')}</p>}
+      </ul> : <p role="status">{current?.failed ? 'Place search unavailable.' : current ? 'No matching places.' : 'Searching Google Maps…'}</p>}
       <small>Google Maps</small>
     </div>}
   </div>;
@@ -149,31 +154,33 @@ export function TransportPage() {
   const [pickup, setPickup] = useState<PlaceField>({ text: '' });
   const [drop, setDrop] = useState<PlaceField>({ text: '' });
   const [vehicle, setVehicle] = useState<RideVehicle>('CAB');
-  const [published, setPublished] = useState<{ fares?: TransportFaresResponse; error?: string }>();
+  const [published, setPublished] = useState<TransportFaresResponse>();
   const [comparison, setComparison] = useState<TransportComparisonResponse>();
-  const [routeError, setRouteError] = useState('');
+  const log = usePageLog();
   const [comparing, setComparing] = useState(false);
   const routeRequest = useRef<AbortController | undefined>(undefined);
 
   useEffect(() => {
     const controller = new AbortController();
     void apiRequest<TransportFaresResponse>(endpoint + '/fares', { signal: controller.signal }).then((fares) => {
-      if (!controller.signal.aborted) setPublished({ fares });
+      if (!controller.signal.aborted) setPublished(fares);
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setPublished({ error: dashboardError(error, 'Provider fares are unavailable.') });
+      if (!controller.signal.aborted) {
+        setPublished({ quotes: [] });
+        log({ text: dashboardError(error, 'Provider fares are unavailable.'), error: true });
+      }
     });
     return () => {
       controller.abort();
       routeRequest.current?.abort();
     };
-  }, []);
+  }, [log]);
 
   function updatePlace(change: (field: PlaceField) => void, field: PlaceField) {
     routeRequest.current?.abort();
     change(field);
     setComparing(false);
     setComparison(undefined);
-    setRouteError('');
   }
 
   const samePlace = pickup.place && pickup.place.placeId === drop.place?.placeId;
@@ -185,20 +192,22 @@ export function TransportPage() {
     routeRequest.current = controller;
     setComparing(true);
     setComparison(undefined);
-    setRouteError('');
     try {
       const result = await apiRequest<TransportComparisonResponse>(endpoint + '/cabs/compare', {
         method: 'POST', signal: controller.signal, body: JSON.stringify({ pickup: pickup.place, drop: drop.place }),
       });
-      if (!controller.signal.aborted) setComparison(result);
+      if (!controller.signal.aborted) {
+        setComparison(result);
+        log({ text: 'Route and fare comparison loaded.' });
+      }
     } catch (error) {
-      if (!controller.signal.aborted) setRouteError(dashboardError(error, 'The Google Maps route is unavailable.'));
+      if (!controller.signal.aborted) log({ text: dashboardError(error, 'The Google Maps route is unavailable.'), error: true });
     } finally {
       if (!controller.signal.aborted) setComparing(false);
     }
   }
 
-  const fares = (comparison?.quotes ?? published?.fares?.quotes ?? []).filter((quote) => quote.vehicle === vehicle);
+  const fares = (comparison?.quotes ?? published?.quotes ?? []).filter((quote) => quote.vehicle === vehicle);
   const mapsLink = pickup.text.trim().length > 1 && drop.text.trim().length > 1;
 
   return <DashboardPage title="Transport" icon={Car} color="blue" className="dash-transport-page">
@@ -218,7 +227,6 @@ export function TransportPage() {
         </div>
       </form>
       {samePlace && <p className="dash-feedback">Choose different pickup and drop-off locations.</p>}
-      {routeError && <p role="alert" className="dash-feedback dash-error">{routeError}</p>}
       {comparison && <div className="dash-feedback dash-row flex-wrap" role="status">
         <strong>{distance.format(comparison.distanceKm)} km · about {comparison.estimatedDurationMinutes} min with traffic</strong>
         <span className="dash-chip">Google Maps</span>
@@ -227,7 +235,7 @@ export function TransportPage() {
       <DashboardTabs tabs={vehicleTabs} selected={vehicle} onSelect={setVehicle} label="Vehicle type" />
       <DashboardPages key={vehicle + (comparison ? ':trip' : ':rates')} items={fares} label={vehicle === 'AUTO' ? 'Auto fare' : 'Cab fare'}
         desktopSize={4}
-        empty={published?.error ?? (published ? 'No provider fares available.' : 'Loading provider rates…')}
+        empty={published ? 'No provider fares available.' : 'Loading provider rates…'}
         renderItem={(quote) => <FareCard key={quote.provider + quote.rideTier} quote={quote} hasRoute={!!comparison} />} />
     </div>
   </DashboardPage>;

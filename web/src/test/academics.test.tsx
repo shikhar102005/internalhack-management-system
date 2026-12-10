@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getStoredSession, saveStoredSession, vtopFeedsEndpoint } from '../lib/api.ts';
 import { AppRoutes } from '../App.tsx';
+import { PageLogButton, PageLogProvider } from '../components/PageLog.tsx';
 import { AcademicsPage } from '../pages/AcademicsPage.tsx';
 import type { TimetableEntry } from '../pages/academics/data.ts';
 import { timetableClock, vtopDaySessions, type VtopDaySlot } from '../pages/academics/vtop-day.ts';
@@ -18,7 +19,9 @@ function signIn() {
   });
 }
 function renderAcademics(route = '/dashboard/academics') {
-  return render(<MemoryRouter initialEntries={[route]}><AcademicsPage /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[route]}>
+    <PageLogProvider page="/dashboard/academics"><PageLogButton /><AcademicsPage /></PageLogProvider>
+  </MemoryRouter>);
 }
 function json(data: object, status = 200) {
   return new Response(JSON.stringify(data), { status });
@@ -30,6 +33,31 @@ afterEach(() => {
 });
 
 describe('Academics page', () => {
+  it('opens the academic calendar and syncs only that feed when the account has no cached calendar', async () => {
+    signIn();
+    const endpoint = '/api/v1/integration/vtop/calendar';
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url === endpoint) return json({ state: 'empty', canSync: true });
+      if (url === endpoint + '/sync') return json({
+        state: 'ready', calendar: { source: 'VTOP', capturedAt: '2026-12-11T00:00:00Z',
+          semester: 'Winter Semester 2026-27', classGroup: 'General',
+          months: [
+            { month: '2098-12', days: [{ date: '2098-12-12', details: ['Instructional day'] }] },
+            { month: '2099-01', days: [{ date: '2099-01-01', details: ['Holiday'] }] },
+          ],
+        },
+      });
+      return json({ courses: [], notes: [] });
+    });
+    renderAcademics('/dashboard/academics?view=calendar');
+    expect(await screen.findByRole('heading', { name: 'December 2098' })).toBeInTheDocument();
+    expect(screen.getByText('Instructional day')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    expect(screen.getByRole('heading', { name: 'January 2099' })).toBeInTheDocument();
+    const vtopRequests = fetched.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/integration/vtop/'));
+    expect(vtopRequests).toEqual([endpoint, endpoint + '/sync']);
+  });
+
   it('combines adjacent lab periods and keeps later or different-room labs separate', () => {
     const lab: VtopDaySlot = { courseCode: course.code, courseTitle: course.title, classType: 'ELA', dayOfWeek: 3,
       roomCode: 'PRP-100', slotCode: 'L13', startTime: '08:00', endTime: '08:50' };
@@ -253,10 +281,14 @@ describe('Academics page', () => {
     const file = new File(['sample'], 'timetable.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: async () => JSON.stringify({ slots: [entry] }) });
     fireEvent.change(screen.getByLabelText('Import JSON into draft'), { target: { files: [file] } });
-    expect(await screen.findByText('Loaded 1 class into the draft. Save your timetable to apply the import.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('Loaded 1 class into the draft.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     expect(fetchMock.mock.calls.some(([url, init]) => url === api + '/timetable' && init?.method === 'PUT')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Save timetable' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
     expect(await screen.findByText('Saved 1 class to your timetable.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     expect(screen.getByText('10:00–10:50')).toBeInTheDocument();
   });
 
@@ -315,6 +347,7 @@ describe('Academics page', () => {
     fireEvent.change(noteForm.getByLabelText('Notes link'), { target: { value: 'https://example.com/iot-notes.pdf' } });
     fireEvent.submit(noteFormEl);
 
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
     expect(await screen.findByText('Your notes are shared.')).toBeInTheDocument();
     expect(createdNoteBody).toMatchObject({ courseCode: 'BCSE401L', courseTitle: 'Internet of Things' });
   });

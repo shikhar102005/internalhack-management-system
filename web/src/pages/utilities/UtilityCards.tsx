@@ -64,6 +64,8 @@ function MatchCard({ match, itemId, busy, run }: { match: Match; itemId: string;
 
 export function ReportCard({ item, session, busy, revision, run }: CardControls & { item: Report }) {
   const [showMatches, setShowMatches] = useState(false);
+  const [contacting, setContacting] = useState(false);
+  const [sentTo, setSentTo] = useState<string>();
   const [reload, setReload] = useState(0);
   const own = item.reporter.id === session?.user.id;
   const path = `/lost-found/${item.id}`;
@@ -87,8 +89,10 @@ export function ReportCard({ item, session, busy, revision, run }: CardControls 
       <p className="utility-muted">Reported by {item.reporter.fullName}</p>
       <PhotoLink url={item.imageUrl} />
       <footer className="utility-row utility-spread">
-        <span className="utility-chip">{label(item.status)}</span>
-        {own && <div className="utility-row">
+        <span className={item.status === 'RESOLVED' ? 'utility-chip utility-chip-good' : 'utility-chip'}>
+          Status: {label(item.status)}
+        </span>
+        {own ? <div className="utility-row">
           <button type="button" className="utility-button utility-white" aria-expanded={showMatches}
             onClick={() => setShowMatches(!showMatches)}>
             {showMatches ? 'Hide matches' : `Review matches${item.pendingMatches ? ` (${item.pendingMatches})` : ''}`}
@@ -100,8 +104,31 @@ export function ReportCard({ item, session, busy, revision, run }: CardControls 
                 return 'Report marked resolved.';
               })}>Mark resolved</button>
           )}
-        </div>}
+        </div> : item.status !== 'RESOLVED' && (session ? (
+          sentTo === session.user.id ? <span className="utility-chip utility-chip-good">Message sent</span> : (
+            <button type="button" className="utility-button" aria-expanded={contacting}
+              onClick={() => setContacting(!contacting)}>
+              <MessageSquare aria-hidden="true" /> {contacting ? 'Close' : 'Contact reporter'}
+            </button>
+          )
+        ) : <Link className="utility-button" to="/login">Sign in to contact</Link>)}
       </footer>
+      {contacting && session && !own && item.status !== 'RESOLVED' && (
+        <div className="utility-detail-stack">
+          <UtilityMessageForm
+            title="Send message"
+            disclosure={`Your message and VIT email go privately to ${item.reporter.fullName} in Alerts & Account.`}
+            pending={busy}
+            cancel={() => setContacting(false)}
+            submit={(message) => run(async () => {
+              const result = await writeUtility<{ alreadySent: boolean }>(path + '/contact', 'POST', { message });
+              return result.alreadySent
+                ? 'You already contacted this reporter.'
+                : `Message sent to ${item.reporter.fullName}.`;
+            }, () => { setSentTo(session.user.id); setContacting(false); })}
+          />
+        </div>
+      )}
       {own && showMatches && (
         <div className="utility-detail-stack">
           {matches.loading ? <p role="status">Loading matches…</p> :
@@ -243,8 +270,12 @@ export function ProjectCard({ post, session, busy, revision, run }: CardControls
 }
 
 export function DirectoryCard({ place }: { place: CampusFacilityRecord }) {
+  const maps = new URL('https://www.google.com/maps/dir/');
+  maps.search = new URLSearchParams({
+    api: '1', destination: place.mapLabel ?? place.name + ', VIT Vellore', travelmode: 'walking',
+  }).toString();
   return (
-    <article className="utility-card">
+    <article className="utility-card utility-directory-card">
       <div className="utility-card-head">
         <span className="utility-icon utility-icon-directory"><Building2 aria-hidden="true" /></span>
         <div>
@@ -255,10 +286,10 @@ export function DirectoryCard({ place }: { place: CampusFacilityRecord }) {
       <p className="utility-row utility-meta"><MapPin aria-hidden="true" /> {place.locationText}</p>
       <p className="utility-row utility-meta"><Clock3 aria-hidden="true" /> {place.openHours}</p>
       <footer className="utility-row utility-spread">
-        <span className="utility-muted">{place.building ? `${place.building.code} · ${place.building.name}` : 'Campus facility'}</span>
-        <span className={`utility-chip ${place.isAvailable ? 'utility-chip-good' : 'utility-chip-warn'}`}>
-          {place.isAvailable ? 'Open' : 'Closed'}
-        </span>
+        <a className="utility-button utility-white" href={maps.href} target="_blank" rel="noopener noreferrer">
+          Open in Google Maps <ArrowUpRight aria-hidden="true" />
+        </a>
+        {place.sourceUrl && <a className="dash-link" href={place.sourceUrl} target="_blank" rel="noopener noreferrer">VIT source</a>}
       </footer>
     </article>
   );

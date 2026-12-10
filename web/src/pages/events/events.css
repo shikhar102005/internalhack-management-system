@@ -176,14 +176,6 @@
 .events-vtop-status > span { flex: 1 1 15rem; }
 .events-vtop-board .events-card { gap: .35rem; }
 .events-vtop-board .events-card-footer { margin-top: .2rem; }
-.events-confirm {
-  display: grid;
-  gap: .45rem;
-  width: 100%;
-  padding-top: .35rem;
-  border-top: 1px solid #d4d4dc;
-}
-
 .events-toolbar,
 .events-actions {
   display: flex;

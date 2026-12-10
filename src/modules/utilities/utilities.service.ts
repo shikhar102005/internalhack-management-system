@@ -180,3 +180,25 @@ export async function contactMatchedReporter(matchId: string, sender: UserProfil
   if (alert) publishUtilityAlerts([alert]);
   return { sent: true, alreadySent: !alert };
 }
+
+export async function contactLostFoundReporter(itemId: string, sender: UserProfile, message: string) {
+  const alert = await getPrisma().$transaction(async (tx) => {
+    await lockLostFound(tx);
+    const item = await tx.lostFoundItem.findUnique({ where: { id: itemId } });
+    if (!item) throw Errors.notFound('Lost & Found report');
+    if (item.reporterId === sender.id) {
+      throw Errors.conflict('You cannot contact yourself on your own report.');
+    }
+    if (item.status === 'RESOLVED') {
+      throw Errors.conflict('This Lost & Found report has already been resolved.');
+    }
+    return saveContactAlert(tx, sender, message, { key: 'itemId', id: item.id }, {
+      userId: item.reporterId,
+      eventType: 'LOST_FOUND_CONTACT',
+      title: `Message about ${item.title}`,
+      reason: 'Someone contacted you about your Lost & Found report',
+    });
+  }, transactionOptions);
+  if (alert) publishUtilityAlerts([alert]);
+  return { sent: true, alreadySent: !alert };
+}

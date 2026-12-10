@@ -13,6 +13,7 @@ const prisma = vi.hoisted(() => ({
   collaboratorPost: { findUnique: vi.fn() },
   collaboratorInterest: { findUnique: vi.fn(), create: vi.fn() },
   notification: { findFirst: vi.fn(), create: vi.fn() },
+  notificationPreference: { findUnique: vi.fn() },
 }));
 
 vi.mock('../../src/lib/prisma.js', () => ({ getPrisma: () => prisma }));
@@ -83,6 +84,31 @@ describe('Student Utilities API', () => {
     expect(result.statusCode).toBe(200);
     expect(result.json()).toEqual({ sent: true, alreadySent: true });
     expect(prisma.notification.create).not.toHaveBeenCalled();
+  });
+
+  it('delivers a private contact alert to a Lost & Found reporter and prevents duplicates', async () => {
+    prisma.lostFoundItem.findUnique.mockResolvedValue({
+      id, title: 'JBL Live Pro 2 TWS', reporterId: 'peer', status: 'OPEN',
+    });
+    prisma.notificationPreference.findUnique.mockResolvedValue(null);
+    prisma.notification.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'existing-alert' });
+    prisma.notification.create.mockResolvedValue({
+      id: 'alert-1', userId: 'peer', surface: 'IN_APP',
+    });
+
+    const first = await app.inject({
+      method: 'POST', url: `${api}/lost-found/${id}/contact`, headers, payload: { message: 'Found near TT.' },
+    });
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toEqual({ sent: true, alreadySent: false });
+    expect(prisma.notification.create).toHaveBeenCalledTimes(1);
+
+    const second = await app.inject({
+      method: 'POST', url: `${api}/lost-found/${id}/contact`, headers, payload: { message: 'Found near TT.' },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual({ sent: true, alreadySent: true });
+    expect(prisma.notification.create).toHaveBeenCalledTimes(1);
   });
 
   it('returns an existing application even after the author closes the post', async () => {

@@ -7,6 +7,8 @@ import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
 import { parseVtopEventsHtml, type ParsedVtopEvent } from './vtop-events-parser.js';
+import { captureVtopAcademicCalendar } from './vtop-academic-calendar.js';
+import type { AcademicCalendarResult } from '../../../shared/academic-calendar.js';
 import {
   captureVtopStudentData, expectedVtopRegistration, expiredVtopConnection, markVtopEventRegistered, readVtopConnection,
   registerVtopEventWithPage, saveVtopConnection, updateVtopFeeds, vtopStudentDashboard,
@@ -650,9 +652,40 @@ export interface VtopLiveAdapter {
     eventId: string;
     title: string;
   }) => Promise<{ registered: boolean; alreadyRegistered?: boolean; message: string; cookies?: VtopCookie[] }>;
+  readAcademicCalendar?: (opts: {
+    cookies: VtopCookie[];
+    liveContext?: BrowserContext;
+    expectedRegistration: string;
+    semesterId?: string;
+    groupId?: string;
+  }) => Promise<AcademicCalendarResult>;
 }
 
 const defaultAdapter: VtopLiveAdapter = {
+  async readAcademicCalendar({ cookies, liveContext, expectedRegistration, semesterId, groupId }) {
+    const context = liveContext ?? await (await getWarmBrowser()).newContext();
+    let page: Page | undefined;
+    try {
+      if (!liveContext) {
+        await context.addCookies(cookies.map(({ name, value, domain, path, httpOnly, secure, sameSite }) => ({
+          name, value,
+          ...(domain && path && /^(?:\.?vit\.ac\.in|\.?vtop\.vit\.ac\.in)$/i.test(domain)
+            ? { domain, path, httpOnly, secure, sameSite } : { url: vtopStudentDashboard }),
+        })));
+      }
+      page = await context.newPage();
+      page.setDefaultTimeout(6500);
+      await enableFastCaptureRouting(page);
+      await page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 12_000 });
+      return await captureVtopAcademicCalendar(page, expectedRegistration, semesterId, groupId);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw Errors.serviceUnavailable('VTOP did not return the academic calendar. Try syncing it again.');
+    } finally {
+      await page?.close().catch(() => undefined);
+      if (!liveContext) await context.close().catch(() => undefined);
+    }
+  },
   async authenticateAndFetchEvents({
     portal,
     username,
@@ -840,6 +873,15 @@ const defaultAdapter: VtopLiveAdapter = {
       if (error instanceof Error && error.message === 'NO_VTOP_REGISTER_ACTION') {
         throw Errors.conflict('Direct registration button was unavailable on VTOP for this event.');
       }
+      if (error instanceof Error && error.message === 'VTOP_EVENT_FULL') {
+        throw Errors.conflict('VTOP shows that the registration limit for this event has been reached.');
+      }
+      if (error instanceof Error && error.message === 'VTOP_EVENT_CLOSED') {
+        throw Errors.conflict('Registration is closed on VTOP for this event.');
+      }
+      if (error instanceof Error && error.message === 'VTOP_REGISTRATION_UNVERIFIED') {
+        throw Errors.conflict('VTOP did not verify the registration. Check Registered Events in VTOP before trying again.');
+      }
       if (error instanceof Error) {
         // eslint-disable-next-line no-control-regex
         const cleaned = error.message.replace(/\u001b\[[0-9;]*m/g, '').trim();
@@ -862,6 +904,40 @@ let activeAdapter: VtopLiveAdapter = defaultAdapter;
 
 export function setVtopLiveAdapterForTest(adapter: VtopLiveAdapter | null): void {
   activeAdapter = adapter ?? defaultAdapter;
+}
+
+export function getVtopAcademicCalendar(user: UserProfile): AcademicCalendarResult {
+  const connection = user.vtopPortal === 'EVENTS_PORTAL' ? null : readVtopConnection(user.vtopCookiesEncrypted);
+  return connection?.calendar
+    ? { state: 'ready', calendar: connection.calendar }
+    : { state: 'empty', canSync: user.vtopPortal !== 'EVENTS_PORTAL' &&
+      Boolean(connection?.cookies.length || getLiveVtopSession(user.id)) };
+}
+
+export async function syncVtopAcademicCalendar(user: UserProfile, groupId?: string): Promise<AcademicCalendarResult> {
+  const existing = getVtopAcademicCalendar(user);
+  if (existing.state === 'ready') return existing;
+  if (existing.state !== 'empty' || !existing.canSync) {
+    throw Errors.conflict('Connect your VTOP Student Portal in Alerts & Account before syncing the academic calendar.');
+  }
+
+  const prior = readVtopConnection(user.vtopCookiesEncrypted);
+  const registration = expectedVtopRegistration(user, user.vtopUsername ?? '', prior ?? undefined);
+  if (!registration) throw Errors.conflict('Reconnect your VTOP student account to verify the calendar owner.');
+  const capture = activeAdapter.readAcademicCalendar ?? defaultAdapter.readAcademicCalendar!;
+  const result = await capture({
+    cookies: prior?.cookies ?? [], liveContext: getLiveVtopSession(user.id)?.context,
+    expectedRegistration: registration, semesterId: prior?.feeds?.timetable.snapshot?.semesterId, groupId,
+  });
+  if (result.state === 'ready') {
+    await getPrisma().userProfile.update({
+      where: { id: user.id, vtopCookiesEncrypted: user.vtopCookiesEncrypted },
+      data: { vtopCookiesEncrypted: saveVtopConnection({
+        cookies: [], csrfToken: '', ...prior, registration, calendar: result.calendar,
+      }) },
+    });
+  }
+  return result;
 }
 
 async function upsertSyncedEvents(events: ParsedVtopEvent[]): Promise<CampusEvent[]> {
@@ -977,7 +1053,7 @@ export async function connectVtopAccount(
   promotePlaywrightSessionToUser(user.id, authResult.liveSessionKey);
   if (activePortal === 'EVENTS_PORTAL') clearLiveVtopSession(user.id);
   const feeds = activePortal === 'VTOP' ? updateVtopFeeds(authResult.studentCapture, prior?.feeds) : undefined;
-  const cookiePayload = saveVtopConnection({ cookies: authResult.cookies, csrfToken: authResult.csrfToken, feeds,
+  const cookiePayload = saveVtopConnection({ cookies: authResult.cookies, csrfToken: authResult.csrfToken, feeds, calendar: prior?.calendar,
     registration: authResult.studentCapture?.registration ?? prior?.registration });
 
   await prisma.userProfile.update({
@@ -1111,7 +1187,7 @@ export async function syncVtopEventsForUser(user: UserProfile) {
   await prisma.userProfile.update({
     where: { id: user.id },
     data: {
-      vtopCookiesEncrypted: saveVtopConnection({ cookies: res.cookies, csrfToken: res.csrfToken, feeds,
+      vtopCookiesEncrypted: saveVtopConnection({ cookies: res.cookies, csrfToken: res.csrfToken, feeds, calendar: prior?.calendar,
         registration: res.studentCapture?.registration ?? prior?.registration }),
       vtopSyncedAt: new Date(),
     },
@@ -1238,7 +1314,11 @@ export async function registerDirectVtopEventForUser(
     throw error;
   });
 
-  const updatedConnection = markVtopEventRegistered(user.vtopCookiesEncrypted, input.eventId, input.title);
+  if (!registration.registered) {
+    throw Errors.conflict('VTOP did not verify the registration. Check Registered Events in VTOP before trying again.');
+  }
+
+  const updatedConnection = markVtopEventRegistered(user.vtopCookiesEncrypted, input.eventId);
   if (updatedConnection || registration.cookies?.length) {
     const nextEncrypted = updatedConnection ?? user.vtopCookiesEncrypted;
     const parsed = readVtopConnection(nextEncrypted);
@@ -1253,7 +1333,7 @@ export async function registerDirectVtopEventForUser(
     });
   }
 
-  await dispatchNotification({
+  if (!registration.alreadyRegistered) await dispatchNotification({
     userId: user.id,
     module: 'EVENTS',
     eventType: 'EVENT_REGISTERED',

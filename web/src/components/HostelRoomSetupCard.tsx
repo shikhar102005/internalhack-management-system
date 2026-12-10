@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { DoorOpen } from 'lucide-react';
+import { usePageLog } from './PageLog.tsx';
 import {
   apiRequest,
   getStoredSession,
@@ -83,6 +84,7 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
   const [phone, setPhone] = useState(session?.user.phone ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const log = usePageLog();
 
   if (!session || hasSavedHostelLocation(session)) {
     return null;
@@ -129,7 +131,7 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
       saveStoredSession(nextSession);
       onSaved(nextSession);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to save hostel details');
+      log({ text: err instanceof Error ? err.message : 'Unable to save hostel details.', error: true });
     } finally {
       setSaving(false);
     }

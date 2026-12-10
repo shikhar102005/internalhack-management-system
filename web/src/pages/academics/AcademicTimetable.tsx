@@ -2,6 +2,7 @@ import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { BookOpen, CalendarDays, Clock3, FileUp, MapPin, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiRequest } from '../../lib/api.ts';
+import { usePageLog } from '../../components/PageLog.tsx';
 import { isDashboardPreview } from '../../lib/dashboard-preview.ts';
 import { defaultTimetableDay, TimetableDayPicker } from './TimetableDayPicker.tsx';
 import {
@@ -41,7 +42,7 @@ function TimetableEditor({ initialSlots, courses, token, finish }: EditorProps) 
     facultyName: slot.facultyName ?? undefined,
   })));
   const [editing, setEditing] = useState<number>();
-  const [notice, setNotice] = useState('');
+  const log = usePageLog();
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -81,7 +82,7 @@ function TimetableEditor({ initialSlots, courses, token, finish }: EditorProps) 
       previous.map((slot, index) => index === editing ? entry : slot));
     setEditing(undefined);
     setError('');
-    setNotice(editing === undefined ? 'Class added to the draft.' : 'Class updated in the draft.');
+    log({ text: editing === undefined ? 'Class added to the draft.' : 'Class updated in the draft.' });
     event.currentTarget.reset();
   }
 
@@ -89,7 +90,6 @@ function TimetableEditor({ initialSlots, courses, token, finish }: EditorProps) 
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    setNotice('');
     setError('');
     setImporting(true);
     try {
@@ -105,7 +105,7 @@ function TimetableEditor({ initialSlots, courses, token, finish }: EditorProps) 
       if (seen.size !== imported.length) throw new Error('The JSON has duplicate classes.');
       setDraft(imported);
       setEditing(undefined);
-      setNotice(`Loaded ${imported.length} ${imported.length === 1 ? 'class' : 'classes'} into the draft. Save your timetable to apply the import.`);
+      log({ text: `Loaded ${imported.length} ${imported.length === 1 ? 'class' : 'classes'} into the draft.` });
     } catch (failure) {
       setError(failure instanceof SyntaxError ? 'This file does not contain valid JSON.' : messageFrom(failure, 'Could not read the file.'));
     } finally {
@@ -123,7 +123,7 @@ function TimetableEditor({ initialSlots, courses, token, finish }: EditorProps) 
       });
       finish(result.slotsSaved);
     } catch (failure) {
-      setError(messageFrom(failure, 'Could not save your timetable. Try again.'));
+      log({ text: messageFrom(failure, 'Could not save your timetable. Try again.'), error: true });
       setPending(false);
     }
   }
@@ -182,7 +182,6 @@ function TimetableEditor({ initialSlots, courses, token, finish }: EditorProps) 
           </div>
         </fieldset>
       </form>
-      {notice && <p role="status">{notice}</p>}
       {error && <p className="academic-error" role="alert">{error}</p>}
       <button type="button" className="academic-button" disabled={!draft.length || busy || editing !== undefined} onClick={() => void save()}>
         {pending ? 'Saving…' : 'Save timetable'}
@@ -196,7 +195,7 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
   const [minDuration, setMinDuration] = useState(40);
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState<number>();
+  const log = usePageLog();
   const preview = isDashboardPreview();
   const request = useAcademicRequest<Timetable>(
     token || preview ? `${academicsApi}/timetable/free-slots?includeSaturday=true&minDurationMinutes=${minDuration}` : null,
@@ -225,7 +224,7 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
     <TimetableEditor initialSlots={timetable.occupiedSlots} courses={courses} token={token} finish={(count) => {
       setEditing(false);
       if (count !== undefined) {
-        setSaved(count);
+        log({ text: `Saved ${count} ${count === 1 ? 'class' : 'classes'} to your timetable.` });
         setRevision((value) => value + 1);
       }
     }} />
@@ -240,7 +239,6 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
 
   return (
     <>
-      {saved !== undefined && <p className="academic-feedback" role="status">Saved {saved} {saved === 1 ? 'class' : 'classes'} to your timetable.</p>}
       <div className="academic-toolbar academic-spread">
         {timetable.hasTimetable ? (
           <label className="academic-select">Min. free time
@@ -249,7 +247,7 @@ export function AcademicTimetable({ token, courses }: { token?: string; courses:
             </select>
           </label>
         ) : <h2 className="academic-subtitle">Set up your timetable</h2>}
-        {!preview && <button type="button" className="academic-button" onClick={() => { setEditing(true); setSaved(undefined); }}>
+        {!preview && <button type="button" className="academic-button" onClick={() => setEditing(true)}>
           {timetable.hasTimetable ? 'Edit timetable' : 'Add classes'}
         </button>}
       </div>

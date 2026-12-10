@@ -21,6 +21,8 @@ export const marketStatuses = [
 export const directoryCategories = [
   ['CAFE', 'Cafés'], ['SPORTS_COURT', 'Sports courts'], ['LIBRARY', 'Libraries'],
   ['GYM', 'Gyms'], ['ATM', 'ATMs'], ['MEDICAL', 'Medical'],
+  ['ACADEMIC', 'Academic buildings'], ['AUDITORIUM', 'Auditoriums'],
+  ['STUDENT_SERVICES', 'Student services'], ['HOSTEL', 'Hostels'],
 ] as const;
 
 export type Report = LostFoundRecord & { occurredAt?: string; imageUrl?: string | null; pendingMatches?: number };

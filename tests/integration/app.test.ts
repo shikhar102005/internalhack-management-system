@@ -1106,10 +1106,14 @@ describe('Fastify App Integration & Contracts', () => {
       expect(title).toBe('VTOP Live Hackathon');
       return { registered: true, alreadyRegistered: false, message: 'Registered on VTOP.' };
     });
+    const calendar = { source: 'VTOP' as const, capturedAt, semester: 'Winter Semester 2026-27', semesterId: 'winter',
+      classGroup: 'General', classGroupId: 'G', months: [{ month: '2026-12', days: [{ date: '2026-12-12', details: ['Instructional day'] }] }] };
+    const captureCalendar = vi.fn(async () => ({ state: 'ready' as const, calendar }));
     setVtopLiveAdapterForTest({
       authenticateAndFetchEvents: authenticate,
       submitEventRegistration: submitSpy,
       registerDirectVtopEvent: directRegisterSpy,
+      readAcademicCalendar: captureCalendar,
     });
 
     try {
@@ -1183,12 +1187,33 @@ describe('Fastify App Integration & Contracts', () => {
       });
       expect((await app.inject({ method: 'GET', url: feedsUrl })).statusCode).toBe(401);
 
-      const directReg = await app.inject({
+      const calendarUrl = '/api/v1/integration/vtop/calendar';
+      expect((await app.inject({ method: 'GET', url: calendarUrl })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'GET', url: calendarUrl, headers })).json()).toEqual({ state: 'empty', canSync: true });
+      const syncCalendar = { method: 'POST', url: calendarUrl + '/sync', headers, payload: {} } as const;
+      const preCalendarAuthCalls = authenticate.mock.calls.length;
+      const syncedCalendar = await app.inject(syncCalendar);
+      expect(syncedCalendar.statusCode).toBe(200);
+      expect(syncedCalendar.json()).toEqual({ state: 'ready', calendar });
+      student = { ...student, ...mockPrisma.userProfile.update.mock.lastCall![0].data };
+      mockPrisma.userProfile.findUnique.mockResolvedValue(student);
+      expect((await app.inject({ method: 'GET', url: calendarUrl, headers })).json()).toEqual({ state: 'ready', calendar });
+      expect((await app.inject(syncCalendar)).json()).toEqual({ state: 'ready', calendar });
+      expect(captureCalendar).toHaveBeenCalledTimes(1);
+      expect(authenticate).toHaveBeenCalledTimes(preCalendarAuthCalls);
+
+      const directRegistrationRequest = {
         method: 'POST',
         url: '/api/v1/integration/vtop/events/register',
         headers,
         payload: { eventId: 'EVT-901', title: 'VTOP Live Hackathon' },
-      });
+      } as const;
+      directRegisterSpy.mockResolvedValueOnce({ registered: false, alreadyRegistered: false, message: 'Unverified' });
+      const unverified = await app.inject(directRegistrationRequest);
+      expect(unverified.statusCode).toBe(409);
+      expect((await app.inject({ method: 'GET', url: feedsUrl, headers })).json().events.snapshot.events).toEqual([event]);
+
+      const directReg = await app.inject(directRegistrationRequest);
       expect(directReg.statusCode).toBe(200);
       expect(directReg.json()).toMatchObject({
         registered: true,
@@ -1197,7 +1222,7 @@ describe('Fastify App Integration & Contracts', () => {
         title: 'VTOP Live Hackathon',
         message: 'Registered on VTOP.',
       });
-      expect(directRegisterSpy).toHaveBeenCalledTimes(1);
+      expect(directRegisterSpy).toHaveBeenCalledTimes(2);
       const afterRegRecord = mockPrisma.userProfile.update.mock.lastCall![0].data;
       student = { ...student, ...afterRegRecord };
       mockPrisma.userProfile.findUnique.mockResolvedValue(student);
@@ -1215,6 +1240,7 @@ describe('Fastify App Integration & Contracts', () => {
         events: { state: 'ready', snapshot: { ...availability.events, events: [] } },
         timetable: { state: 'unavailable', snapshot: timetable },
       });
+      expect((await app.inject({ method: 'GET', url: calendarUrl, headers })).json()).toEqual({ state: 'ready', calendar });
 
       const otherToken = await createTestJwt('supa-student-2', 'second@vitstudent.ac.in');
       mockPrisma.userProfile.findUnique.mockResolvedValueOnce({

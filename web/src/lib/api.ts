@@ -465,7 +465,10 @@ export interface CampusFacilityRecord {
   category: string;
   locationText: string;
   openHours: string;
-  isAvailable: boolean;
+  isAvailable: boolean | null;
+  aliases?: string[];
+  sourceUrl?: string;
+  mapLabel?: string;
   building: { id: string; code: string; name: string } | null;
 }
 

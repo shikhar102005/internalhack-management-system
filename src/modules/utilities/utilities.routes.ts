@@ -8,7 +8,7 @@ import { Errors } from '../../lib/errors.js';
 import { createOptionalAuth, createRequireAuth } from '../../plugins/auth.js';
 import { registerCollaboratorRoutes } from './collaborators.routes.js';
 import { registerMarketplaceRoutes } from './marketplace.routes.js';
-import { contactMatchedReporter, createLostFoundReport, resolveLostFoundReport, updateLostFoundMatchStatus } from './utilities.service.js';
+import { contactLostFoundReporter, contactMatchedReporter, createLostFoundReport, resolveLostFoundReport, updateLostFoundMatchStatus } from './utilities.service.js';
 
 const lostFoundPath = '/api/v1/utilities/lost-found';
 
@@ -160,6 +160,23 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
     },
     handler: async (request, reply) => {
       const result = await contactMatchedReporter(request.params.matchId, request.currentUser!, request.body.message);
+      reply.code(result.alreadySent ? 200 : 201);
+      return result;
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: lostFoundPath + '/:id/contact',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Utilities'],
+      summary: 'Send a message and your verified email privately to the item reporter',
+      params: z.object({ id: z.string().uuid() }),
+      body: z.object({ message: z.string().trim().min(2).max(500) }),
+    },
+    handler: async (request, reply) => {
+      const result = await contactLostFoundReporter(request.params.id, request.currentUser!, request.body.message);
       reply.code(result.alreadySent ? 200 : 201);
       return result;
     },

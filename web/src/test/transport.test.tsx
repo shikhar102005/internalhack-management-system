@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TransportFare } from '../../../shared/transport.ts';
 import { TransportPage } from '../pages/TransportPage.tsx';
+import { PageLogButton, PageLogProvider } from '../components/PageLog.tsx';
 
 const pickup = { label: 'VIT Main Gate, Vellore', placeId: 'vit-main' };
 const drop = { label: 'Katpadi Junction, Vellore', placeId: 'katpadi' };
@@ -75,10 +76,14 @@ describe('TransportPage', () => {
       String(input).endsWith('/places/search')
         ? Response.json({ error: { message } }, { status: 503 })
         : Response.json({ quotes: [cab, redAuto] }));
-    render(<TransportPage />);
+    render(<PageLogProvider page="/dashboard/transport"><PageLogButton /><TransportPage /></PageLogProvider>);
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Pickup' }), { target: { value: 'VIT' } });
+    expect(await screen.findByText('Place search unavailable.')).toBeInTheDocument();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
     expect(await screen.findByText(message)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Drop-off' }), { target: { value: 'Katpadi' } });
     const directions = new URL((screen.getByRole('link', { name: 'Open Google Maps' }) as HTMLAnchorElement).href);
     expect(directions.searchParams.get('origin')).toBe('VIT');

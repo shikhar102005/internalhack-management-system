@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, KeyRound, Lock, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { KeyRound, Lock, RefreshCw, Trash2 } from 'lucide-react';
+import { usePageLog } from './PageLog.tsx';
 import {
   apiRequest,
   getStoredSession,
@@ -29,8 +30,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
   const [captchaDataUrl, setCaptchaDataUrl] = useState<string | null>(null);
   const [captchaText, setCaptchaText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const log = usePageLog();
   const connectedToStudentPortal = status?.portal !== 'EVENTS_PORTAL';
 
   async function loadStatus() {
@@ -43,15 +43,17 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
     setCaptchaDataUrl(null);
     setCaptchaText('');
     setPassword('');
-    setError('');
-    setNotice('');
   }
 
   useEffect(() => {
     if (!userId) return;
     let active = true;
     void fetchVtopStatus().then((nextStatus) => {
-      if (!active || !nextStatus) return;
+      if (!active) return;
+      if (!nextStatus) {
+        log({ text: 'Could not load the VTOP connection status.', error: true, key: 'vtop-connection-status' });
+        return;
+      }
       setStatus(nextStatus);
       if (nextStatus.vtopUsername) setUsername(nextStatus.vtopUsername);
       if (nextStatus.portal) setPortal(nextStatus.portal);
@@ -59,14 +61,12 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
     return () => {
       active = false;
     };
-  }, [userId]);
+  }, [userId, log]);
 
   async function handleConnect(e: React.FormEvent) {
     e.preventDefault();
     if (!session || busy) return;
     setBusy(true);
-    setError('');
-    setNotice('');
 
     try {
       const res = await apiRequest<VtopConnectResponse>('/api/v1/integration/vtop/connect', {
@@ -84,7 +84,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         setCaptchaDataUrl(res.captchaDataUrl ?? null);
         setCaptchaText('');
         setPassword('');
-        setNotice(res.message);
+        log({ text: 'VTOP requested verification before connecting.' });
         return;
       }
 
@@ -92,7 +92,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
       setCaptchaDataUrl(null);
       setCaptchaText('');
       setPassword('');
-      setNotice(res.message);
+      log({ text: res.message });
       await loadStatus();
       onSynced?.();
     } catch (err: unknown) {
@@ -101,7 +101,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         setCaptchaDataUrl(null);
         setCaptchaText('');
       }
-      setError(err instanceof Error ? err.message : 'Unable to connect to VTOP portal');
+      log({ text: err instanceof Error ? err.message : 'Unable to connect to VTOP portal.', error: true });
     } finally {
       setBusy(false);
     }
@@ -110,8 +110,6 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
   async function handleSyncNow() {
     if (!session || busy) return;
     setBusy(true);
-    setError('');
-    setNotice('');
     try {
       const res = await apiRequest<{
         status: string;
@@ -126,14 +124,14 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         setCaptchaDataUrl(res.captchaDataUrl ?? null);
         setCaptchaText('');
         setPassword('');
-        setNotice('VTOP requested a fresh CAPTCHA. Enter it below to complete sync.');
+        log({ text: 'VTOP requested verification before syncing.' });
       } else {
-        setNotice(res.message ?? 'Portal sync finished.');
+        log({ text: res.message ?? 'Portal sync finished.' });
         await loadStatus();
         onSynced?.();
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to sync VTOP events');
+      log({ text: err instanceof Error ? err.message : 'Failed to sync VTOP events.', error: true });
       await loadStatus();
     } finally {
       setBusy(false);
@@ -143,8 +141,6 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
   async function handleClearCredentials() {
     if (!session || busy) return;
     setBusy(true);
-    setError('');
-    setNotice('');
     try {
       await apiRequest('/api/v1/integration/vtop/credentials', { method: 'DELETE' });
       setStatus(null);
@@ -152,10 +148,10 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
       setCaptchaDataUrl(null);
       setCaptchaText('');
       setPassword('');
-      setNotice('VTOP disconnected. Saved credentials and synced data were removed.');
+      log({ text: 'VTOP disconnected. Saved credentials and synced data were removed.' });
       await loadStatus();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not clear VTOP credentials');
+      log({ text: err instanceof Error ? err.message : 'Could not clear VTOP credentials.', error: true });
     } finally {
       setBusy(false);
     }
@@ -219,20 +215,6 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         {portal === 'VTOP' ? 'Connect your VTOP student account to sync your events and timetable. Register for events on VTOP.' :
           'Connect your VIT Events Portal account to sync events.'}
       </p>
-
-      {error && (
-        <div role="alert" className="dash-feedback dash-error dash-row">
-          <ShieldAlert aria-hidden="true" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {notice && (
-        <div className="dash-feedback dash-row">
-          <CheckCircle2 aria-hidden="true" />
-          <span>{notice}</span>
-        </div>
-      )}
 
       {(!status?.connected || !compact || Boolean(captchaDataUrl)) && (
         <form onSubmit={(e) => void handleConnect(e)} className="dash-form">

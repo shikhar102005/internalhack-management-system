@@ -23,7 +23,7 @@ export function OverviewPage() {
       name: meetup?.title, detail: meetup?.location,
       empty: meetupsFeed.loading ? 'Loading meetups…' : meetupsFeed.failed ? 'Meetups are unavailable.' : 'No upcoming meetups.' },
     { title: 'Cab fares', Icon: Car, to: '/dashboard/transport', link: 'Compare fares',
-      name: 'VIT Main Gate fares', detail: 'Maya Call Taxi · Red Taxi · Rapido', empty: '' },
+      name: 'Compare auto and cab fares', detail: 'Maya Call Taxi · Red Taxi · Rapido', empty: '' },
   ];
 
   return (

@@ -373,26 +373,6 @@ export interface CollaboratorRecord {
   _count: { interests: number };
 }
 
-export interface CabQuote {
-  provider: 'Maya Call Taxi' | 'Red Taxi' | 'Rapido';
-  rideTier: string;
-  estimatedFareInr: number;
-  fareRangeInr: { min: number; max: number };
-  etaMinutes: number;
-  surgeMultiplier: number;
-  redirectUrl: string;
-  pricingSource?: 'LIVE_WEBSITE' | 'ESTIMATED_TARIFF';
-  isLowest: boolean;
-}
-
-export interface CabComparisonResponse {
-  distanceKm: number;
-  estimatedDurationMinutes: number;
-  liveFetchedAt?: string;
-  lowestQuote: CabQuote;
-  quotes: CabQuote[];
-}
-
 export interface TransportRouteRecord {
   id: string;
   name: string;

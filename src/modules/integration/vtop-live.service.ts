@@ -295,7 +295,12 @@ const blockedCaptureResourceTypes = new Set(['image', 'font', 'media']);
 
 async function enableFastCaptureRouting(page: Page): Promise<void> {
   await page.route((url) => Boolean(url), (route) => {
-    if (blockedCaptureResourceTypes.has(route.request().resourceType())) {
+    const reqUrl = route.request().url();
+    if (
+      blockedCaptureResourceTypes.has(route.request().resourceType()) &&
+      !reqUrl.startsWith('data:') &&
+      !/captcha/i.test(reqUrl)
+    ) {
       return route.abort();
     }
     return route.continue();
@@ -320,7 +325,8 @@ async function authenticateWithPlaywright(
   let keepAlive = false;
   try {
     const page = await context.newPage();
-    page.setDefaultTimeout(20000);
+    page.setDefaultTimeout(15000);
+    await enableFastCaptureRouting(page);
 
     await page.goto('https://vtop.vit.ac.in/vtop/open/page', { waitUntil: 'domcontentloaded' });
 
@@ -375,11 +381,14 @@ async function authenticateWithPlaywright(
       )
       .first();
     await Promise.all([
-      page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined),
+      Promise.race([
+        page.waitForSelector('#navbarDropdown, #captchaStr, #vtopLoginForm .text-danger, .alert-danger', { timeout: 10000 }),
+        page.waitForLoadState('domcontentloaded', { timeout: 10000 }),
+      ]).catch(() => undefined),
       submitBtn.click(),
     ]);
 
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(250);
     const currentUrl = page.url();
     const html = await page.content();
 
@@ -469,10 +478,13 @@ async function submitVtopCaptchaInPlaywright(
       )
       .first();
     await Promise.all([
-      session.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => undefined),
+      Promise.race([
+        session.page.waitForSelector('#navbarDropdown, #vtopLoginForm .text-danger, .alert-danger', { timeout: 10000 }),
+        session.page.waitForLoadState('domcontentloaded', { timeout: 10000 }),
+      ]).catch(() => undefined),
       submitBtn.click(),
     ]);
-    await session.page.waitForTimeout(800);
+    await session.page.waitForTimeout(250);
 
     const currentUrl = session.page.url();
     const html = await session.page.content();
@@ -516,10 +528,12 @@ async function captureStudentDataWithCookies(
   cookies: VtopCookie[],
   registration?: string,
   liveContext?: BrowserContext,
-  cachedTimetable: TimetableSnapshot | null = null
+  cachedTimetable: TimetableSnapshot | null = null,
+  captureOptions: { syncTimetable?: boolean; syncEvents?: boolean } = {}
 ) {
   const context = liveContext ?? await (await getWarmBrowser()).newContext();
   let page: Page | undefined;
+  let createdPage = false;
   try {
     if (!liveContext) {
       await context.addCookies(cookies.map((cookie) => ({
@@ -529,15 +543,30 @@ async function captureStudentDataWithCookies(
           ? { domain: cookie.domain, path: cookie.path, httpOnly: cookie.httpOnly, secure: cookie.secure, sameSite: cookie.sameSite }
           : { url: vtopStudentDashboard }),
       })));
+    } else {
+      const openPage = liveContext.pages().find((p) => !p.isClosed() && p.url().includes('vtop.vit.ac.in/vtop/content'));
+      if (openPage) {
+        page = openPage;
+      }
     }
-    page = await context.newPage();
-    page.setDefaultTimeout(10_000);
-    await enableFastCaptureRouting(page);
-    await page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 15_000 });
-    const studentCapture = await captureVtopStudentData(page, registration, cachedTimetable);
+    if (!page) {
+      page = await context.newPage();
+      createdPage = true;
+      page.setDefaultTimeout(10_000);
+      await enableFastCaptureRouting(page);
+      await page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+    } else {
+      page.setDefaultTimeout(10_000);
+      await enableFastCaptureRouting(page);
+    }
+    const studentCapture = await captureVtopStudentData(page, registration, cachedTimetable, captureOptions);
     return studentCapture ? { studentCapture, cookies: await context.cookies(vtopStudentDashboard) } : null;
   } finally {
-    await page?.close().catch(() => undefined);
+    if (createdPage) {
+      await page?.close().catch(() => undefined);
+    } else {
+      await page?.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
+    }
     if (!liveContext) await context.close().catch(() => undefined);
   }
 }
@@ -545,14 +574,15 @@ async function captureStudentDataWithCookies(
 async function captureStudentDataFromLogin(
   sessionKey: string | undefined,
   registration?: string,
-  cachedTimetable: TimetableSnapshot | null = null
+  cachedTimetable: TimetableSnapshot | null = null,
+  captureOptions: { syncTimetable?: boolean; syncEvents?: boolean } = {}
 ) {
   const session = sessionKey && playwrightSessions.get(sessionKey);
   if (!session) throw Errors.conflict('The VTOP sign-in expired. Start a new connection from Alerts & Account.');
   session.page.setDefaultTimeout(10_000);
   try {
     await enableFastCaptureRouting(session.page);
-    const studentCapture = await captureVtopStudentData(session.page, registration, cachedTimetable);
+    const studentCapture = await captureVtopStudentData(session.page, registration, cachedTimetable, captureOptions);
     if (!studentCapture) throw Errors.unauthorized('VTOP session expired. Connect VTOP again in Alerts & Account.');
     return { studentCapture, cookies: await session.context.cookies(vtopStudentDashboard) };
   } catch (error) {
@@ -630,6 +660,8 @@ export interface VtopLiveAdapter {
     liveContext?: BrowserContext;
     expectedRegistration?: string;
     cachedTimetable?: TimetableSnapshot | null;
+    syncTimetable?: boolean;
+    syncEvents?: boolean;
   }) => Promise<{
     cookies: VtopCookie[];
     csrfToken: string;
@@ -664,6 +696,8 @@ const defaultAdapter: VtopLiveAdapter = {
     liveContext,
     expectedRegistration,
     cachedTimetable = null,
+    syncTimetable = false,
+    syncEvents = true,
   }) {
     if (portal === 'EVENTS_PORTAL') {
       // Try existing session cookies first when no new CAPTCHA submission was provided
@@ -742,7 +776,10 @@ const defaultAdapter: VtopLiveAdapter = {
     }
 
     if ((liveContext || cookies?.length) && !captcha) {
-      const existing = await captureStudentDataWithCookies(cookies ?? [], expectedRegistration, liveContext, cachedTimetable);
+      const existing = await captureStudentDataWithCookies(cookies ?? [], expectedRegistration, liveContext, cachedTimetable, {
+        syncTimetable,
+        syncEvents,
+      });
       if (existing) return { ...existing, csrfToken: csrfToken ?? '', events: [] };
       if (!password) throw new AppError(409, 'VTOP_SESSION_EXPIRED', 'VTOP session expired. Reconnect in Alerts & Account to sync again.');
     }
@@ -750,7 +787,10 @@ const defaultAdapter: VtopLiveAdapter = {
     if (captcha) {
       const login = playwrightSessionKey && await submitVtopCaptchaInPlaywright(playwrightSessionKey, captcha);
       if (!login) throw Errors.conflict('The VTOP CAPTCHA expired. Start a new connection from Alerts & Account.');
-      const captured = await captureStudentDataFromLogin(login.liveSessionKey, expectedRegistration, cachedTimetable);
+      const captured = await captureStudentDataFromLogin(login.liveSessionKey, expectedRegistration, cachedTimetable, {
+        syncTimetable,
+        syncEvents,
+      });
       return { ...captured, csrfToken: login.csrfToken, events: [], liveSessionKey: login.liveSessionKey };
     }
 
@@ -768,7 +808,10 @@ const defaultAdapter: VtopLiveAdapter = {
       };
     }
 
-    const captured = await captureStudentDataFromLogin(auth.playwrightSessionKey, expectedRegistration, cachedTimetable);
+    const captured = await captureStudentDataFromLogin(auth.playwrightSessionKey, expectedRegistration, cachedTimetable, {
+      syncTimetable,
+      syncEvents,
+    });
     return { ...captured, csrfToken: auth.csrfToken, events: [], liveSessionKey: auth.playwrightSessionKey };
   },
 
@@ -1041,27 +1084,34 @@ function studentSyncMessage(
   eventsSynced: boolean,
   timetableSlots: number | null,
   timetableSkipped = false,
-  semesterName?: string
+  semesterName?: string,
+  syncEvents = true
 ) {
-  const events = eventsSynced ? `Events synced (${eventCount}).` : 'Events could not be refreshed.';
   const timetable = timetableSkipped
-    ? `Timetable already synced for ${semesterName || 'current semester'} (${timetableSlots ?? 0} class slots cached).`
+    ? `Timetable cached for ${semesterName || 'current semester'} (${timetableSlots ?? 0} class slots — use Sync Timetable to refresh).`
     : timetableSlots === null
       ? 'Timetable could not be refreshed.'
       : `Timetable synced (${timetableSlots} class slots).`;
+  if (!syncEvents) return timetable;
+  const events = eventsSynced ? `Events synced (${eventCount}).` : 'Events could not be refreshed.';
   return `${events} ${timetable}`;
 }
 
 /**
  * Refreshes the connected portal using the student's session or saved credentials.
  */
-export async function syncVtopEventsForUser(user: UserProfile) {
+export async function syncVtopEventsForUser(
+  user: UserProfile,
+  options: { syncTimetable?: boolean; syncEvents?: boolean } = {}
+) {
   pruneExpiredChallenges();
   const prior = readVtopConnection(user.vtopCookiesEncrypted);
   const cachedTimetable = prior?.feeds?.timetable?.snapshot ?? null;
   const password = user.vtopPasswordEncrypted ? decryptVtopSecret(user.vtopPasswordEncrypted) : '';
   const portal = (user.vtopPortal as VtopPortalKind) || 'VTOP';
   const liveContext = portal === 'VTOP' ? getLiveVtopSession(user.id)?.context : undefined;
+  const syncTimetable = Boolean(options.syncTimetable);
+  const syncEvents = options.syncEvents !== false;
 
   if (!user.vtopUsername || (!liveContext && !prior?.cookies.length && !password)) {
     throw Errors.conflict('VTOP credentials are not connected. Reconnect in Alerts & Account to sync again.');
@@ -1073,6 +1123,8 @@ export async function syncVtopEventsForUser(user: UserProfile) {
     portal, username: user.vtopUsername, password, cookies: prior?.cookies, csrfToken: prior?.csrfToken, liveContext,
     expectedRegistration: portal === 'VTOP' ? expectedVtopRegistration(user, user.vtopUsername, prior ?? undefined) : undefined,
     cachedTimetable: portal === 'VTOP' ? cachedTimetable : null,
+    syncTimetable,
+    syncEvents,
   }).catch(async (error: unknown) => {
     if (error instanceof AppError && error.code === 'VTOP_SESSION_EXPIRED') {
       clearLiveVtopSession(user.id);
@@ -1132,7 +1184,8 @@ export async function syncVtopEventsForUser(user: UserProfile) {
         feeds?.events.state === 'ready',
         syncedTimetableSlots,
         timetableSkipped,
-        res.studentCapture?.timetable?.semester
+        res.studentCapture?.timetable?.semester,
+        syncEvents
       )
       : `Synced ${syncedEventsCount} live event(s) from VIT Events Portal.`,
     events: upserted,

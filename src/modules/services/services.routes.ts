@@ -6,6 +6,13 @@ import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createRequireAuth } from '../../plugins/auth.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
+import {
+  connectChotaDhobiForUser,
+  disconnectChotaDhobiForUser,
+  getChotaDhobiForUser,
+  getChotaDhobiQrForUser,
+  submitChotaDhobiWashForUser,
+} from './chota-dhobi.service.js';
 
 async function notifyLaundrySubscribers(facilityId: string, facilityName: string, available: number) {
   if (available <= 0) return;
@@ -216,6 +223,99 @@ export async function registerServicesRoutes(app: FastifyInstance): Promise<void
         orderBy: { name: 'asc' },
       });
       return { facilities };
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/services/chota-dhobi',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Services'],
+      summary: 'Get saved Chota Dhobi connection status and cached/live wash data',
+    },
+    handler: async (request) => {
+      return await getChotaDhobiForUser(request.currentUser!, false);
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/services/chota-dhobi/connect',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Services'],
+      summary: 'Sign in to Chota Dhobi (vitvellore.reussis.com) and save encrypted credentials',
+      body: z.object({
+        applicationNumber: z.string().trim().min(3).max(40),
+        password: z.string().min(1).max(120),
+        saveCredentials: z.boolean().default(true),
+      }),
+    },
+    handler: async (request) => {
+      return await connectChotaDhobiForUser(request.currentUser!, request.body);
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/services/chota-dhobi/sync',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Services'],
+      summary: 'Refresh Chota Dhobi wash balance and history using saved credentials',
+    },
+    handler: async (request) => {
+      return await getChotaDhobiForUser(request.currentUser!, true);
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/services/chota-dhobi/wash',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Services'],
+      summary: 'Submit a wash request on Chota Dhobi using saved session/credentials',
+      body: z.object({
+        clothesCount: z.number().int().min(1).max(50),
+        washType: z.string().trim().max(40).optional(),
+        remarks: z.string().trim().max(160).optional(),
+        extraFields: z.record(z.string(), z.string()).optional(),
+      }),
+    },
+    handler: async (request) => {
+      return await submitChotaDhobiWashForUser(request.currentUser!, request.body);
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/services/chota-dhobi/qr',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Services'],
+      summary: 'Fetch QR code image/payload for a Chota Dhobi wash order',
+      body: z.object({
+        qrUrl: z.string().max(500).optional(),
+        orderNo: z.string().max(60).optional(),
+      }),
+    },
+    handler: async (request) => {
+      return await getChotaDhobiQrForUser(request.currentUser!, request.body);
+    },
+  });
+
+  typed.route({
+    method: 'DELETE',
+    url: '/api/v1/services/chota-dhobi/credentials',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Services'],
+      summary: 'Clear saved Chota Dhobi credentials from user profile',
+    },
+    handler: async (request) => {
+      return await disconnectChotaDhobiForUser(request.currentUser!);
     },
   });
 }

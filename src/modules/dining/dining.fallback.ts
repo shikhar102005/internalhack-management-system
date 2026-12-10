@@ -591,7 +591,7 @@ const FIXED_VEG_MENU: WeeklyMenu = {
 };
 
 const FIXED_SPECIAL_MENU: WeeklyMenu = {
-  0: FIXED_NON_VEG_MENU[0],
+  0: FIXED_NON_VEG_MENU[0]!,
   1: {
     BREAKFAST: ['Poori', 'Potato Masala', 'Semiya Kichidi', 'Chutney', 'Sundal', 'Corn Flakes', 'French Toast', 'Pineapple Juice', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
     LUNCH: ['Phulka', 'Toor Dhal', 'Butter Chicken Masala', 'Poriyal', 'Paneer Butter Masala', 'Butter Milk', 'White Rice', 'Sambar', 'Rasam', 'Wheel Chips', 'Mothichoor Laddu'],

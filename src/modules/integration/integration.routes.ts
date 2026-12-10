@@ -239,12 +239,19 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     preHandler: [requireAuth],
     schema: {
       tags: ['Integration'],
-      summary: 'Refresh the connected portal’s events and, for VTOP Student Portal, timetable',
+      summary: 'Refresh the connected portal’s events (and optionally timetable manually)',
     },
     handler: async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
       const user = request.currentUser!;
-      return await withVtopOperation(user.id, () => syncVtopEventsForUser(user));
+      const bodySchema = z
+        .object({
+          syncTimetable: z.boolean().optional(),
+          syncEvents: z.boolean().optional(),
+        })
+        .optional();
+      const options = bodySchema.parse(request.body) ?? {};
+      return await withVtopOperation(user.id, () => syncVtopEventsForUser(user, options));
     },
   });
 

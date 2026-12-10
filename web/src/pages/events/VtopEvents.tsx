@@ -15,6 +15,7 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
   const [revision, setRevision] = useState(0);
   const [confirmState, setConfirmState] = useState<{ token: string; id: string } | null>(null);
   const [registeringId, setRegisteringId] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [noticeState, setNoticeState] = useState<{ token: string; text: string; error?: boolean }>();
   const [demoEvents] = useState(createVtopDemoEvents);
   const feed = accessToken && feedState?.token === accessToken ? feedState.feed : undefined;
@@ -71,6 +72,39 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
   const unavailable = feed?.state === 'unavailable';
   const liveSession = Boolean(accessToken && feed?.state === 'ready');
 
+  async function syncFromVtop() {
+    if (!accessToken || syncing || registeringId) return;
+    const token = accessToken;
+    setSyncing(true);
+    setNoticeState(undefined);
+    try {
+      const response = await apiRequest<{ status: string; message?: string }>('/api/v1/integration/vtop/sync-events', {
+        method: 'POST',
+        token,
+        renewSession: true,
+        body: JSON.stringify({}),
+      });
+      if (response.status === 'CAPTCHA_REQUIRED') {
+        setNoticeState({
+          token,
+          text: 'VTOP requested a CAPTCHA. Open Alerts & Account below to complete sync.',
+          error: true,
+        });
+      } else {
+        setNoticeState({ token, text: response.message ?? 'Synced latest events from VTOP.' });
+      }
+      setRevision((value) => value + 1);
+    } catch (error) {
+      setNoticeState({
+        token,
+        text: error instanceof Error ? error.message : 'Could not sync VTOP events. Try again in Alerts & Account.',
+        error: true,
+      });
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   async function registerOnVtop(event: VtopEvent) {
     if (!accessToken || registeringId) return;
     const token = accessToken;
@@ -122,6 +156,16 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
         <button className="events-button events-secondary" type="button" onClick={() => setRevision((value) => value + 1)}>
           <RefreshCw aria-hidden="true" /> Refresh view
         </button>
+        {accessToken && (
+          <button
+            className="events-button"
+            type="button"
+            disabled={syncing || Boolean(registeringId)}
+            onClick={() => void syncFromVtop()}
+          >
+            <RefreshCw aria-hidden="true" /> {syncing ? 'Syncing VTOP…' : 'Sync from VTOP'}
+          </button>
+        )}
       </div>
       <p className="events-vtop-status" role="status">
         {snapshot ? <><strong>Last synced</strong> · <time dateTime={snapshot.capturedAt}>{captureFormat.format(new Date(snapshot.capturedAt))} IST</time></> :

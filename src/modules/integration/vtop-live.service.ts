@@ -840,6 +840,16 @@ const defaultAdapter: VtopLiveAdapter = {
       if (error instanceof Error && error.message === 'NO_VTOP_REGISTER_ACTION') {
         throw Errors.conflict('Direct registration button was unavailable on VTOP for this event.');
       }
+      if (error instanceof Error) {
+        // eslint-disable-next-line no-control-regex
+        const cleaned = error.message.replace(/\u001b\[[0-9;]*m/g, '').trim();
+        if (/Call log:/i.test(cleaned) || /Timeout \d+ms exceeded/i.test(cleaned)) {
+          throw Errors.serviceUnavailable('Could not complete VTOP registration right now. Please try again.');
+        }
+        if (cleaned !== error.message) {
+          throw Errors.serviceUnavailable(cleaned);
+        }
+      }
       throw error;
     } finally {
       await page?.close().catch(() => undefined);

@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { load } from 'cheerio';
-import type { Browser, BrowserContext, Dialog, Locator, Page, Request } from 'playwright-core';
+import type { BrowserContext, Dialog, Locator, Page, Request } from 'playwright-core';
 import type { Scheduler } from 'tesseract.js';
 import {
   defaultNsVenueType, findNsAcademicBlock, findNsWorkCategory, nsAcademicBlockNames, nsOptionKey, nsVenueTypes,
@@ -12,7 +12,7 @@ import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { expectedVtopRegistration, expiredVtopConnection, readVtopConnection, vtopStudentDashboard } from './vtop-student-sync.js';
-import { clearLiveVtopSession, getLiveVtopSession, type VtopCookie } from './vtop-live.service.js';
+import { clearLiveVtopSession, getLiveVtopSession, getWarmBrowser, type VtopCookie } from './vtop-live.service.js';
 
 export const legacyNsVenueTypes = ['AUDITORIUM', 'LIBRARY', 'OTHER'] as const;
 
@@ -286,40 +286,6 @@ export async function scanNsNoticeImage(imageDataUrl: string): Promise<NsScanned
   } catch {
     throw Errors.badRequest('Could not read this image. Try a clearer PNG, JPG, or WebP screenshot.');
   }
-}
-
-let sharedBrowserPromise: Promise<Browser> | null = null;
-
-async function getWarmBrowser(): Promise<Browser> {
-  if (!sharedBrowserPromise) {
-    sharedBrowserPromise = (async () => {
-      const { chromium } = await import('playwright-core');
-      for (const channel of ['msedge', 'chrome'] as const) {
-        try {
-          const browser = await chromium.launch({
-            headless: true,
-            channel,
-            args: ['--no-sandbox'],
-          });
-          browser.on('disconnected', () => {
-            sharedBrowserPromise = null;
-          });
-          return browser;
-        } catch {
-          // Try next installed browser channel
-        }
-      }
-      const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
-      browser.on('disconnected', () => {
-        sharedBrowserPromise = null;
-      });
-      return browser;
-    })().catch((err) => {
-      sharedBrowserPromise = null;
-      throw err;
-    });
-  }
-  return sharedBrowserPromise;
 }
 
 async function openNsForm(page: Page, user: UserProfile): Promise<Locator> {

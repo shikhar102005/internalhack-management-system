@@ -2,18 +2,19 @@ import type { Page } from 'playwright-core';
 import type { UserProfile } from '../../generated/prisma/client.js';
 import { Errors } from '../../lib/errors.js';
 import { decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
-import { captureVtopEvents, captureVtopTimetable, openEventListing } from './vtop-portal-pages.mjs';
+import { captureVtopEvents, captureVtopTimetable, openEventListing, readVtopTimetablePage } from './vtop-portal-pages.mjs';
 import type { VtopCookie } from './vtop-live.service.js';
 
 export const vtopStudentDashboard = 'https://vtop.vit.ac.in/vtop/content';
 
 type EventsSnapshot = Awaited<ReturnType<typeof captureVtopEvents>>;
-type TimetableSnapshot = Awaited<ReturnType<typeof captureVtopTimetable>>;
+export type TimetableSnapshot = ReturnType<typeof readVtopTimetablePage>;
 
 export interface VtopStudentCapture {
   registration?: string;
   events: EventsSnapshot | null;
   timetable: TimetableSnapshot | null;
+  timetableSkipped?: boolean;
 }
 
 type PortalFeed<T> = { state: 'ready' | 'not-connected' | 'needs-sign-in' | 'unavailable'; snapshot: T | null };
@@ -78,7 +79,11 @@ export function expiredVtopConnection(encrypted: string | null): string | null {
   return previous?.feeds ? saveVtopConnection({ ...previous, cookies: [], csrfToken: '' }) : null;
 }
 
-export async function captureVtopStudentData(page: Page, expectedRegistration?: string): Promise<VtopStudentCapture | null> {
+export async function captureVtopStudentData(
+  page: Page,
+  expectedRegistration?: string,
+  cachedTimetable: TimetableSnapshot | null = null
+): Promise<VtopStudentCapture | null> {
   const portal = new URL(vtopStudentDashboard);
   if (new URL(page.url()).origin !== portal.origin) return null;
   const identity = await page.locator('#navbarDropdown').textContent({ timeout: 6000 }).catch(() => null);
@@ -92,8 +97,18 @@ export async function captureVtopStudentData(page: Page, expectedRegistration?: 
     throw Errors.forbidden('VTOP signed in as a different student. Reconnect using your own VTOP registration number.');
   }
 
-  const events = await openEventListing(page).then(() => captureVtopEvents(page)).catch(() => null);
-  const timetable = await page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 15_000 })
-    .then(() => captureVtopTimetable(page)).catch(() => null);
-  return { registration: registration.toUpperCase(), events, timetable };
+  // Check Time Table first while already on /vtop/content so same-semester syncs skip table loading
+  // and only navigate once for Events without reloading the dashboard shell.
+  const timetableResult = await captureVtopTimetable(page, cachedTimetable).catch(() => null);
+  const timetable = (timetableResult?.snapshot ?? null) as TimetableSnapshot | null;
+  const timetableSkipped = Boolean(timetableResult?.skipped);
+
+  const events = await openEventListing(page)
+    .catch(() =>
+      page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 15_000 }).then(() => openEventListing(page))
+    )
+    .then(() => captureVtopEvents(page))
+    .catch(() => null);
+
+  return { registration: registration.toUpperCase(), events, timetable, timetableSkipped };
 }

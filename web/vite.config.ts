@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { readVtopFeed, vtopFeedEndpoint } from '../scripts/vtop-state.mjs';
 import { vtopTimetableEndpoint } from '../scripts/vtop-timetable-state.mjs';
-import { handleTimetableRequest } from '../scripts/vtop-timetable-api.mjs';
+import { handleTimetableRequest, verifyTimetableAccount } from '../scripts/vtop-timetable-api.mjs';
 
 function campusMapDirectoryFallback(): Plugin {
   return {
@@ -42,8 +42,11 @@ function localVtopFeed(): Plugin {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     const timetableLink = req.headers['x-vitsy-timetable-link'];
-    const feed = timetable ? handleTimetableRequest(req.method, req.headers.authorization, fetch, timetableLink) :
-      readVtopFeed().then((body) => ({ status: 200, body }));
+    const feed = timetable
+      ? handleTimetableRequest(req.method, req.headers.authorization, fetch, timetableLink)
+      : verifyTimetableAccount(req.headers.authorization, fetch).then(async ({ account, status }) =>
+        account ? { status: 200, body: await readVtopFeed() } :
+          { status, body: { state: 'not-connected', snapshot: null } });
     void feed.then(({ status, body }) => {
       res.statusCode = status;
       res.end(JSON.stringify(body));

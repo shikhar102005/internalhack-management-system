@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, Navigate, useLocation } from 'react-router-dom';
 import { BedDouble, Bell, BookOpen, CalendarDays, Car, Clock, Compass, LayoutGrid, LogOut, MapPin, Menu, PackageSearch, PanelLeftClose, UserCheck, UtensilsCrossed, WashingMachine } from 'lucide-react';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
-import { getStoredSession, saveStoredSession } from '../lib/api.ts';
+import { getStoredSession, hasValidVitSession, saveStoredSession } from '../lib/api.ts';
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
 import { FluidGrid } from './landing/FluidGrid.tsx';
 import './dashboard.css';
@@ -46,6 +46,10 @@ export function DashboardLayout({ children, fullBleed = false }: DashboardLayout
   const title = fullBleed ? 'Navigation' : DASHBOARD_NAV_ITEMS.find((item) => item.to === location.pathname)?.label ?? 'Dashboard';
   const mainId = fullBleed ? 'vit-map-frame' : 'dashboard-main';
   const preview = isDashboardPreview(location.search);
+  const authenticated = hasValidVitSession(session);
+  const authQuery = `${location.hash}${location.search}${typeof window !== 'undefined' ? window.location.hash + window.location.search : ''}`;
+  const oauthCallback = location.pathname === '/dashboard/notifications' &&
+    /(?:^|[?#&])(?:access_token|error|error_description)=/.test(authQuery);
 
   useEffect(() => {
     const sync = () => setSession(getStoredSession());
@@ -95,6 +99,10 @@ export function DashboardLayout({ children, fullBleed = false }: DashboardLayout
     <button ref={openButton} className="dash-icon-button dash-menu-trigger" type="button" aria-label="Open dashboard menu"
       aria-controls={menuId} aria-expanded={open} onClick={() => toggleMenu(true, 'close')}><Menu aria-hidden="true" /></button>
   );
+
+  if (!authenticated && !oauthCallback) {
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
 
   return (
     <div className={`dashboard-shell${fullBleed ? ' dashboard-map' : ''}${open ? ' dash-menu-open' : ''}`}>

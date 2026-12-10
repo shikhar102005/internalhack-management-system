@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { writeFile, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accountTimetableDirectory, connectedTimetables, isTimetableKey, readTimetableFeed, readTimetableState, timetableDirectory, timetableOwner, writeTimetableState } from './vtop-timetable-state.mjs';
+import { accountTimetableDirectory, isTimetableKey, readTimetableState, timetableDirectory, timetableOwner, writeTimetableState } from './vtop-timetable-state.mjs';
 
 const worker = fileURLToPath(new URL('./vtop-timetable.mjs', import.meta.url));
 const jobs = new Map();
@@ -13,17 +13,6 @@ function verifiedRegistration(account) {
   return account.vitEmail?.match(/(?:^|[._-])(\d{2}[A-Z]{2,5}\d{3,7})@vitstudent\.ac\.in$/i)?.[1];
 }
 
-async function previousStudentSnapshot(registration) {
-  if (!registration) return null;
-  let newest = null;
-  for (const directory of await connectedTimetables()) {
-    const record = await readTimetableState(directory).catch(() => null);
-    if (record?.owner === timetableOwner(directory, registration) && record.snapshot &&
-      (!newest || Date.parse(record.snapshot.capturedAt) > Date.parse(newest.capturedAt))) newest = record.snapshot;
-  }
-  return newest;
-}
-
 export async function verifyTimetableAccount(authorization, verify = fetch) {
   if (!/^Bearer [A-Za-z0-9._-]+$/.test(authorization ?? '')) return { status: 401 };
   const response = await verify('http://localhost:3000/api/v1/auth/me', {
@@ -32,18 +21,12 @@ export async function verifyTimetableAccount(authorization, verify = fetch) {
   if (response.status === 401 || response.status === 403) return { status: response.status };
   if (!response.ok) throw new Error('Could not verify the VITSY session');
   const { user } = await response.json();
-  return typeof user?.id === 'string' && user.id ? { status: 200, account: user } : { status: 401 };
+  if (typeof user?.id !== 'string' || !user.id) return { status: 401 };
+  if (!/@(?:vitstudent\.ac\.in|vit\.ac\.in)$/i.test(user?.vitEmail ?? '')) return { status: 403 };
+  return { status: 200, account: user };
 }
 
 export async function handleTimetableRequest(method, authorization, verify = fetch, attachment) {
-  if (method === 'GET') {
-    const key = authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    if (key) {
-      const feed = await readTimetableFeed(key);
-      return { status: feed ? 200 : 404, body: feed };
-    }
-  }
-
   const { account, status } = await verifyTimetableAccount(authorization, verify);
   if (!account) return { status, body: { error: { message: status === 403 ?
     'This VITSY account cannot access the VTOP timetable.' : 'Your VITSY session expired. Sign in again to continue.' } } };
@@ -67,7 +50,7 @@ export async function handleTimetableRequest(method, authorization, verify = fet
   }
 
   const record = await readTimetableState(directory);
-  const snapshot = record?.snapshot ?? await previousStudentSnapshot(verifiedRegistration(account));
+  const snapshot = record?.snapshot ?? null;
   return { status: 200, body: {
     state: jobs.has(directory) ? 'connecting' : record?.state ?? (snapshot ? 'needs-sign-in' : 'not-connected'), snapshot,
   } };

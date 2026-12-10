@@ -1,8 +1,9 @@
 import { StrictMode } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App.tsx';
+import { saveStoredSession } from '../lib/api.ts';
 import { CAMPUS_MAP_URL } from '../lib/constants.ts';
 
 function mockApiFetch() {
@@ -69,16 +70,33 @@ function mockApiFetch() {
     if (url.includes('/api/v1/transport/routes')) {
       return okJson({ routes: [] });
     }
+    if (url.includes('/api/v1/hostel/requests')) {
+      return okJson({ requests: [] });
+    }
     return okJson({});
+  });
+}
+
+function signInVitStudent(vitEmail = 'aarav@vitstudent.ac.in') {
+  saveStoredSession({
+    accessToken: 'tok',
+    refreshToken: 'ref',
+    user: { id: 'u1', vitEmail, fullName: 'Aarav Sharma', role: 'STUDENT' },
   });
 }
 
 describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
   beforeEach(() => {
+    saveStoredSession(null);
     mockApiFetch();
   });
 
-  it('opens local campus map embedded directly when Navigation is clicked on the landing page', async () => {
+  afterEach(() => {
+    saveStoredSession(null);
+  });
+
+  it('opens local campus map embedded directly when Navigation is clicked on the landing page by a signed-in VIT user', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/']}>
         <AppRoutes />
@@ -96,6 +114,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
   });
 
   it('opens local campus map when clicking Navigation from inside the dashboard', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AppRoutes />
@@ -118,6 +137,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
   });
 
   it('keeps Navigation top bar clean without Indoor A* Assist or extra action buttons', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/dashboard/navigation']}>
         <AppRoutes />
@@ -130,6 +150,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
   });
 
   it('slides the campus map sidebar closed and restores keyboard focus when it reopens', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/dashboard/navigation']}>
         <AppRoutes />
@@ -153,24 +174,51 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(screen.getByTitle('VIT Map - Vellore campus')).toBe(frame);
   });
 
-  it('redirects unauthenticated Alerts & Account visits directly to /login and shows Sign in button in sidebar', async () => {
-    render(
-      <MemoryRouter initialEntries={['/dashboard/notifications']}>
+  it('blocks all dashboard features without a valid VIT email login and clears cached data on sign out', async () => {
+    for (const path of ['/dashboard', '/dashboard/events', '/dashboard/academics', '/dashboard/notifications', '/navigation']) {
+      const { unmount } = render(
+        <MemoryRouter initialEntries={[path]}>
+          <AppRoutes />
+        </MemoryRouter>
+      );
+      expect(await screen.findByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
+      unmount();
+    }
+
+    // Reject non-VIT email sessions stored in localStorage
+    localStorage.setItem('vit_campus_session', JSON.stringify({
+      accessToken: 'tok', refreshToken: 'ref',
+      user: { id: 'u-bad', vitEmail: 'outsider@gmail.com', fullName: 'Outsider', role: 'STUDENT' },
+    }));
+    const nonVit = render(
+      <MemoryRouter initialEntries={['/dashboard/events']}>
         <AppRoutes />
       </MemoryRouter>
     );
-
     expect(await screen.findByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
+    expect(localStorage.getItem('vit_campus_session')).toBeNull();
+    nonVit.unmount();
 
+    // Signing out clears local/session caches and redirects out of the dashboard
+    signInVitStudent();
+    sessionStorage.setItem('vitsy-private-timetable:u1', 'abc');
+    sessionStorage.setItem('vitsy-dashboard-preview', '1');
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AppRoutes />
       </MemoryRouter>
     );
-    expect(await screen.findByRole('link', { name: /^sign in$/i })).toHaveAttribute('href', '/login');
+    const signOutBtn = await screen.findByRole('button', { name: 'Sign out' });
+    act(() => {
+      fireEvent.click(signOutBtn);
+    });
+    expect(await screen.findByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
+    expect(sessionStorage.getItem('vitsy-private-timetable:u1')).toBeNull();
+    expect(sessionStorage.getItem('vitsy-dashboard-preview')).toBeNull();
   });
 
   it('includes Hostel in the dashboard sidebar and opens Hostel Cleaning & Maintenance', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AppRoutes />
@@ -220,6 +268,9 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
         synced = true;
         return okJson({ status: 'CONNECTED', message: 'Events synced (1). Timetable synced (1 class slots).' });
       }
+      if (url === '/api/v1/integration/vtop/events/register') {
+        return okJson({ registered: true, alreadyRegistered: false, eventId: 'event-1', title: 'Personal VTOP event', message: 'Registered on VTOP.' });
+      }
       if (url === '/api/v1/integration/vtop/feeds' && synced) {
         const capture = { source: 'VTOP', version: 1, capturedAt: '2026-12-09T08:00:00Z' };
         return okJson({
@@ -258,7 +309,12 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(await screen.findByText(/events synced .*timetable synced/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Open private VTOP events' }));
     expect(await screen.findByRole('heading', { name: 'Personal VTOP event' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/vtop/login');
+    expect(screen.queryByRole('link', { name: 'Open VTOP to register' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Register on VTOP' }));
+    expect(screen.getByRole('group', { name: 'Confirm registration for Personal VTOP event' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm registration' }));
+    expect(await screen.findByText('Registered on VTOP.')).toBeInTheDocument();
+    expect(screen.getByText('Registered', { exact: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Sync in Alerts & Account' }));
     fireEvent.click(await screen.findByRole('link', { name: 'Open my VTOP timetable' }));
     expect(await screen.findByText('Current VTOP Semester')).toBeInTheDocument();

@@ -1,6 +1,6 @@
 # Hostel module
 
-The Hostel module accepts authenticated student cleaning and maintenance requests. Room details come from the student's existing profile fields (`hostelBlock` and `roomNumber`), which can be populated through VTOP import or `PATCH /api/v1/auth/me`. A missing room returns `409 Conflict`. Cleaning requests are limited to one every two hours; both creation routes share a per-user limit of 10 requests per hour.
+The Hostel module accepts authenticated student cleaning and maintenance requests. Room details come from the student's existing profile fields (`hostelBlock` and `roomNumber`), which can be populated through VTOP import or `PATCH /api/v1/auth/me`. A missing room returns `409 Conflict`. Both creation routes share a per-user limit of 10 requests per hour.
 
 Each accepted request and its `notification_outbox` row are written in one PostgreSQL transaction. The outbox worker starts with the Fastify app, claims pending records using `FOR UPDATE SKIP LOCKED`, sends them through the `NotificationChannel` interface, records delivery status, retries up to three times with increasing delays, and stops when the app closes. `GET /api/v1/hostel/requests` is scoped to the authenticated user and includes each request's delivery status.
 

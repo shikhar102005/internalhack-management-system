@@ -45,6 +45,14 @@ export function HostelPage() {
     void loadHostelRequests();
   }, []);
 
+  useEffect(() => {
+    if (!session || !hostelRequests.some((r) => r.deliveryStatus === 'PENDING')) return;
+    const timer = setTimeout(() => {
+      void loadHostelRequests();
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [hostelRequests, session]);
+
   async function handleCleaningRequest() {
     if (!session || busy) return;
     setBusy(true);
@@ -55,8 +63,9 @@ export function HostelPage() {
         '/api/v1/hostel/cleaning',
         { method: 'POST', body: JSON.stringify({}) }
       );
+      const roomLabel = res.request.roomNumber ?? res.request.room ?? session.user.roomNumber ?? '';
       setNotice(
-        `Cleaning requested for room ${res.request.roomNumber} (WhatsApp queue: ${res.deliveryStatus}).`
+        `Cleaning requested for room ${roomLabel} (WhatsApp queue: ${res.deliveryStatus}).`
       );
       await loadHostelRequests();
     } catch (err: unknown) {
@@ -89,8 +98,9 @@ export function HostelPage() {
       );
       setMaintDescription('');
       setMaintPhoto(null);
+      const roomLabel = res.request.roomNumber ?? res.request.room ?? session.user.roomNumber ?? '';
       setNotice(
-        `Maintenance ticket queued for room ${res.request.roomNumber} (${res.deliveryStatus}).`
+        `Maintenance ticket queued for room ${roomLabel} (${res.deliveryStatus}).`
       );
       await loadHostelRequests();
     } catch (err: unknown) {
@@ -254,7 +264,7 @@ export function HostelPage() {
                     {req.deliveryStatus}
                   </span>
                 </header>
-                <p className="dash-meta">Room {req.roomNumber}</p>
+                <p className="dash-meta">Room {req.roomNumber ?? req.room}</p>
                 {req.description && <p>{req.description}</p>}
               </article>
             )}

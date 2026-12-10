@@ -562,7 +562,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     localStorage.removeItem('vit_campus_session');
   });
 
-  it('shows Credits Available filtered by Paid Messes with seller credits count and no coordination message', async () => {
+  it('supports Credit management without mess selector or Mess credits tab: one-time monthly total, manual deduction, and date-wise history', async () => {
     localStorage.setItem(
       'vit_campus_session',
       JSON.stringify({
@@ -577,7 +577,9 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       })
     );
 
-    const postedBodies: Array<Record<string, unknown>> = [];
+    let totalCredits = 0;
+    let remainingCredits = 0;
+    const logs: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       const okJson = (data: unknown, status = 200) =>
@@ -587,83 +589,41 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
         });
 
       if (url.includes('/api/v1/dining/messes')) {
-        return okJson({
-          messes: [
-            {
-              id: 'm-veg',
-              name: 'Darling Veg Mess',
-              block: 'MH-D',
-              type: 'VEG',
-              timings: { dinner: '7:00 PM - 9:00 PM' },
-              queue: { crowdLevel: 'LOW', estimatedWaitMinutes: 5, reviewCount: 1 },
-            },
-            {
-              id: 'm-paid-l',
-              name: 'L-Block Paid Mess',
-              block: 'MH-L Block',
-              type: 'PAID',
-              timings: { dinner: '7:00 PM - 9:30 PM' },
-              queue: { crowdLevel: 'LOW', estimatedWaitMinutes: 4, reviewCount: 2 },
-            },
-          ],
-        });
+        return okJson({ messes: [] });
       }
-      if (url.includes('/api/v1/dining/mess-credits/listings/l1/buy') && init?.method === 'POST') {
+      if (url.includes('/api/v1/dining/mess-credits/monthly-total') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as { totalCredits: number };
+        totalCredits = body.totalCredits;
+        remainingCredits = body.totalCredits;
+        return okJson({ totalCredits, remainingCredits, currentMonth: '2026-12' });
+      }
+      if (url.includes('/api/v1/dining/mess-credits/summary')) {
+        return okJson({ totalCredits, remainingCredits, currentMonth: '2026-12', renewed: false });
+      }
+      if (url.includes('/api/v1/dining/mess-credits/usage') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as {
+          consumedDate: string;
+          items: string[];
+          creditsUsed: number;
+          source: string;
+        };
+        remainingCredits -= body.creditsUsed;
+        const entry = {
+          id: `log-${logs.length + 1}`,
+          consumedDate: body.consumedDate,
+          items: body.items,
+          creditsUsed: body.creditsUsed,
+          remainingCredits,
+          source: body.source,
+        };
+        logs.unshift(entry);
         return okJson(
-          {
-            transaction: {
-              id: 'tx1',
-              listingId: 'l1',
-              creditsCount: 300,
-              amountInr: 120,
-              status: 'PENDING',
-              mess: { id: 'm-paid-l', name: 'L-Block Paid Mess', block: 'MH-L Block' },
-              seller: { id: 'u2', fullName: 'Rohan Verma', phone: '+91 9876500001' },
-              buyer: { id: 'u1', fullName: 'Aarav Sharma' },
-            },
-          },
+          { log: entry, summary: { totalCredits, remainingCredits, currentMonth: '2026-12' } },
           201
         );
       }
-      if (url.includes('/api/v1/dining/mess-credits/listings') && init?.method === 'POST') {
-        postedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-        return okJson({ listing: { id: 'l-new' } }, 201);
-      }
-      if (url.includes('/api/v1/dining/mess-credits/listings')) {
-        return okJson({
-          listings: [
-            {
-              id: 'l1',
-              mealType: 'DINNER',
-              validDate: '2026-12-10T14:00:00Z',
-              creditsCount: 3,
-              askingPriceInr: 120,
-              notes: null,
-              contactHint: null,
-              status: 'OPEN',
-              mess: { id: 'm-paid-l', name: 'L-Block Paid Mess', block: 'MH-L Block', type: 'PAID' },
-              seller: { id: 'u2', fullName: 'Rohan Verma', regNo: '23BCE1001' },
-              _count: { inquiries: 0 },
-            },
-          ],
-        });
-      }
-      if (url.includes('/api/v1/dining/mess-credits/balances')) {
-        return okJson({
-          balances: [
-            {
-              messId: 'm-paid-l',
-              messCode: 'L-PAID',
-              messName: 'L-Block Paid Mess',
-              block: 'MH-L Block',
-              type: 'PAID',
-              remainingCredits: 1200,
-            },
-          ],
-        });
-      }
-      if (url.includes('/api/v1/dining/mess-credits/transactions')) {
-        return okJson({ transactions: [] });
+      if (url.includes('/api/v1/dining/mess-credits/usage')) {
+        return okJson({ logs });
       }
       return okJson({});
     });
@@ -674,43 +634,30 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       </MemoryRouter>
     );
 
-    const creditsTab = await screen.findByRole('button', { name: /^mess credits$/i });
-    fireEvent.click(creditsTab);
+    expect(screen.queryByRole('button', { name: /^mess credits$/i })).not.toBeInTheDocument();
 
-    expect(await screen.findByRole('heading', { name: /credits available/i })).toBeInTheDocument();
-    expect(screen.getByText(/which paid mess do you want\?/i)).toBeInTheDocument();
-    expect(screen.getByText(/Rohan Verma/i)).toBeInTheDocument();
-    expect(screen.getByText(/3 MRP credit\(s\)/i)).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText(/coordinate meetup/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/coordination note/i)).not.toBeInTheDocument();
+    const manageTab = await screen.findByRole('button', { name: /^credit management$/i });
+    fireEvent.click(manageTab);
 
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText },
-      configurable: true,
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/set total credits/i), { target: { value: '1500' } });
+    fireEvent.click(screen.getByRole('button', { name: /save total credits/i }));
+    expect(await screen.findByText(/1500 \/ 1500 credits left/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/set total credits/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/auto-renews to 1500 on the 1st of every month/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /add manually/i }));
+    fireEvent.change(screen.getByLabelText(/consumption date/i), { target: { value: '2026-11-03' } });
+    fireEvent.change(screen.getByLabelText(/credits used/i), { target: { value: '140' } });
+    fireEvent.change(screen.getByLabelText(/items eaten/i), {
+      target: { value: 'Masala Dosa, Cold Coffee, Idli' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /buy credits/i }));
-    const getConnectedBtn = await screen.findByRole('button', {
-      name: /^get connected$/i,
-    });
-    fireEvent.click(getConnectedBtn);
-    expect(writeText).toHaveBeenCalledWith('+91 9876500001');
-    expect(await screen.findByRole('button', { name: /^copied$/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /deduct & save entry/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: /post sell request/i }));
-    const paidMessSelect = (await screen.findByLabelText(/^paid mess$/i)) as HTMLSelectElement;
-    expect(Array.from(paidMessSelect.options).map((o) => o.value)).toEqual(['m-paid-l']);
-
-    fireEvent.change(screen.getByLabelText(/mrp credits/i), { target: { value: '500' } });
-    fireEvent.change(screen.getByLabelText(/price \(₹\)/i), { target: { value: '450' } });
-    fireEvent.click(screen.getByRole('button', { name: /post sell request/i }));
-
-    expect(await screen.findByText(/mrp credit sell request published/i)).toBeInTheDocument();
-    expect(postedBodies[0]).toMatchObject({
-      messId: 'm-paid-l',
-      creditsCount: 500,
-      askingPriceInr: 450,
-    });
+    expect(await screen.findByText(/1360 \/ 1500 credits left/i)).toBeInTheDocument();
+    expect(screen.getByText(/Masala Dosa, Cold Coffee, Idli/i)).toBeInTheDocument();
+    expect(screen.getByText(/-140 credits/i)).toBeInTheDocument();
 
     localStorage.removeItem('vit_campus_session');
   });

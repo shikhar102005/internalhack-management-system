@@ -3,20 +3,23 @@ import { ArrowUpRight, CalendarDays, MapPin, RefreshCw, Search } from 'lucide-re
 import { Link } from 'react-router-dom';
 import { DashboardPages } from '../../components/DashboardPage.tsx';
 import { ApiRequestError, apiRequest, vtopFeedsEndpoint } from '../../lib/api.ts';
-import { createVtopDemoEvents, parseVtopFeed, vtopFeedEndpoint, vtopPortalUrl, type VtopEvent, type VtopFeed } from './vtop-feed.ts';
+import { createVtopDemoEvents, parseVtopFeed, vtopPortalUrl, type VtopEvent, type VtopFeed } from './vtop-feed.ts';
 
 const captureFormat = new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
 });
 
 export function VtopEvents({ active, demo, accessToken }: { active: boolean; demo: boolean; accessToken?: string }) {
-  const [feed, setFeed] = useState<VtopFeed>();
+  const [feedState, setFeedState] = useState<{ token: string; feed: VtopFeed }>();
   const [query, setQuery] = useState('');
   const [revision, setRevision] = useState(0);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{ token: string; id: string } | null>(null);
   const [registeringId, setRegisteringId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const [noticeState, setNoticeState] = useState<{ token: string; text: string; error?: boolean }>();
   const [demoEvents] = useState(createVtopDemoEvents);
+  const feed = accessToken && feedState?.token === accessToken ? feedState.feed : undefined;
+  const confirmId = accessToken && confirmState?.token === accessToken ? confirmState.id : null;
+  const notice = accessToken && noticeState?.token === accessToken ? noticeState : undefined;
   const snapshot = feed?.snapshot;
   const events = snapshot?.events ?? (demo && !accessToken ? demoEvents : []);
   const term = query.trim().toLowerCase();
@@ -24,7 +27,8 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
     [title, organizer, venue].some((value) => value?.toLowerCase().includes(term)));
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !accessToken) return;
+    const token = accessToken;
     const controller = new AbortController();
     let pending = false;
 
@@ -33,16 +37,20 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
       pending = true;
       try {
         const options = { signal: controller.signal, cache: 'no-store' } as const;
-        const next = accessToken
-          ? parseVtopFeed((await apiRequest<{ events: unknown }>(vtopFeedsEndpoint, { ...options, token: accessToken, renewSession: true })).events)
-          : parseVtopFeed(await apiRequest<unknown>(vtopFeedEndpoint, options));
-        if (!controller.signal.aborted) setFeed((current) => accessToken ? next : {
-          ...next, snapshot: next.snapshot ?? current?.snapshot ?? null,
-        });
+        const next = parseVtopFeed(
+          (await apiRequest<{ events: unknown }>(vtopFeedsEndpoint, { ...options, token, renewSession: true })).events
+        );
+        if (!controller.signal.aborted) setFeedState({ token, feed: next });
       } catch (error) {
         if (!controller.signal.aborted) {
           const blocked = error instanceof ApiRequestError && (error.status === 401 || error.status === 403);
-          setFeed((current) => ({ state: 'unavailable', snapshot: blocked ? null : current?.snapshot ?? null }));
+          setFeedState((current) => ({
+            token,
+            feed: {
+              state: 'unavailable',
+              snapshot: blocked || current?.token !== token ? null : current.feed.snapshot ?? null,
+            },
+          }));
         }
       } finally {
         pending = false;
@@ -65,32 +73,36 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
 
   async function registerOnVtop(event: VtopEvent) {
     if (!accessToken || registeringId) return;
+    const token = accessToken;
     setRegisteringId(event.id);
-    setNotice(undefined);
+    setNoticeState(undefined);
     try {
       const response = await apiRequest<{ registered: boolean; alreadyRegistered?: boolean; message: string }>(
         '/api/v1/integration/vtop/events/register',
         {
           method: 'POST',
-          token: accessToken,
+          token,
           renewSession: true,
           body: JSON.stringify({ eventId: event.id, title: event.title }),
         }
       );
-      setFeed((current) => current?.snapshot ? {
-        ...current,
-        snapshot: {
-          ...current.snapshot,
-          events: current.snapshot.events.map((item) =>
-            item.id === event.id ? { ...item, registered: true } : item),
+      setFeedState((current) => current?.token === token && current.feed.snapshot ? {
+        token,
+        feed: {
+          ...current.feed,
+          snapshot: {
+            ...current.feed.snapshot,
+            events: current.feed.snapshot.events.map((item) =>
+              item.id === event.id ? { ...item, registered: true } : item),
+          },
         },
       } : current);
-      setConfirmId(null);
-      setNotice({ text: response.message });
+      setConfirmState(null);
+      setNoticeState({ token, text: response.message });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not register on VTOP. Try again.';
-      setConfirmId(null);
-      setNotice({ text: message, error: true });
+      setConfirmState(null);
+      setNoticeState({ token, text: message, error: true });
       if (error instanceof ApiRequestError && error.status === 409) {
         setRevision((value) => value + 1);
       }
@@ -161,7 +173,7 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
                         type="button"
                         className="events-button events-secondary"
                         disabled={Boolean(registeringId)}
-                        onClick={() => setConfirmId(null)}
+                        onClick={() => setConfirmState(null)}
                       >
                         Cancel
                       </button>
@@ -173,8 +185,9 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
                     className="events-button"
                     disabled={Boolean(registeringId)}
                     onClick={() => {
-                      setNotice(undefined);
-                      setConfirmId(event.id);
+                      if (!accessToken) return;
+                      setNoticeState(undefined);
+                      setConfirmState({ token: accessToken, id: event.id });
                     }}
                   >
                     Register on VTOP

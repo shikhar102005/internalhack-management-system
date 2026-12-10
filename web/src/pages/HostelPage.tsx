@@ -33,7 +33,7 @@ export function HostelPage() {
     if (!getStoredSession()) return;
     try {
       const res = await apiRequest<{ requests: HostelRequestRecord[] }>('/api/v1/hostel/requests');
-      setHostelRequests(res.requests);
+      setHostelRequests(Array.isArray(res.requests) ? res.requests : []);
     } catch {
       // Non-critical if user has no active requests or backend offline
     } finally {
@@ -42,7 +42,19 @@ export function HostelPage() {
   }
 
   useEffect(() => {
-    void loadHostelRequests();
+    let active = true;
+    if (!getStoredSession()) return;
+    void apiRequest<{ requests?: HostelRequestRecord[] }>('/api/v1/hostel/requests')
+      .then((res) => {
+        if (active) setHostelRequests(Array.isArray(res.requests) ? res.requests : []);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function handleCleaningRequest() {

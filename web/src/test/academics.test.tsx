@@ -45,33 +45,53 @@ describe('Academics page', () => {
     expect(timetableClock('14:50')).toBe('02:50 PM');
   });
 
-  it('shows a private VTOP timetable and clears that view when the VITSY account changes', async () => {
+  it('shows the signed-in VIT user’s VTOP timetable, ignores guest cache, and clears it when the account changes', async () => {
     const key = 'd'.repeat(64);
+    sessionStorage.setItem('vitsy-private-timetable:guest', key);
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-      if (url === vtopFeedsEndpoint) return json({ timetable: { state: 'not-connected', snapshot: null } });
-      if (url === '/__vitsy/vtop-timetable' && new Headers(init?.headers).get('Authorization') === `Bearer ${key}`) {
-        return json({ state: 'ready', snapshot: { source: 'VTOP', semester: 'Winter Semester 2026-27',
-          capturedAt: '2026-12-09T08:00:00Z', slots: [
-            { courseCode: course.code, courseTitle: course.title, dayOfWeek: 7, startTime: '10:00', endTime: '10:50', roomCode: 'PRP-100' },
-          ] } });
+      if (url === vtopFeedsEndpoint) {
+        const auth = new Headers(init?.headers).get('Authorization');
+        if (auth === 'Bearer test-token') {
+          return json({
+            timetable: {
+              state: 'ready',
+              snapshot: {
+                source: 'VTOP', semester: 'Winter Semester 2026-27',
+                capturedAt: '2026-12-09T08:00:00Z', slots: [
+                  { courseCode: course.code, courseTitle: course.title, dayOfWeek: 7, startTime: '10:00', endTime: '10:50', roomCode: 'PRP-100' },
+                ],
+              },
+            },
+          });
+        }
+        return json({ timetable: { state: 'not-connected', snapshot: null } });
       }
-      if (url === '/__vitsy/vtop-timetable') return json({ state: 'not-connected', snapshot: null });
       if (String(url).startsWith(api + '/timetable/free-slots')) return json({ hasTimetable: false, occupiedSlots: [], freeSlots: [] });
       return json({ notes: [], groups: [], courses: [course] });
     });
-    renderAcademics(`/dashboard/academics?view=timetable#vtopTimetable=${key}`);
 
+    // Unauthenticated guest never reads cached /__vitsy/vtop-timetable
+    const guest = renderAcademics(`/dashboard/academics?view=timetable#vtopTimetable=${key}`);
+    expect(screen.queryByText('PRP-100')).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/__vitsy/vtop-timetable')).toHaveLength(0);
+    guest.unmount();
+
+    // Signed-in VIT user gets their timetable from vtopFeedsEndpoint
+    signIn();
+    renderAcademics('/dashboard/academics?view=timetable');
     expect(await screen.findByText('PRP-100')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Sunday' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Monday' }));
     expect(screen.getByText('No VTOP classes for this day.')).toBeInTheDocument();
-    const privateReads = fetchMock.mock.calls.filter(([url]) => url === '/__vitsy/vtop-timetable').length;
 
-    act(() => signIn());
+    // Switching VIT account immediately clears the previous user's synced timetable
+    act(() => saveStoredSession({
+      accessToken: 'other-token', refreshToken: 'other-refresh',
+      user: { id: 'student-2', fullName: 'Second Student', vitEmail: 'second@vitstudent.ac.in', role: 'STUDENT' },
+    }));
     expect(await screen.findByRole('link', { name: 'Connect VTOP in Alerts & Account' })).toBeInTheDocument();
     expect(screen.queryByText('PRP-100')).not.toBeInTheDocument();
-    expect(fetchMock.mock.calls.filter(([url, init]) => url === '/__vitsy/vtop-timetable' &&
-      new Headers(init?.headers).get('Authorization') === `Bearer ${key}`)).toHaveLength(privateReads);
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/__vitsy/vtop-timetable')).toHaveLength(0);
   });
 
   it('shows every class on the selected day after a VTOP sync in Alerts', async () => {

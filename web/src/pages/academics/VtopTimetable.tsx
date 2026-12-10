@@ -38,18 +38,19 @@ export function usePrivateTimetable(accountId: string) {
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
   const fragment = new URLSearchParams(hash.slice(1));
   const key = fragment.get('vtopTimetable');
-  const fromLink = local && key && keyPattern.test(key) ? key : null;
-  const attachKey = accountId !== 'guest' && fragment.get('attach') === '1' ? fromLink : null;
-  const accessKey = local ? fromLink ?? sessionStorage.getItem(storageKey) : null;
+  const allowPrivateStorage = accountId !== 'guest';
+  const fromLink = allowPrivateStorage && local && key && keyPattern.test(key) ? key : null;
+  const attachKey = allowPrivateStorage && fragment.get('attach') === '1' ? fromLink : null;
+  const accessKey = allowPrivateStorage && local ? fromLink ?? sessionStorage.getItem(storageKey) : null;
   const finishAttachment = useCallback(() => {
     void navigate({ pathname, search }, { replace: true });
   }, [navigate, pathname, search]);
 
   useEffect(() => {
-    if (!fromLink || attachKey) return;
+    if (!fromLink || attachKey || !allowPrivateStorage) return;
     sessionStorage.setItem(storageKey, fromLink);
     finishAttachment();
-  }, [attachKey, fromLink, finishAttachment, storageKey]);
+  }, [allowPrivateStorage, attachKey, fromLink, finishAttachment, storageKey]);
 
   function forget() {
     sessionStorage.removeItem(storageKey);
@@ -87,12 +88,16 @@ export function AttachVtopTimetable({ credential, privateKey, onFinish }: { cred
   </section>;
 }
 
-export function VtopTimetable({ credential, account = false, local = false, onClose }: { credential: string; account?: boolean; local?: boolean; onClose?: () => void }) {
+export function VtopTimetable({ credential, account = false, onClose }: { credential: string; account?: boolean; local?: boolean; onClose?: () => void }) {
   const [selectedDay, setDay] = useState<number>();
-  const [feed, setFeed] = useState<LocalTimetableFeed>();
-  const [loading, setLoading] = useState(true);
+  const [feedState, setFeedState] = useState<{ key: string; feed: LocalTimetableFeed }>();
+  const requestKey = `${account ? 'account' : 'local'}:${credential}`;
+  const matched = credential && feedState?.key === requestKey ? feedState.feed : undefined;
+  const feed = matched;
+  const loading = Boolean(credential) && !matched;
 
   useEffect(() => {
+    if (!credential) return;
     const controller = new AbortController();
     const { signal } = controller;
     let pending = false;
@@ -101,28 +106,24 @@ export function VtopTimetable({ credential, account = false, local = false, onCl
       pending = true;
       try {
         const options = { token: credential, renewSession: account, cache: 'no-store', signal } as const;
-        let next: LocalTimetableFeed;
-        if (account) {
-          const data = await apiRequest<{ timetable: LocalTimetableFeed }>(vtopFeedsEndpoint, options);
-          next = data.timetable;
-          if (local && !next.snapshot && (next.state === 'not-connected' || next.state === 'unavailable')) {
-            const legacy = await apiRequest<LocalTimetableFeed>(endpoint, options).catch(() => null);
-            if (legacy?.snapshot) next = next.state === 'not-connected' ? legacy : { ...next, snapshot: legacy.snapshot };
-            else if (next.state === 'not-connected' && legacy?.state === 'connecting') next = legacy;
-          }
-        } else {
-          next = await apiRequest<LocalTimetableFeed>(endpoint, options);
-        }
+        const next: LocalTimetableFeed = account
+          ? (await apiRequest<{ timetable: LocalTimetableFeed }>(vtopFeedsEndpoint, options)).timetable
+          : await apiRequest<LocalTimetableFeed>(endpoint, options);
         if (!signal.aborted) {
-          setFeed(next);
+          setFeedState({ key: requestKey, feed: next });
         }
       } catch (failure) {
         if (!signal.aborted) {
           const blocked = account ? blockedSession(failure) : undefined;
-          setFeed((current) => blocked ?? { state: 'request-failed', snapshot: current?.snapshot ?? null });
+          setFeedState((current) => ({
+            key: requestKey,
+            feed: blocked ?? {
+              state: 'request-failed',
+              snapshot: current?.key === requestKey ? current.feed.snapshot ?? null : null,
+            },
+          }));
         }
       } finally {
-        if (!signal.aborted) setLoading(false);
         pending = false;
       }
     }
@@ -134,7 +135,7 @@ export function VtopTimetable({ credential, account = false, local = false, onCl
       window.clearInterval(timer);
       window.removeEventListener('focus', check);
     };
-  }, [account, credential, local]);
+  }, [account, credential, requestKey]);
 
   const snapshot = feed?.snapshot;
   const valid = snapshot?.source === 'VTOP' && typeof snapshot.semester === 'string' &&

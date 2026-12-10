@@ -498,6 +498,164 @@ function loadCampusMessMenus(): Map<string, Map<string, string[]>> {
   return cachedCampusMenus;
 }
 
+type WeeklyMenu = Record<number, Record<MealType, string[]>>;
+
+const FIXED_NON_VEG_MENU: WeeklyMenu = {
+  0: {
+    BREAKFAST: ['Mix Veg Paratha', 'Curd', 'Pickle', 'Kichidi', 'Sambar', 'Chutney', 'Non Veg: Egg Bhurji', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Dhal', 'White Rice', 'Rasam', 'Appalam', 'Onion Raitha', 'Oil Brinjal', 'Chicken Biriyani', 'Ice Cream'],
+    SNACKS: ['Veg Puff', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Chapathi', 'Dhal Punjabi', 'White Rice', 'Sambar', 'Rasam', 'Loose Curd', 'Peas Pulao', 'Mixed Veg Gravy', 'Papaya', 'Milk', 'Coffee'],
+  },
+  1: {
+    BREAKFAST: ['Poori', 'Potato Masala', 'Semiya Kichidi', 'Chutney', 'French Toast', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Toor Dhal', 'Butter Milk', 'White Rice', 'Sambar', 'Rasam', 'Wheel Chips', 'Poriyal', 'Dragon Chicken', 'Veg Fry Rice', 'Laddu'],
+    SNACKS: ['Onion Pakoda', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Roti', 'Dhal', 'Masala Uthappam', 'Tomato Chutney', 'Curd', 'White Rice', 'Sambar', 'Rasam', 'Banana', 'Milk', 'Coffee'],
+  },
+  2: {
+    BREAKFAST: ['Kichidi', 'Sambar', 'Chutney', 'Podi Idly', 'Masala Omelette', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Palak Green Gram Dal', 'Bisibela Bath', 'White Rice', 'Rasam', 'Veg Kolhapuri', 'Curd', 'Potato Chips', 'Appalam'],
+    SNACKS: ['Onion Samosa', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Chapathi', 'Dhal', 'Veg Fried Rice With Fried Egg', 'Gobi Manchurian', 'White Rice', 'Sambar', 'Rasam', 'Butter Milk', 'Water Melon', 'Poriyal', 'Milk', 'Coffee'],
+  },
+  3: {
+    BREAKFAST: ['Pav Bhaji', 'Pongal', 'Sambar', 'Chutney', 'Vada', 'Boiled Egg', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Dhal', 'Chicken Chettinadu', 'White Rice', 'Radish Sambar', 'Rasam', 'Curd', 'Papad', 'Milk Peda'],
+    SNACKS: ['Raw Banana Bajji', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Phulka', 'Dhal', 'Aloo Capsicum Masala', 'White Rice', 'Sambar', 'Rasam', 'Veg Pulav', 'Poriyal', 'Loose Curd', 'Banana', 'Milk', 'Coffee'],
+  },
+  4: {
+    BREAKFAST: ['Poha Namkeen', 'Onion Uthappam', 'Sambar', 'Peanut Chutney', 'Scrambled Egg', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Rajma Dal', 'Aloo Capsicum Masala', 'White Rice', 'Sambar', 'Rasam', 'Curd', 'Carrot Poriyal'],
+    SNACKS: ['Paani Poori (5 Nos)', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Poori', 'Chenna Masala', 'White Rice', 'Sambar', 'Rasam', 'Chow Chow Kootu', 'Curd', 'Seasonal Fruit', 'Milk', 'Coffee'],
+  },
+  5: {
+    BREAKFAST: ['Gobi Paratha', 'Curd', 'Pickle', 'Kitchadi', 'Coconut Chutney', 'Boiled Egg Masala', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Dhal', 'Gobi Masala', 'Chicken 65', 'White Rice', 'Sambar', 'Rasam', 'Curd', 'Appalam', 'Jamoon'],
+    SNACKS: ['Masala Vada', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Chapathi', 'Yellow Dhal', 'Sambar', 'Idly', 'White Rice', 'Peanut Chutney', 'Rasam', 'Loose Curd', 'Beet Root Poriyal', 'Banana', 'Milk', 'Coffee'],
+  },
+  6: {
+    BREAKFAST: ['Masala Dosai', 'Sambar', 'Chutney', 'Boiled Egg', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Chapathi', 'Green Gram Dhal', 'Kadi Pakora', 'White Rice', 'Sambar', 'Rasam', 'Curd', 'Poriyal', 'Fryums'],
+    SNACKS: ['Aloo Samosa', 'Rose Milk', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Phulka', 'Dhal', 'Green Veg Sabzi', 'White Rice', 'Sambar', 'Rasam', 'Loose Curd', 'Mix Veg Poriyal', 'Seasonal Fruit', 'Milk', 'Coffee'],
+  },
+};
+
+const FIXED_VEG_MENU: WeeklyMenu = {
+  0: {
+    BREAKFAST: ['Mix Veg Paratha', 'Curd', 'Pickle', 'Kichidi', 'Sambar', 'Chutney', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Dhal', 'White Rice', 'Rasam', 'Appalam', 'Soya Biriyani', 'Paneer 65', 'Oil Brinjal', 'Onion Raitha', 'Ice Cream'],
+    SNACKS: ['Veg Puff', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Chapathi', 'Dhal Punjabi', 'White Rice', 'Sambar', 'Rasam', 'Loose Curd', 'Peas Pulao', 'Mixed Veg Gravy', 'Papaya', 'Milk', 'Coffee'],
+  },
+  1: {
+    BREAKFAST: ['Aloo Paratha', 'Curd', 'Vermicelli Upma', 'Coconut Chutney', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Urad Dhal', 'White Rice', 'Sambar', 'Rasam', 'Cabbage Poriyal', 'Curd', 'Fryums', 'Paneer Butter Masala'],
+    SNACKS: ['White Channa Chat', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Phulka', 'Dhal Rajma', 'Podi Dosa', 'Curd', 'Coriander Chutney', 'White Rice', 'Sambar', 'Rasam', 'Poriyal', 'Water Melon', 'Milk', 'Coffee'],
+  },
+  2: {
+    BREAKFAST: ['Poha Namkeen', 'Idly', 'Sambar', 'Chutney', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Dhal Tadka', 'Bisibela Bath', 'Veg Jalfrezi', 'White Rice', 'Rasam', 'Curd', 'Green Gram Sprouts', 'Butter Milk', 'Cube Potato Fry', 'Kheer'],
+    SNACKS: ['Veg. Cutlet (2 Nos)', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Mix Dhal', 'Methi Chapathi', 'Veg Fried Rice', 'White Rice', 'Sambar', 'Rasam', 'Loose Curd', 'Gobi Manchurian', 'Seasonal Fruit', 'Milk', 'Coffee'],
+  },
+  3: {
+    BREAKFAST: ['Idly', 'Sambar', 'Chutney', 'Pav Bhaji', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Dhal Makhani', 'Rasam', 'Curd', 'White Rice', 'Moore Kulambu', 'Paneer Butter Masala', 'Raw Banana Fry', 'Rice Papad'],
+    SNACKS: ['Cream Bun', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Phulka', 'Mix Dhal', 'Veg Shahi Kurma', 'Tomato Rice', 'White Rice', 'Sambar', 'Rasam', 'Loose Curd', 'Papaya', 'Milk', 'Coffee'],
+  },
+  4: {
+    BREAKFAST: ['Poha Namkeen', 'Onion Uthappam', 'Sambar', 'Peanut Chutney', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Rajma Dal', 'Aloo Capsicum Masala', 'White Rice', 'Sambar', 'Rasam', 'Curd', 'Carrot Poriyal'],
+    SNACKS: ['Paani Poori (5 Nos)', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Poori', 'Chenna Masala', 'White Rice', 'Sambar', 'Rasam', 'Chow Chow Kootu', 'Curd', 'Seasonal Fruit', 'Milk', 'Coffee'],
+  },
+  5: {
+    BREAKFAST: ['Gobi Paratha', 'Curd', 'Pickle', 'Kitchadi', 'Coconut Chutney', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Dhal', 'Paneer Butter Masala', 'White Rice', 'Sambar', 'Rasam', 'Curd', 'Appalam', 'Jamoon'],
+    SNACKS: ['Masala Vada', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Chapathi', 'Yellow Dhal', 'Sambar', 'Idly', 'Peanut Chutney', 'White Rice', 'Rasam', 'Loose Curd', 'Beet Root Poriyal', 'Banana', 'Milk', 'Coffee'],
+  },
+  6: {
+    BREAKFAST: ['Masala Dosai', 'Sambar', 'Chutney', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Chapathi', 'Green Gram Dhal', 'Kadi Pakora', 'White Rice', 'Sambar', 'Rasam', 'Curd', 'Poriyal', 'Fryums'],
+    SNACKS: ['Aloo Samosa', 'Rose Milk', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Phulka', 'Dhal', 'Green Veg Sabzi', 'White Rice', 'Sambar', 'Rasam', 'Loose Curd', 'Mix Veg Poriyal', 'Seasonal Fruit', 'Milk', 'Coffee'],
+  },
+};
+
+const FIXED_SPECIAL_MENU: WeeklyMenu = {
+  0: FIXED_NON_VEG_MENU[0]!,
+  1: {
+    BREAKFAST: ['Poori', 'Potato Masala', 'Semiya Kichidi', 'Chutney', 'Sundal', 'Corn Flakes', 'French Toast', 'Pineapple Juice', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Toor Dhal', 'Butter Chicken Masala', 'Poriyal', 'Paneer Butter Masala', 'Butter Milk', 'White Rice', 'Sambar', 'Rasam', 'Wheel Chips', 'Mothichoor Laddu'],
+    SNACKS: ['Masala Vadai', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Roti', 'Dhal', 'Poriyal', 'Onion Uthappam', 'White Rice', 'Sambar', 'Rasam', 'Tomato Chutney', 'Jeera Rice', 'Veg Noodle Soup', 'Seasonal Fruit', 'Milk', 'Coffee'],
+  },
+  2: {
+    BREAKFAST: ['Kichidi', 'Podi Idly', 'Sambar', 'Chutney', 'Masala Omelette', 'Dates Milkshake', 'Sauthe Black Chenna Sundal', 'Chocos', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Palak Green Gram Dal', 'Bisibela Bath', 'Curd', 'Potato Chips', 'White Rice', 'Rasam', 'Veg Kolhapuri', 'Appalam', 'Poriyal', 'Chandrakala'],
+    SNACKS: ['Onion Samosa', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Chapathi', 'Dhal', 'Veg Fried Rice With Fried Egg', 'White Rice', 'Sambar', 'Rasam', 'Butter Milk', 'Baby Corn Manchurian', 'Poriyal', 'Hot and Sour Soup', 'Water Melon', 'Milk', 'Coffee'],
+  },
+  3: {
+    BREAKFAST: ['Pav Bhaji', 'Pongal', 'Sambar', 'Chutney', 'Vada', 'Veg Salad', 'Corn Flakes', 'Boiled Egg', 'Grape Juice', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Chicken Chetinadu', 'Palak Paneer', 'Dhal', 'White Rice', 'Radish Sambar', 'Rasam', 'Curd', 'Poriyal', 'Rice Papad', 'Milk Peda'],
+    SNACKS: ['Spring Roll with Sauce', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Phulka', 'Dhal', 'Aloo Capsicum Masala', 'Veg Pulav', 'White Rice', 'Sambar', 'Rasam', 'Loose Curd', 'Knol Khol Poriyal', 'Mix Veg Soup', 'Banana', 'Milk', 'Coffee'],
+  },
+  4: {
+    BREAKFAST: ['Poha Namkeen', 'Set Dosa', 'Vadacurry', 'Sambar', 'Peanut Chutney', 'Chocos', 'Fresh Juice', 'Scrambled Egg', 'Vegetable Salad', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Chapathi', 'Fish Curry', 'Rajma Dhal Fry', 'White Rice', 'Paneer Capsicum Masala', 'Rasam', 'Butter Milk', 'Carrot Poriyal', 'Rasagulla'],
+    SNACKS: ['Veg Hot Dog', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Poori', 'Chenna Masala', 'White Rice', 'Sambar', 'Rasam', 'Chow Chow Kootu', 'Ghee Rice', 'Curd', 'Lemon Coriander Soup', 'Seasonal Fruit', 'Milk', 'Coffee'],
+  },
+  5: {
+    BREAKFAST: ['Gobi Paratha', 'Curd', 'Pickle', 'Kichidi', 'Sambar', 'Chutney', 'Vegetable Salad', 'Boiled Egg Masala', 'Grape Juice', 'Corn Flakes', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Phulka', 'Dhal', 'Thanduri Chicken', 'Paneer Finger', 'White Rice', 'Rasam', 'Green Veg Subzi', 'Poriyal', 'Sambar', 'Curd', 'Appalam', 'Dry Jamoon'],
+    SNACKS: ['Brownie Cake', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Chapathi', 'Yellow Dhal', 'Sambar', 'Idly', 'Peanut Chutney', 'White Rice', 'Rasam', 'Beet Root Poriyal', 'Loose Curd', 'Tomato Soup', 'Banana', 'Milk', 'Coffee'],
+  },
+  6: {
+    BREAKFAST: ['Masala Dosai', 'Sambar', 'Chutney', 'Cowpea Sundal', 'Boiled Egg', 'Papaya Juice', 'Chocos', 'Bread', 'Butter', 'Jam', 'Tea', 'Coffee', 'Milk'],
+    LUNCH: ['Chapathi', 'Green Gram Dhal', 'Kadi Pakora', 'White Rice', 'Sambar', 'Rasam', 'Curd', 'Poriyal', 'Fryums', 'Jalebi'],
+    SNACKS: ['French Fries', 'Tea', 'Coffee', 'Milk'],
+    DINNER: ['Phulka', 'Green Veg Sabzi', 'Dhal', 'White Rice', 'Sambar', 'Rasam', 'Loose Curd', 'Mix Veg Poriyal', 'Meal Maker Pulav', 'Mushroom Soup', 'Veg Fried Rice With Fried Egg', 'Seasonal Fruit', 'Milk', 'Coffee'],
+  },
+};
+
+export type FixedMessCategory = 'SPECIAL' | 'VEG' | 'NON_VEG';
+
+export function getFixedMenuByCategory(
+  category: FixedMessCategory,
+  dayOfWeek?: number
+): FallbackMenuEntry[] {
+  const days = dayOfWeek !== undefined ? [dayOfWeek] : [0, 1, 2, 3, 4, 5, 6];
+  const meals: MealType[] = ['BREAKFAST', 'LUNCH', 'SNACKS', 'DINNER'];
+  const weekly =
+    category === 'SPECIAL'
+      ? FIXED_SPECIAL_MENU
+      : category === 'NON_VEG'
+        ? FIXED_NON_VEG_MENU
+        : FIXED_VEG_MENU;
+
+  return days.flatMap((day) =>
+    meals.map((meal) => ({
+      id: `fixed-${category.toLowerCase()}-${day}-${meal}`,
+      messId: `fixed-${category.toLowerCase()}`,
+      dayOfWeek: day,
+      mealType: meal,
+      items: weekly[day]?.[meal] ?? ['Roti / Phulka', 'Steamed Rice', 'Dal Tadka', 'Seasonal Curry', 'Curd'],
+    }))
+  );
+}
+
 export function getFallbackMenusForMess(messId: string, dayOfWeek?: number): FallbackMenuEntry[] {
   const mess = FALLBACK_MESSES.find((m) => m.id === messId);
   if (!mess) return [];
@@ -518,31 +676,22 @@ export function getFallbackMenusForMess(messId: string, dayOfWeek?: number): Fal
     );
   }
 
-  const campusMenus = loadCampusMessMenus();
-  const hallName =
-    mess.type === 'NON_VEG'
-      ? 'MH Non-Veg Mess'
-      : mess.code === 'F-PAID'
-        ? 'LH Special Mess'
-        : 'MH Special Mess';
-  const hallMap = campusMenus.get(hallName);
+  const fixedMenu =
+    mess.type === 'SPECIAL'
+      ? FIXED_SPECIAL_MENU
+      : mess.type === 'NON_VEG'
+        ? FIXED_NON_VEG_MENU
+        : FIXED_VEG_MENU;
 
-  return days.flatMap((day) => {
-    const dayName = DAY_NAMES[day]!.toUpperCase();
-    return meals.map((meal) => {
-      const fromCampus = hallMap?.get(`${dayName}:${meal}`);
-      return {
-        id: `${mess.id}-${day}-${meal}`,
-        messId: mess.id,
-        dayOfWeek: day,
-        mealType: meal,
-        items:
-          fromCampus && fromCampus.length > 0
-            ? fromCampus
-            : ['Roti / Phulka', 'Steamed Rice', 'Dal Tadka', 'Seasonal Curry', 'Curd'],
-      };
-    });
-  });
+  return days.flatMap((day) =>
+    meals.map((meal) => ({
+      id: `${mess.id}-${day}-${meal}`,
+      messId: mess.id,
+      dayOfWeek: day,
+      mealType: meal,
+      items: fixedMenu[day]?.[meal] ?? ['Roti / Phulka', 'Steamed Rice', 'Dal Tadka', 'Seasonal Curry', 'Curd'],
+    }))
+  );
 }
 
 export const FALLBACK_LISTINGS = [

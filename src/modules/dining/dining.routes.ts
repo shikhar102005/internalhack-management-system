@@ -12,8 +12,13 @@ import {
   createMessCreditListing,
   estimateMessQueue,
   getMessCreditBalances,
+  getMonthlyCreditSummary,
   listMessCreditTransactions,
+  listMessCreditUsageLogs,
+  recordMessCreditUsage,
   resolveQueueSource,
+  scanMessBillImage,
+  setMonthlyCreditTotal,
   updateMessCreditStatus,
   upsertMessCreditBalance,
 } from './dining.service.js';
@@ -21,6 +26,7 @@ import {
   FALLBACK_LISTINGS,
   FALLBACK_MESSES,
   getFallbackMenusForMess,
+  getFixedMenuByCategory,
   MESS_MAP_POI_BY_CODE,
   withDevDbFallback,
 } from './dining.fallback.js';
@@ -179,6 +185,23 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
         () => ({ menus: getFallbackMenusForMess(request.params.id, request.query.dayOfWeek) })
       );
     },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/dining/menus/:category',
+    schema: {
+      tags: ['Dining'],
+      summary: 'Get fixed day-wise menu for Special, Veg, or Non-Veg mess',
+      security: [],
+      params: z.object({ category: z.enum(['SPECIAL', 'VEG', 'NON_VEG']) }),
+      querystring: z.object({
+        dayOfWeek: z.coerce.number().int().min(0).max(6).optional(),
+      }),
+    },
+    handler: async (request) => ({
+      menus: getFixedMenuByCategory(request.params.category, request.query.dayOfWeek),
+    }),
   });
 
   typed.route({
@@ -592,6 +615,99 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
         userId: request.currentUser!.id,
       });
       return { transaction };
+    },
+  });
+
+  // Paid Mess Credit Management (One-time Monthly Total + Auto-Renew, Bill OCR Scan, Manual Entry)
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/dining/mess-credits/summary',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'Get monthly total & remaining credits (auto-renews on the 1st of every month)',
+    },
+    handler: async (request) => {
+      return getMonthlyCreditSummary(request.currentUser!.id);
+    },
+  });
+
+  typed.route({
+    method: 'PUT',
+    url: '/api/v1/dining/mess-credits/monthly-total',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'Save initial monthly total credits (saved once, auto-renews on the 1st of each month)',
+      body: z.object({
+        totalCredits: z.number().int().min(1).max(9000),
+      }),
+    },
+    handler: async (request) => {
+      return setMonthlyCreditTotal(request.currentUser!.id, request.body.totalCredits);
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/dining/mess-credits/usage/scan-bill',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'Scan a paid mess bill photo with OCR to extract items eaten, credits used, and date',
+      body: z.object({
+        imageBase64: z.string().min(20),
+      }),
+    },
+    handler: async (request) => {
+      return scanMessBillImage(request.body.imageBase64);
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/dining/mess-credits/usage',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'List date-wise credit consumption history',
+    },
+    handler: async (request) => {
+      const logs = await listMessCreditUsageLogs(request.currentUser!.id);
+      return { logs };
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/dining/mess-credits/usage',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Dining'],
+      summary: 'Record eaten items and deduct used credits from monthly credit balance',
+      body: z.object({
+        consumedDate: z.string().min(8),
+        items: z.array(z.string().trim().min(1).max(120)).min(1).max(30),
+        creditsUsed: z.number().int().min(1).max(9000),
+        source: z.enum(['BILL_SCAN', 'MANUAL']).default('MANUAL'),
+        rawBillText: z.string().max(4000).optional(),
+      }),
+    },
+    handler: async (request, reply) => {
+      const parsedDate = new Date(request.body.consumedDate);
+      if (Number.isNaN(parsedDate.getTime())) {
+        throw Errors.badRequest('Invalid consumedDate.');
+      }
+      const result = await recordMessCreditUsage({
+        userId: request.currentUser!.id,
+        consumedDate: parsedDate,
+        items: request.body.items,
+        creditsUsed: request.body.creditsUsed,
+        source: request.body.source,
+        rawBillText: request.body.rawBillText,
+      });
+      reply.code(201);
+      return result;
     },
   });
 }

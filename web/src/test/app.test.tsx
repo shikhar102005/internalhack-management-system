@@ -1,8 +1,9 @@
 import { StrictMode } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App.tsx';
+import { saveStoredSession } from '../lib/api.ts';
 import { CAMPUS_MAP_URL } from '../lib/constants.ts';
 
 function mockApiFetch() {
@@ -69,16 +70,33 @@ function mockApiFetch() {
     if (url.includes('/api/v1/transport/routes')) {
       return okJson({ routes: [] });
     }
+    if (url.includes('/api/v1/hostel/requests')) {
+      return okJson({ requests: [] });
+    }
     return okJson({});
+  });
+}
+
+function signInVitStudent(vitEmail = 'aarav@vitstudent.ac.in') {
+  saveStoredSession({
+    accessToken: 'tok',
+    refreshToken: 'ref',
+    user: { id: 'u1', vitEmail, fullName: 'Aarav Sharma', role: 'STUDENT' },
   });
 }
 
 describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
   beforeEach(() => {
+    saveStoredSession(null);
     mockApiFetch();
   });
 
-  it('opens local campus map embedded directly when Navigation is clicked on the landing page', async () => {
+  afterEach(() => {
+    saveStoredSession(null);
+  });
+
+  it('opens local campus map embedded directly when Navigation is clicked on the landing page by a signed-in VIT user', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/']}>
         <AppRoutes />
@@ -96,6 +114,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
   });
 
   it('opens local campus map when clicking Navigation from inside the dashboard', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AppRoutes />
@@ -118,6 +137,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
   });
 
   it('keeps Navigation top bar clean without Indoor A* Assist or extra action buttons', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/dashboard/navigation']}>
         <AppRoutes />
@@ -130,6 +150,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
   });
 
   it('slides the campus map sidebar closed and restores keyboard focus when it reopens', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/dashboard/navigation']}>
         <AppRoutes />
@@ -153,24 +174,51 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(screen.getByTitle('VIT Map - Vellore campus')).toBe(frame);
   });
 
-  it('redirects unauthenticated Alerts & Account visits directly to /login and shows Sign in button in sidebar', async () => {
-    render(
-      <MemoryRouter initialEntries={['/dashboard/notifications']}>
+  it('blocks all dashboard features without a valid VIT email login and clears cached data on sign out', async () => {
+    for (const path of ['/dashboard', '/dashboard/events', '/dashboard/academics', '/dashboard/notifications', '/navigation']) {
+      const { unmount } = render(
+        <MemoryRouter initialEntries={[path]}>
+          <AppRoutes />
+        </MemoryRouter>
+      );
+      expect(await screen.findByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
+      unmount();
+    }
+
+    // Reject non-VIT email sessions stored in localStorage
+    localStorage.setItem('vit_campus_session', JSON.stringify({
+      accessToken: 'tok', refreshToken: 'ref',
+      user: { id: 'u-bad', vitEmail: 'outsider@gmail.com', fullName: 'Outsider', role: 'STUDENT' },
+    }));
+    const nonVit = render(
+      <MemoryRouter initialEntries={['/dashboard/events']}>
         <AppRoutes />
       </MemoryRouter>
     );
-
     expect(await screen.findByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
+    expect(localStorage.getItem('vit_campus_session')).toBeNull();
+    nonVit.unmount();
 
+    // Signing out clears local/session caches and redirects out of the dashboard
+    signInVitStudent();
+    sessionStorage.setItem('vitsy-private-timetable:u1', 'abc');
+    sessionStorage.setItem('vitsy-dashboard-preview', '1');
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AppRoutes />
       </MemoryRouter>
     );
-    expect(await screen.findByRole('link', { name: /^sign in$/i })).toHaveAttribute('href', '/login');
+    const signOutBtn = await screen.findByRole('button', { name: 'Sign out' });
+    act(() => {
+      fireEvent.click(signOutBtn);
+    });
+    expect(await screen.findByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
+    expect(sessionStorage.getItem('vitsy-private-timetable:u1')).toBeNull();
+    expect(sessionStorage.getItem('vitsy-dashboard-preview')).toBeNull();
   });
 
   it('includes Hostel in the dashboard sidebar and opens Hostel Cleaning & Maintenance', async () => {
+    signInVitStudent();
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AppRoutes />
@@ -220,6 +268,9 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
         synced = true;
         return okJson({ status: 'CONNECTED', message: 'Events synced (1). Timetable synced (1 class slots).' });
       }
+      if (url === '/api/v1/integration/vtop/events/register') {
+        return okJson({ registered: true, alreadyRegistered: false, eventId: 'event-1', title: 'Personal VTOP event', message: 'Registered on VTOP.' });
+      }
       if (url === '/api/v1/integration/vtop/feeds' && synced) {
         const capture = { source: 'VTOP', version: 1, capturedAt: '2026-12-09T08:00:00Z' };
         return okJson({
@@ -259,7 +310,12 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect((await screen.findAllByText(/events synced .*timetable synced/i)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('link', { name: 'Open private VTOP events' }));
     expect(await screen.findByRole('heading', { name: 'Personal VTOP event' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Register via VTOP' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open VTOP to register' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Register on VTOP' }));
+    expect(screen.getByRole('group', { name: 'Confirm registration for Personal VTOP event' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm registration' }));
+    expect(await screen.findByText('Registered on VTOP.')).toBeInTheDocument();
+    expect(screen.getByText('Registered', { exact: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Sync in Alerts & Account' }));
     fireEvent.click(await screen.findByRole('link', { name: 'Open my VTOP timetable' }));
     expect(await screen.findByText('Current VTOP Semester')).toBeInTheDocument();
@@ -563,7 +619,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     localStorage.removeItem('vit_campus_session');
   });
 
-  it('shows Credits Available filtered by Paid Messes with seller credits count and no coordination message', async () => {
+  it('supports Credit management without mess selector or Mess credits tab: one-time monthly total, manual deduction, and date-wise history', async () => {
     localStorage.setItem(
       'vit_campus_session',
       JSON.stringify({
@@ -578,7 +634,9 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       })
     );
 
-    const postedBodies: Array<Record<string, unknown>> = [];
+    let totalCredits = 0;
+    let remainingCredits = 0;
+    const logs: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       const okJson = (data: unknown, status = 200) =>
@@ -588,83 +646,41 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
         });
 
       if (url.includes('/api/v1/dining/messes')) {
-        return okJson({
-          messes: [
-            {
-              id: 'm-veg',
-              name: 'Darling Veg Mess',
-              block: 'MH-D',
-              type: 'VEG',
-              timings: { dinner: '7:00 PM - 9:00 PM' },
-              queue: { crowdLevel: 'LOW', estimatedWaitMinutes: 5, reviewCount: 1 },
-            },
-            {
-              id: 'm-paid-l',
-              name: 'L-Block Paid Mess',
-              block: 'MH-L Block',
-              type: 'PAID',
-              timings: { dinner: '7:00 PM - 9:30 PM' },
-              queue: { crowdLevel: 'LOW', estimatedWaitMinutes: 4, reviewCount: 2 },
-            },
-          ],
-        });
+        return okJson({ messes: [] });
       }
-      if (url.includes('/api/v1/dining/mess-credits/listings/l1/buy') && init?.method === 'POST') {
+      if (url.includes('/api/v1/dining/mess-credits/monthly-total') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as { totalCredits: number };
+        totalCredits = body.totalCredits;
+        remainingCredits = body.totalCredits;
+        return okJson({ totalCredits, remainingCredits, currentMonth: '2026-12' });
+      }
+      if (url.includes('/api/v1/dining/mess-credits/summary')) {
+        return okJson({ totalCredits, remainingCredits, currentMonth: '2026-12', renewed: false });
+      }
+      if (url.includes('/api/v1/dining/mess-credits/usage') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as {
+          consumedDate: string;
+          items: string[];
+          creditsUsed: number;
+          source: string;
+        };
+        remainingCredits -= body.creditsUsed;
+        const entry = {
+          id: `log-${logs.length + 1}`,
+          consumedDate: body.consumedDate,
+          items: body.items,
+          creditsUsed: body.creditsUsed,
+          remainingCredits,
+          source: body.source,
+        };
+        logs.unshift(entry);
         return okJson(
-          {
-            transaction: {
-              id: 'tx1',
-              listingId: 'l1',
-              creditsCount: 300,
-              amountInr: 120,
-              status: 'PENDING',
-              mess: { id: 'm-paid-l', name: 'L-Block Paid Mess', block: 'MH-L Block' },
-              seller: { id: 'u2', fullName: 'Rohan Verma', phone: '+91 9876500001' },
-              buyer: { id: 'u1', fullName: 'Aarav Sharma' },
-            },
-          },
+          { log: entry, summary: { totalCredits, remainingCredits, currentMonth: '2026-12' } },
           201
         );
       }
-      if (url.includes('/api/v1/dining/mess-credits/listings') && init?.method === 'POST') {
-        postedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-        return okJson({ listing: { id: 'l-new' } }, 201);
-      }
-      if (url.includes('/api/v1/dining/mess-credits/listings')) {
-        return okJson({
-          listings: [
-            {
-              id: 'l1',
-              mealType: 'DINNER',
-              validDate: '2026-12-10T14:00:00Z',
-              creditsCount: 3,
-              askingPriceInr: 120,
-              notes: null,
-              contactHint: null,
-              status: 'OPEN',
-              mess: { id: 'm-paid-l', name: 'L-Block Paid Mess', block: 'MH-L Block', type: 'PAID' },
-              seller: { id: 'u2', fullName: 'Rohan Verma', regNo: '23BCE1001' },
-              _count: { inquiries: 0 },
-            },
-          ],
-        });
-      }
-      if (url.includes('/api/v1/dining/mess-credits/balances')) {
-        return okJson({
-          balances: [
-            {
-              messId: 'm-paid-l',
-              messCode: 'L-PAID',
-              messName: 'L-Block Paid Mess',
-              block: 'MH-L Block',
-              type: 'PAID',
-              remainingCredits: 1200,
-            },
-          ],
-        });
-      }
-      if (url.includes('/api/v1/dining/mess-credits/transactions')) {
-        return okJson({ transactions: [] });
+      if (url.includes('/api/v1/dining/mess-credits/usage')) {
+        return okJson({ logs });
       }
       return okJson({});
     });
@@ -675,43 +691,30 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       </MemoryRouter>
     );
 
-    const creditsTab = await screen.findByRole('button', { name: /^mess credits$/i });
-    fireEvent.click(creditsTab);
+    expect(screen.queryByRole('button', { name: /^mess credits$/i })).not.toBeInTheDocument();
 
-    expect(await screen.findByRole('heading', { name: /credits available/i })).toBeInTheDocument();
-    expect(screen.getByText(/which paid mess do you want\?/i)).toBeInTheDocument();
-    expect(screen.getByText(/Rohan Verma/i)).toBeInTheDocument();
-    expect(screen.getByText(/3 MRP credit\(s\)/i)).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText(/coordinate meetup/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/coordination note/i)).not.toBeInTheDocument();
+    const manageTab = await screen.findByRole('button', { name: /^credit management$/i });
+    fireEvent.click(manageTab);
 
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText },
-      configurable: true,
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/set total credits/i), { target: { value: '1500' } });
+    fireEvent.click(screen.getByRole('button', { name: /save total credits/i }));
+    expect(await screen.findByText(/1500 \/ 1500 credits left/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/set total credits/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/auto-renews to 1500 on the 1st of every month/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /add manually/i }));
+    fireEvent.change(screen.getByLabelText(/consumption date/i), { target: { value: '2026-11-03' } });
+    fireEvent.change(screen.getByLabelText(/credits used/i), { target: { value: '140' } });
+    fireEvent.change(screen.getByLabelText(/items eaten/i), {
+      target: { value: 'Masala Dosa, Cold Coffee, Idli' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /buy credits/i }));
-    const getConnectedBtn = await screen.findByRole('button', {
-      name: /^get connected$/i,
-    });
-    fireEvent.click(getConnectedBtn);
-    expect(writeText).toHaveBeenCalledWith('+91 9876500001');
-    expect(await screen.findByRole('button', { name: /^copied$/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /deduct & save entry/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: /post sell request/i }));
-    const paidMessSelect = (await screen.findByLabelText(/^paid mess$/i)) as HTMLSelectElement;
-    expect(Array.from(paidMessSelect.options).map((o) => o.value)).toEqual(['m-paid-l']);
-
-    fireEvent.change(screen.getByLabelText(/mrp credits/i), { target: { value: '500' } });
-    fireEvent.change(screen.getByLabelText(/price \(₹\)/i), { target: { value: '450' } });
-    fireEvent.click(screen.getByRole('button', { name: /post sell request/i }));
-
-    expect(await screen.findByText(/mrp credit sell request published/i)).toBeInTheDocument();
-    expect(postedBodies[0]).toMatchObject({
-      messId: 'm-paid-l',
-      creditsCount: 500,
-      askingPriceInr: 450,
-    });
+    expect(await screen.findByText(/1360 \/ 1500 credits left/i)).toBeInTheDocument();
+    expect(screen.getByText(/Masala Dosa, Cold Coffee, Idli/i)).toBeInTheDocument();
+    expect(screen.getByText(/-140 credits/i)).toBeInTheDocument();
 
     localStorage.removeItem('vit_campus_session');
   });

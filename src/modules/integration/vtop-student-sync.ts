@@ -2,7 +2,7 @@ import type { Page } from 'playwright-core';
 import type { UserProfile } from '../../generated/prisma/client.js';
 import { Errors } from '../../lib/errors.js';
 import { decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
-import { captureVtopEvents, captureVtopTimetable, openEventListing, readVtopTimetablePage } from './vtop-portal-pages.mjs';
+import { captureVtopEvents, captureVtopTimetable, openEventListing, readVtopTimetablePage, registerVtopEventOnPage } from './vtop-portal-pages.mjs';
 import type { VtopCookie } from './vtop-live.service.js';
 
 export const vtopStudentDashboard = 'https://vtop.vit.ac.in/vtop/content';
@@ -84,12 +84,29 @@ export interface VtopCaptureOptions {
   syncEvents?: boolean;
 }
 
-export async function captureVtopStudentData(
-  page: Page,
-  expectedRegistration?: string,
-  cachedTimetable: TimetableSnapshot | null = null,
-  options: VtopCaptureOptions = {}
-): Promise<VtopStudentCapture | null> {
+export function markVtopEventRegistered(encrypted: string | null, eventId: string, title: string): string | null {
+  const previous = readVtopConnection(encrypted);
+  const eventsSnapshot = previous?.feeds?.events.snapshot;
+  if (!previous?.feeds || !eventsSnapshot) return encrypted;
+  const wantedTitle = title.trim().toLowerCase();
+  const nextEvents = eventsSnapshot.events.map((event) =>
+    event.id === eventId || event.title.trim().toLowerCase() === wantedTitle
+      ? { ...event, registered: true }
+      : event
+  );
+  return saveVtopConnection({
+    ...previous,
+    feeds: {
+      ...previous.feeds,
+      events: {
+        ...previous.feeds.events,
+        snapshot: { ...eventsSnapshot, events: nextEvents },
+      },
+    },
+  });
+}
+
+async function verifySignedInVtopStudent(page: Page, expectedRegistration?: string): Promise<string | null> {
   const portal = new URL(vtopStudentDashboard);
   if (new URL(page.url()).origin !== portal.origin) return null;
   const identity = await page.locator('#navbarDropdown').textContent({ timeout: 6000 }).catch(() => null);
@@ -102,6 +119,17 @@ export async function captureVtopStudentData(
   if (expectedRegistration && registration.toUpperCase() !== expectedRegistration.toUpperCase()) {
     throw Errors.forbidden('VTOP signed in as a different student. Reconnect using your own VTOP registration number.');
   }
+  return registration.toUpperCase();
+}
+
+export async function captureVtopStudentData(
+  page: Page,
+  expectedRegistration?: string,
+  cachedTimetable: TimetableSnapshot | null = null,
+  options: VtopCaptureOptions = {}
+): Promise<VtopStudentCapture | null> {
+  const registration = await verifySignedInVtopStudent(page, expectedRegistration);
+  if (!registration) return null;
 
   const hasCachedTimetable = Boolean(cachedTimetable && Array.isArray(cachedTimetable.slots) && cachedTimetable.slots.length > 0);
   const shouldFetchTimetable = Boolean(options.syncTimetable) || !hasCachedTimetable;
@@ -128,5 +156,15 @@ export async function captureVtopStudentData(
       .catch(() => null);
   }
 
-  return { registration: registration.toUpperCase(), events, timetable, timetableSkipped };
+  return { registration, events, timetable, timetableSkipped };
+}
+
+export async function registerVtopEventWithPage(
+  page: Page,
+  expectedRegistration: string | undefined,
+  target: { eventId: string; title: string }
+): Promise<{ registered: boolean; alreadyRegistered: boolean; message: string } | null> {
+  const registration = await verifySignedInVtopStudent(page, expectedRegistration);
+  if (!registration) return null;
+  return await registerVtopEventOnPage(page, target);
 }

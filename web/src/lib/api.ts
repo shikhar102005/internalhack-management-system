@@ -3,6 +3,7 @@ import { dashboardPreviewResponse } from './dashboard-preview.ts';
 const AUTH_STORAGE_KEY = 'vit_campus_session';
 export const TIMETABLE_REAUTH_KEY = 'vitsy-return-to-timetable';
 export const vtopFeedsEndpoint = '/api/v1/integration/vtop/feeds';
+export const VIT_ALLOWED_DOMAINS = ['vitstudent.ac.in', 'vit.ac.in'] as const;
 
 export interface StoredSession {
   accessToken: string;
@@ -21,10 +22,40 @@ export interface StoredSession {
   };
 }
 
+export function hasValidVitSession(session: StoredSession | null): session is StoredSession {
+  return Boolean(
+    session?.accessToken?.trim() &&
+    session.user?.id &&
+    isAllowedCampusEmail(session.user.vitEmail ?? '', VIT_ALLOWED_DOMAINS)
+  );
+}
+
+function clearCachedClientState(): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
+    sessionStorage.removeItem('vitsy-dashboard-preview');
+    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith('vitsy-private-timetable:')) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function getStoredSession(): StoredSession | null {
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as StoredSession) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSession;
+    if (!hasValidVitSession(parsed)) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -32,8 +63,9 @@ export function getStoredSession(): StoredSession | null {
 
 export function saveStoredSession(session: StoredSession | null): void {
   try {
-    if (!session) {
+    if (!hasValidVitSession(session)) {
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      clearCachedClientState();
     } else {
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
     }
@@ -123,7 +155,11 @@ export async function apiRequest<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let res = await fetch(path, { ...request, headers });
+  let res = await fetch(path, {
+    ...request,
+    ...(token ? { cache: request.cache ?? 'no-store' } : {}),
+    headers,
+  });
 
   if (res.status === 401 && session && session.accessToken === token && !customAuthorization &&
     (!suppliedToken || renewSession) && path !== '/api/v1/auth/refresh') {
@@ -133,7 +169,7 @@ export async function apiRequest<T>(
       request.signal?.throwIfAborted();
       const retryHeaders = new Headers(headers);
       retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`);
-      res = await fetch(path, { ...request, headers: retryHeaders });
+      res = await fetch(path, { ...request, cache: request.cache ?? 'no-store', headers: retryHeaders });
     }
   }
 
@@ -313,6 +349,32 @@ export interface MessCreditTransactionRecord {
   buyer: { id: string; fullName: string };
 }
 
+export interface MonthlyCreditSummary {
+  totalCredits: number;
+  remainingCredits: number;
+  currentMonth: string;
+  renewed?: boolean;
+}
+
+export interface MessCreditUsageLogRecord {
+  id: string;
+  messId?: string | null;
+  consumedDate: string;
+  items: string[];
+  creditsUsed: number;
+  remainingCredits: number;
+  source: 'BILL_SCAN' | 'MANUAL' | string;
+  rawBillText?: string | null;
+}
+
+export interface ScannedMessBillResult {
+  rawText: string;
+  items: string[];
+  creditsUsed: number | null;
+  creditsLeft: number | null;
+  consumedDate: string;
+}
+
 export interface SharedNoteRecord {
   id: string;
   facultyName: string;
@@ -371,26 +433,6 @@ export interface CollaboratorRecord {
   teamSizeMax: number;
   author: { id: string; fullName: string; branch: string | null };
   _count: { interests: number };
-}
-
-export interface CabQuote {
-  provider: 'Maya Call Taxi' | 'Red Taxi' | 'Rapido';
-  rideTier: string;
-  estimatedFareInr: number;
-  fareRangeInr: { min: number; max: number };
-  etaMinutes: number;
-  surgeMultiplier: number;
-  redirectUrl: string;
-  pricingSource?: 'LIVE_WEBSITE' | 'ESTIMATED_TARIFF';
-  isLowest: boolean;
-}
-
-export interface CabComparisonResponse {
-  distanceKm: number;
-  estimatedDurationMinutes: number;
-  liveFetchedAt?: string;
-  lowestQuote: CabQuote;
-  quotes: CabQuote[];
 }
 
 export interface TransportRouteRecord {
@@ -483,7 +525,8 @@ export interface GoogleOAuthUrlResponse {
 export interface HostelRequestRecord {
   id: string;
   type: 'CLEANING' | 'MAINTENANCE';
-  roomNumber: string;
+  room?: string;
+  roomNumber?: string;
   category: string | null;
   description: string | null;
   createdAt: string;

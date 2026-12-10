@@ -133,6 +133,11 @@ vi.mock('../../src/lib/prisma.js', () => ({
   disconnectPrisma: vi.fn(),
 }));
 
+vi.mock('../../src/modules/transport/rapido-fares.js', () => ({
+  RAPIDO_URL: 'https://www.rapido.bike/',
+  fetchRapidoFares: vi.fn(),
+}));
+
 async function createTestJwt(sub: string, email: string): Promise<string> {
   return new SignJWT({ email, aud: 'authenticated' })
     .setProtectedHeader({ alg: 'HS256' })
@@ -419,7 +424,7 @@ describe('Fastify App Integration & Contracts', () => {
     );
   });
 
-  it('rejects repeated cleaning requests within two hours with 429', async () => {
+  it('allows repeated cleaning requests without a two-hour cooldown', async () => {
     mockPrisma.userProfile.findUnique.mockResolvedValue({
       id: TEST_USER_ID,
       supabaseUserId: 'supa-student-1',
@@ -431,6 +436,13 @@ describe('Fastify App Integration & Contracts', () => {
       phone: '+91 9876543210',
     });
     mockPrisma.hostelRequest.findFirst.mockResolvedValue({ id: 'recent-cleaning' });
+    mockPrisma.hostelRequest.create.mockResolvedValue({
+      id: 'hostel-request-2',
+      type: 'CLEANING',
+      userId: TEST_USER_ID,
+      room: '312',
+      createdAt: new Date(),
+    });
 
     const res = await app.inject({
       method: 'POST',
@@ -438,9 +450,9 @@ describe('Fastify App Integration & Contracts', () => {
       headers: { authorization: `Bearer ${studentToken}` },
     });
 
-    expect(res.statusCode).toBe(429);
-    expect(mockPrisma.hostelRequest.create).not.toHaveBeenCalled();
-    expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(201);
+    expect(mockPrisma.hostelRequest.create).toHaveBeenCalledOnce();
+    expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledOnce();
   });
 
   it('validates maintenance requests and accepts one without a photo', async () => {
@@ -538,6 +550,8 @@ describe('Fastify App Integration & Contracts', () => {
   });
 
   it('enforces RBAC role restriction on POST /api/v1/events (403 for STUDENT)', async () => {
+    const startsAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const endsAt = new Date(startsAt.getTime() + 4 * 60 * 60 * 1000);
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/events',
@@ -546,15 +560,15 @@ describe('Fastify App Integration & Contracts', () => {
         title: 'Club Hackathon',
         description: 'Open innovation event',
         venue: 'PRP-214',
-        startsAt: '2026-12-10T10:00:00.000Z',
-        endsAt: '2026-12-10T14:00:00.000Z',
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
         capacity: 100,
       },
     });
     expect(res.statusCode).toBe(403);
   });
 
-  it('validates transport comparison payloads and computes cab fare comparison', async () => {
+  it('validates transport requests and combines Google road data with provider rates', async () => {
     const badRes = await app.inject({
       method: 'POST',
       url: '/api/v1/transport/cabs/compare',
@@ -562,18 +576,77 @@ describe('Fastify App Integration & Contracts', () => {
     });
     expect(badRes.statusCode).toBe(400);
 
-    mockPrisma.cabFareQueryLog.create.mockResolvedValue({ id: 'log-1' });
-    const okRes = await app.inject({
-      method: 'POST',
-      url: '/api/v1/transport/cabs/compare',
-      payload: {
-        pickup: { label: 'VIT Main Gate', lat: 12.9692, lng: 79.1559 },
-        drop: { label: 'Katpadi Station', lat: 12.9718, lng: 79.1382 },
-      },
+    const { env } = await import('../../src/config/env.js');
+    const previousKey = env.GOOGLE_MAPS_API_KEY;
+    const pickup = { label: 'VIT Main Gate', placeId: 'pickup-id' };
+    const drop = { label: 'Katpadi Junction Railway Station', placeId: 'drop-id' };
+    const { fetchRapidoFares } = await import('../../src/modules/transport/rapido-fares.js');
+    const redirectUrl = 'https://m.rapido.bike/unup-home/seo/VIT/Katpadi?version=v3';
+    const rapidoAuto = {
+      provider: 'Rapido', vehicle: 'AUTO', rideTier: 'Auto',
+      price: { kind: 'LIVE_RANGE', minInr: 54, maxInr: 65 }, redirectUrl,
+    } as const;
+    vi.mocked(fetchRapidoFares).mockResolvedValueOnce({ redirectUrl, quotes: [rapidoAuto] });
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('places.googleapis.com')) return Response.json({
+        suggestions: [{ placePrediction: { placeId: drop.placeId, text: { text: drop.label } } }],
+      });
+      if (url.includes('routes.googleapis.com')) return Response.json({
+        routes: [{
+          distanceMeters: 4680,
+          duration: '661s',
+          legs: [{
+            startLocation: { latLng: { latitude: 12.9692, longitude: 79.1559 } },
+            endLocation: { latLng: { latitude: 12.9718, longitude: 79.1382 } },
+          }],
+        }],
+      });
+      if (url.includes('maya')) return new Response('<table><tr><td>Wagon R</td><td>Rs.120/- (4 KM)</td><td>Rs.21/-</td><td>Rs.23/-</td></tr></table>');
+      if (url.includes('taxi-services-in-vellore')) return new Response('<main>Starting at just ₹12/km</main>');
+      return new Response('<main>Check in the app</main>');
     });
-    expect(okRes.statusCode).toBe(200);
-    expect(okRes.json().lowestQuote.isLowest).toBe(true);
-    expect(okRes.json().quotes.length).toBeGreaterThan(0);
+    try {
+      env.GOOGLE_MAPS_API_KEY = undefined;
+      const search = { method: 'POST', url: '/api/v1/transport/places/search', payload: { input: 'Katpadi' } } as const;
+      const unavailable = await app.inject(search);
+      expect(unavailable.statusCode).toBe(503);
+      expect(fetcher).not.toHaveBeenCalled();
+
+      env.GOOGLE_MAPS_API_KEY = 'test-maps-key';
+      const places = await app.inject(search);
+      expect(places.statusCode).toBe(200);
+      expect(places.json()).toEqual({ places: [drop] });
+      expect(places.headers['cache-control']).toBe('no-store');
+
+      const result = await app.inject({
+        method: 'POST', url: '/api/v1/transport/cabs/compare', payload: { pickup, drop },
+      });
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toMatchObject({
+        distanceKm: 4.68, estimatedDurationMinutes: 12, routeSource: 'GOOGLE_MAPS', localTariffsApply: true,
+      });
+      expect(result.json().quotes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ provider: 'Maya Call Taxi', vehicle: 'CAB', price: expect.objectContaining({ kind: 'METER_ESTIMATE', amountInr: 134.28 }) }),
+        expect.objectContaining({ provider: 'Red Taxi', vehicle: 'AUTO', price: { kind: 'PROVIDER_APP' } }),
+        rapidoAuto,
+        expect.objectContaining({ provider: 'Rapido', vehicle: 'CAB', price: { kind: 'PROVIDER_APP' }, redirectUrl }),
+      ]));
+      expect(fetchRapidoFares).toHaveBeenCalledWith(pickup.label, drop.label);
+      const routeRequest = fetcher.mock.calls.find(([url]) => String(url).includes('routes.googleapis.com'))?.[1];
+      expect(JSON.parse(String(routeRequest?.body))).toMatchObject({
+        origin: { placeId: pickup.placeId }, destination: { placeId: drop.placeId }, travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE',
+      });
+      expect(mockPrisma.cabFareQueryLog.create).not.toHaveBeenCalled();
+      const fares = await app.inject({ method: 'GET', url: '/api/v1/transport/fares' });
+      expect(fares.statusCode).toBe(200);
+      expect(fares.json().quotes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ provider: 'Red Taxi', vehicle: 'CAB', price: expect.objectContaining({ kind: 'PUBLISHED_PER_KM', amountInr: 12 }) }),
+      ]));
+    } finally {
+      env.GOOGLE_MAPS_API_KEY = previousKey;
+      fetcher.mockRestore();
+    }
   });
 
   it('notifies watching student with Tier 1 alert when a mess credit listing is posted and allows buyer inquiry', async () => {
@@ -1035,7 +1108,16 @@ describe('Fastify App Integration & Contracts', () => {
         studentCapture: availability,
       };
     });
-    setVtopLiveAdapterForTest({ authenticateAndFetchEvents: authenticate, submitEventRegistration: submitSpy });
+    const directRegisterSpy = vi.fn(async ({ eventId, title }) => {
+      expect(eventId).toBe('EVT-901');
+      expect(title).toBe('VTOP Live Hackathon');
+      return { registered: true, alreadyRegistered: false, message: 'Registered on VTOP.' };
+    });
+    setVtopLiveAdapterForTest({
+      authenticateAndFetchEvents: authenticate,
+      submitEventRegistration: submitSpy,
+      registerDirectVtopEvent: directRegisterSpy,
+    });
 
     try {
       // Step 1: initiate connect -> returns CAPTCHA_REQUIRED
@@ -1092,7 +1174,7 @@ describe('Fastify App Integration & Contracts', () => {
 
       expect(mockPrisma.campusEvent.upsert).not.toHaveBeenCalled();
       const record = mockPrisma.userProfile.update.mock.lastCall![0].data;
-      const student = {
+      let student = {
         id: TEST_USER_ID, supabaseUserId: 'supa-student-1', vitEmail: 'aarav@vitstudent.ac.in',
         fullName: 'Aarav Sharma', role: 'STUDENT', ...record,
       };
@@ -1107,6 +1189,29 @@ describe('Fastify App Integration & Contracts', () => {
         timetable: { state: 'ready', snapshot: timetable },
       });
       expect((await app.inject({ method: 'GET', url: feedsUrl })).statusCode).toBe(401);
+
+      const directReg = await app.inject({
+        method: 'POST',
+        url: '/api/v1/integration/vtop/events/register',
+        headers,
+        payload: { eventId: 'EVT-901', title: 'VTOP Live Hackathon' },
+      });
+      expect(directReg.statusCode).toBe(200);
+      expect(directReg.json()).toMatchObject({
+        registered: true,
+        alreadyRegistered: false,
+        eventId: 'EVT-901',
+        title: 'VTOP Live Hackathon',
+        message: 'Registered on VTOP.',
+      });
+      expect(directRegisterSpy).toHaveBeenCalledTimes(1);
+      const afterRegRecord = mockPrisma.userProfile.update.mock.lastCall![0].data;
+      student = { ...student, ...afterRegRecord };
+      mockPrisma.userProfile.findUnique.mockResolvedValue(student);
+      expect((await app.inject({ method: 'GET', url: feedsUrl, headers })).json().events.snapshot.events[0]).toMatchObject({
+        id: 'EVT-901',
+        registered: true,
+      });
 
       const refreshed = await app.inject({ method: 'POST', url: '/api/v1/integration/vtop/sync-events', headers });
       expect(refreshed.statusCode).toBe(200);

@@ -11,13 +11,8 @@ import {
   type NotificationRecord,
   type StoredSession,
 } from '../lib/api.ts';
-import { isDashboardPreview } from '../lib/dashboard-preview.ts';
 
 const tabs = [{ id: 'alerts', label: 'Alerts' }, { id: 'account', label: 'Account' }] as const;
-const previewAlerts = [
-  { id: 'preview-alert-1', title: 'Possible match for your notebook', body: 'A found item was reported near the Central Library. Review it in Lost & Found.', tier: 1, module: 'UTILITIES', isRead: false },
-  { id: 'preview-alert-2', title: 'Campus Innovation Showcase', body: 'Upcoming student projects and live demos at PRP Auditorium.', tier: 2, module: 'EVENTS', isRead: false },
-];
 
 function readOAuthCallbackParams() {
   const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
@@ -149,13 +144,11 @@ export function NotificationsPage() {
     }
   }
 
-  const preview = isDashboardPreview();
-
-  if (!session && !exchangingOAuth && !error && !preview) {
+  if (!session && !exchangingOAuth && !error) {
     return <Navigate to="/login" replace />;
   }
 
-  if (!session && !preview) {
+  if (!session) {
     return (
       <DashboardPage title="Alerts & Account" icon={Bell} color="pink">
         <div className="dash-panel">
@@ -180,7 +173,7 @@ export function NotificationsPage() {
     );
   }
 
-  const alerts = preview && !session ? previewAlerts : notifications;
+  const alerts = notifications;
 
   return (
     <DashboardPage title="Alerts & Account" icon={Bell} color="pink">

@@ -209,7 +209,7 @@ export function TransportPage() {
           <PlaceSearch label="Drop-off" field={drop} onChange={(field) => updatePlace(setDrop, field)} />
         </div>
         <div className="dash-row dash-between flex-wrap">
-          <button className="dash-button" disabled={!pickup.place || !drop.place || !!samePlace || comparing}>
+          <button type="submit" className="dash-button" disabled={!pickup.place || !drop.place || !!samePlace || comparing}>
             {comparing ? 'Getting route and fares…' : 'Compare fares'}
           </button>
           {mapsLink && <a className="dash-button" href={googleMapsDirections(pickup, drop)} target="_blank" rel="noopener noreferrer">

@@ -115,6 +115,7 @@
 
 .utility-tab-marketplace { --utility-tab-color: var(--utility-green); }
 .utility-tab-collaborators { --utility-tab-color: var(--utility-pink); }
+.utility-tab-directory { --utility-tab-color: var(--utility-blue); }
 
 .utility-tab:hover,
 .utility-tab[aria-current] { background: var(--utility-tab-color); }
@@ -129,6 +130,7 @@
 
 .utility-board-marketplace { background: var(--utility-green); }
 .utility-board-collaborators { background: var(--utility-pink); }
+.utility-board-directory { background: var(--utility-blue); }
 .utility-spread { justify-content: space-between; }
 
 .utility-search,
@@ -245,6 +247,7 @@
 
 .utility-icon-market { background: var(--utility-green); }
 .utility-icon-project { background: var(--utility-pink); }
+.utility-icon-directory { background: var(--utility-blue); }
 .utility-icon svg { width: 1.32rem; height: 1.32rem; }
 .utility-kicker { color: #413c52; font-size: .8rem; font-weight: 800; }
 .utility-muted { color: #4b4655; font-size: .85rem; }
@@ -264,6 +267,18 @@
   font-size: .81rem;
   font-weight: 800;
   line-height: 1.15;
+}
+
+.utility-chip-good {
+  border-color: #166534;
+  background: #e9faef;
+  color: #166534;
+}
+
+.utility-chip-warn {
+  border-color: #9f1239;
+  background: #fff1f2;
+  color: #9f1239;
 }
 
 .utility-price { font: 400 1.16rem/1.15 Anton, sans-serif; }

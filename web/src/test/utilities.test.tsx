@@ -104,4 +104,42 @@ describe('Student Utilities', () => {
     expect(fetchMock).toHaveBeenCalledWith(api + '/collaborators/project-1/interest',
       expect.objectContaining({ method: 'POST', body: '{"message":"I can help with design.","shareContact":true}' }));
   });
+
+  it('browses and filters the campus directory inside Utilities', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) => {
+      if (String(path).startsWith('/api/v1/services/directory?category=LIBRARY')) {
+        return json({
+          facilities: [{
+            id: 'lib-1', name: 'Periyar Central Library', category: 'LIBRARY',
+            locationText: 'Central Lawn', openHours: '8:00 AM - 12:00 AM',
+            isAvailable: true, building: { id: 'b1', code: 'LIB', name: 'Central Library' },
+          }],
+        });
+      }
+      return json({
+        facilities: [
+          {
+            id: 'cafe-1', name: 'DC Bakery', category: 'CAFE',
+            locationText: 'Foodys Lawn', openHours: '8:00 AM - 9:00 PM',
+            isAvailable: true, building: null,
+          },
+          {
+            id: 'lib-1', name: 'Periyar Central Library', category: 'LIBRARY',
+            locationText: 'Central Lawn', openHours: '8:00 AM - 12:00 AM',
+            isAvailable: true, building: { id: 'b1', code: 'LIB', name: 'Central Library' },
+          },
+        ],
+      });
+    });
+
+    renderUtilities('?view=directory');
+    expect(await screen.findByRole('heading', { name: 'DC Bakery' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Periyar Central Library' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'LIBRARY' } });
+    expect(await screen.findByRole('heading', { name: 'Periyar Central Library' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'DC Bakery' })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/services/directory?category=LIBRARY', expect.anything());
+  });
 });

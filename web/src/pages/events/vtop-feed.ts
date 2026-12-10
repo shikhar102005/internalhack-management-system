@@ -1,4 +1,4 @@
-export const vtopPortalUrl = 'https://vtop.vit.ac.in/';
+export const vtopPortalUrl = 'https://vtop.vit.ac.in/vtop/login';
 export const vtopFeedEndpoint = '/__vitsy/vtop-events';
 
 export interface VtopEvent {

@@ -5,7 +5,10 @@ const portal = 'https://vtop.vit.ac.in/';
 
 export function readVtopTimetablePage() {
   const grid = document.getElementById('timeTableStyle');
-  const semester = document.querySelector('#semesterSubId')?.selectedOptions[0]?.textContent.trim();
+  const semesterSelect = /** @type {HTMLSelectElement | null} */ (document.querySelector('#semesterSubId'));
+  const selectedSemester = semesterSelect?.selectedOptions[0];
+  const semester = selectedSemester?.textContent.trim();
+  const semesterId = selectedSemester?.value?.trim() || undefined;
   if (!grid || !semester || grid.rows.length < 6 || grid.rows.length % 2) throw new Error('Unexpected VTOP timetable grid');
 
   const text = (cell) => cell?.innerText.trim() ?? '';
@@ -64,23 +67,49 @@ export function readVtopTimetablePage() {
       }
     }
   }
-  return { source: 'VTOP', version: 1, semester, capturedAt: new Date().toISOString(), slots: [...slots.values()]
+  return { source: 'VTOP', version: 1, semester, ...(semesterId ? { semesterId } : {}), capturedAt: new Date().toISOString(), slots: [...slots.values()]
     .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime)) };
 }
 
-export async function captureVtopTimetable(page) {
+/**
+ * Checks the active `#semesterSubId` option first and skips selecting/parsing the full
+ * timetable table when the student already has a synced snapshot for that semester.
+ * @param {import('playwright-core').Page} page
+ * @param {{ semester?: string; semesterId?: string; slots?: unknown[] } | null} [cachedTimetable]
+ */
+export async function captureVtopTimetable(page, cachedTimetable = null) {
   if (new URL(page.url()).origin !== new URL(portal).origin) throw new Error('Unexpected VTOP origin');
   const menu = page.locator('.hmenuItem').filter({ hasText: /^\s*Academics\s*$/ });
   if (await menu.getAttribute('aria-expanded') !== 'true') await menu.click();
   await page.locator('#MG0001 a').filter({ hasText: /^\s*Time Table\s*$/ }).press('Enter');
   const semester = page.locator('#semesterSubId');
   await semester.waitFor({ state: 'visible' });
-  const latest = await semester.evaluate((select) => [...select.options].find((option) =>
-    !option.disabled && option.value.trim() && !/choose|select/i.test(option.textContent))?.value);
+  const latest = await semester.evaluate((select) => {
+    const el = /** @type {HTMLSelectElement} */ (select);
+    const option = [...el.options].find((entry) =>
+      !entry.disabled && entry.value.trim() && !/choose|select/i.test(entry.textContent));
+    return option ? { value: option.value.trim(), label: option.textContent.trim() } : null;
+  });
   if (!latest) throw new Error('No VTOP semester is available');
-  await semester.selectOption(latest);
+
+  const norm = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
+  const sameSemester = Boolean(
+    cachedTimetable &&
+    Array.isArray(cachedTimetable.slots) &&
+    cachedTimetable.slots.length > 0 &&
+    ((typeof cachedTimetable.semesterId === 'string' && cachedTimetable.semesterId.trim() === latest.value) ||
+      (!cachedTimetable.semesterId && norm(cachedTimetable.semester) === norm(latest.label)))
+  );
+  if (sameSemester) {
+    return {
+      snapshot: cachedTimetable?.semesterId ? cachedTimetable : { ...cachedTimetable, semesterId: latest.value },
+      skipped: true,
+    };
+  }
+
+  await semester.selectOption(latest.value);
   await page.locator('#timeTableStyle').waitFor({ state: 'visible' });
-  return page.evaluate(readVtopTimetablePage);
+  return { snapshot: await page.evaluate(readVtopTimetablePage), skipped: false };
 }
 
 const table = '#dataTable1';

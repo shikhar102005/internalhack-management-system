@@ -258,13 +258,89 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(await screen.findByText(/events synced .*timetable synced/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Open private VTOP events' }));
     expect(await screen.findByRole('heading', { name: 'Personal VTOP event' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/');
+    expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/vtop/login');
     fireEvent.click(screen.getByRole('link', { name: 'Sync in Alerts & Account' }));
     fireEvent.click(await screen.findByRole('link', { name: 'Open my VTOP timetable' }));
     expect(await screen.findByText('Current VTOP Semester')).toBeInTheDocument();
     expect(fetchSpy.mock.calls.filter(([url, init]) => url === '/api/v1/integration/vtop/feeds' &&
       new Headers(init?.headers).get('Authorization') === 'Bearer tok').length).toBeGreaterThanOrEqual(2);
 
+    localStorage.removeItem('vit_campus_session');
+  });
+
+  it('restores an editable VTOP password field when starting a new login from CAPTCHA', async () => {
+    localStorage.setItem('vit_campus_session', JSON.stringify({
+      accessToken: 'tok', refreshToken: 'ref',
+      user: { id: 'u1', vitEmail: 'student@vitstudent.ac.in', fullName: 'Test Student', role: 'STUDENT', regNo: '23BCE1042' },
+    }));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response(JSON.stringify(
+      url === '/api/v1/integration/vtop/connect' ? { status: 'CAPTCHA_REQUIRED', challengeId: 'challenge-1' } :
+        url === '/api/v1/integration/vtop/status' ? { connected: false, portal: 'VTOP' } : { notifications: [] },
+    )));
+    render(<MemoryRouter initialEntries={['/dashboard/notifications']}><AppRoutes /></MemoryRouter>);
+
+    const password = await screen.findByLabelText('VTOP Password');
+    expect(password).not.toHaveAttribute('readonly');
+    fireEvent.change(password, { target: { value: 'test-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect VTOP & Sync' }));
+    expect(await screen.findByLabelText('Enter Portal CAPTCHA')).toBeInTheDocument();
+    expect(screen.queryByLabelText('VTOP Password')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new VTOP login' }));
+    const newPassword = screen.getByLabelText('VTOP Password');
+    expect(newPassword).not.toHaveAttribute('readonly');
+    expect(newPassword).toHaveValue('');
+    fireEvent.change(newPassword, { target: { value: 'different-test-password' } });
+    expect(newPassword).toHaveValue('different-test-password');
+    localStorage.removeItem('vit_campus_session');
+  });
+
+  it('scans an NS notice on upload and submits the reviewed application in one click', async () => {
+    localStorage.setItem('vit_campus_session', JSON.stringify({
+      accessToken: 'tok', refreshToken: 'ref',
+      user: { id: 'u1', vitEmail: 'student@vitstudent.ac.in', fullName: 'Test Student', role: 'STUDENT' },
+    }));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const ok = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
+      if (url === '/api/v1/integration/vtop/status') {
+        return ok({ connected: true, hasActiveSession: true, portal: 'VTOP' });
+      }
+      if (url === '/api/v1/integration/ns/scan') {
+        return ok({ preview: {
+          school: 'SCOPE', faculty: 'Dr. Test Faculty', venueType: 'ACADEMIC', academicBlock: 'Silver Jubilee Tower', venue: 'SJT-404',
+          workRelatedTo: 'Clubs/Chapters Work', workCategory: 'Clubs and Chapters', briefDetail: 'Prepare materials for the club event.',
+          fromDate: '2026-12-12', toDate: '2026-12-12', fromTime: '20:30', toTime: '23:30',
+          rawText: 'Test notice', confidence: 'HIGH', scannerEngine: 'TESSERACT_OCR',
+        } });
+      }
+      if (url === '/api/v1/integration/ns/fill') {
+        return ok({ ok: true, status: 'SENT' });
+      }
+      return ok({ submissions: [] });
+    });
+
+    render(<MemoryRouter initialEntries={['/dashboard/ns-autofill']}><AppRoutes /></MemoryRouter>);
+    expect(screen.getByRole('option', { name: 'Class Room', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'MH-Dance Room' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Water Treatment Block' })).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText(/notice image/i), {
+      target: { files: [new File(['test-notice'], 'notice.png', { type: 'image/png' })] },
+    });
+    expect(await screen.findByDisplayValue('Dr. Test Faculty')).toBeInTheDocument();
+    expect(screen.getByLabelText('Venue / Room')).toHaveValue('SJT-404');
+    expect(screen.getByLabelText('Academic Block')).toHaveValue('Silver Jubilee Tower');
+    expect(screen.getByLabelText('Work Related To')).toHaveValue('Clubs and Chapters');
+    fireEvent.change(screen.getByLabelText('Venue / Room'), { target: { value: 'SJT-405' } });
+    const apply = screen.getByRole('button', { name: 'Apply on VTOP' });
+    expect(apply).toBeEnabled();
+    fireEvent.click(apply);
+    expect(await screen.findByText('Late-hour application sent to VTOP.')).toBeInTheDocument();
+    expect(apply).toBeDisabled();
+    const requests = fetchSpy.mock.calls.filter(([url]) => url === '/api/v1/integration/ns/fill');
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(String(requests[0]?.[1]?.body))).toMatchObject({
+      requestId: expect.any(String), submit: true, venue: 'SJT-405', academicBlock: 'Silver Jubilee Tower',
+      workRelatedTo: 'Clubs and Chapters', fromTime: '20:30',
+    });
     localStorage.removeItem('vit_campus_session');
   });
 

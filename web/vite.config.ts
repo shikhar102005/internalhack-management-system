@@ -1,4 +1,5 @@
-import { defineConfig, type Connect, type Plugin } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, searchForWorkspaceRoot, type Connect, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { readVtopFeed, vtopFeedEndpoint } from '../scripts/vtop-state.mjs';
@@ -63,6 +64,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), campusMapDirectoryFallback(), localVtopFeed()],
   server: {
     port: 5173,
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../shared/ns-options.ts', import.meta.url))] },
     proxy: {
       '/api': {
         target: 'http://localhost:3000',

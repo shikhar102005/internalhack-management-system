@@ -36,7 +36,7 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
     id: 'utilities',
     label: 'Utilities',
     to: '/dashboard/utilities',
-    description: 'Marketplace, lost & found & crowd status',
+    description: 'Marketplace, lost & found, collaborators & campus directory',
   },
   {
     id: 'transport',
@@ -52,9 +52,9 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
   },
   {
     id: 'services',
-    label: 'Laundry & Directory',
+    label: 'Laundry',
     to: '/dashboard/services',
-    description: 'Hostel laundry tokens & emergency directory',
+    description: 'Hostel laundry room status & machine alerts',
   },
   {
     id: 'hostel',

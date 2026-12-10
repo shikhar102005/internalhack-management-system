@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { defaultNsVenueType, nsAcademicBlocks, nsVenueTypes, type NsVenueType } from '../../../shared/ns-options.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createRequireAuth } from '../../plugins/auth.js';
@@ -15,6 +16,8 @@ import {
 import { getVtopFeeds, readVtopConnection } from './vtop-student-sync.js';
 import {
   fillNsFormWithPlaywright,
+  legacyNsVenueTypes,
+  maxNsImageBytes,
   scanNsNoticeImage,
 } from './ns-autofill.service.js';
 
@@ -269,6 +272,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
   typed.route({
     method: 'POST',
     url: '/api/v1/integration/ns/scan',
+    bodyLimit: Math.ceil(maxNsImageBytes / 3) * 4 + 256,
     preHandler: [requireAuth],
     schema: {
       tags: ['Integration'],
@@ -277,7 +281,8 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
         imageDataUrl: z.string().min(20),
       }),
     },
-    handler: async (request) => {
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
       const preview = await scanNsNoticeImage(request.body.imageDataUrl);
       return { preview };
     },
@@ -289,24 +294,30 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     preHandler: [requireAuth],
     schema: {
       tags: ['Integration'],
-      summary: 'Execute fast Playwright NS / Late-Hour form autofill and dispatch notification',
+      summary: 'Send a reviewed late-hour application to VTOP',
       body: z.object({
+        requestId: z.uuid().optional(),
         school: z.string().trim().max(80).optional(),
         faculty: z.string().trim().min(2).max(120),
-        venueType: z.enum(['ACADEMIC', 'LAB', 'AUDITORIUM', 'LIBRARY', 'OTHER']),
-        venue: z.string().trim().max(120).optional(),
+        venueType: z.enum([...(Object.keys(nsVenueTypes) as NsVenueType[]), ...legacyNsVenueTypes]).default(defaultNsVenueType),
+        academicBlock: z.enum(nsAcademicBlocks).optional(),
+        venue: z.string().trim().min(1).max(120).optional(),
         workRelatedTo: z.string().trim().min(2).max(150),
         briefDetail: z.string().trim().min(2).max(500),
-        fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        fromTime: z.string().regex(/^\d{2}:\d{2}$/),
-        toTime: z.string().regex(/^\d{2}:\d{2}$/),
-        targetUrl: z.string().url().optional(),
+        fromDate: z.iso.date(),
+        toDate: z.iso.date(),
+        fromTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+        toTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+        targetUrl: z.literal('https://vtop.vit.ac.in/vtop/content').optional(),
         submit: z.boolean().default(true),
+      }).refine(({ fromDate, fromTime, toDate, toTime }) => `${toDate}T${toTime}` > `${fromDate}T${fromTime}`, {
+        message: 'The end date and time must be after the start.', path: ['toTime'],
       }),
     },
-    handler: async (request) => {
-      return await fillNsFormWithPlaywright(request.currentUser!, request.body);
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const user = request.currentUser!;
+      return await withVtopOperation(user.id, () => fillNsFormWithPlaywright(user, request.body));
     },
   });
 }

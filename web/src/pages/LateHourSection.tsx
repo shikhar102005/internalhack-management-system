@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, getStoredSession, resolveApiUrl, vtopFeedsEndpoint, type HostelRequestRecord, type NotificationRecord } from '../lib/api.ts';
 import { VitJigsawPuzzle } from '../components/landing/VitJigsawPuzzle.tsx';
-import { isLandingLog, lostFoundPostedEvent, type RequestPriority } from '../../../shared/notification-events.ts';
+import { isLandingLog, lostFoundMessageEvent, lostFoundPostedEvent, type RequestPriority } from '../../../shared/notification-events.ts';
 import type { AcademicCalendarResult, AcademicCalendarSnapshot } from '../../../shared/academic-calendar.ts';
 import { usePrivateTimetable, type LocalTimetableFeed } from './academics/VtopTimetable.tsx';
 import { validVtopSlot, type VtopDaySlot } from './academics/vtop-day.ts';
@@ -397,7 +397,7 @@ export function LateHourSection({
       const matchedReports = new Set<string>();
       if (alertResult.status === 'fulfilled') {
         for (const alert of alertResult.value.notifications ?? []) {
-          if (isLandingLog(alert)) continue;
+          if (isLandingLog(alert) || alert.eventType === lostFoundMessageEvent) continue;
           if (alert.eventType === 'EVENT_REGISTERED' && alert.payload?.eventId) {
             const eventKey = 'event-' + alert.payload.eventId;
             if (alert.isRead) readEvents.add(eventKey);

@@ -1,6 +1,7 @@
 import type { Notification, Prisma, UserProfile } from '../../generated/prisma/client.js';
 import { classifyNotification } from '../notifications/notification.ranker.js';
 import { notificationBus } from '../notifications/notification.service.js';
+import { lostFoundMessageEvent } from '../../../shared/notification-events.js';
 
 interface AlertInput {
   userId: string;
@@ -26,7 +27,9 @@ export async function saveUtilityAlert(tx: Prisma.TransactionClient, { reason, .
 
 export function publishUtilityAlerts(alerts: readonly Notification[]) {
   for (const alert of alerts) {
-    if (alert.surface === 'HOME_PUSH') notificationBus.emit(`user:${alert.userId}`, alert);
+    if (alert.surface === 'HOME_PUSH' && alert.eventType !== lostFoundMessageEvent) {
+      notificationBus.emit(`user:${alert.userId}`, alert);
+    }
   }
 }
 

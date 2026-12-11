@@ -10,7 +10,7 @@ import { createOptionalAuth, createRequireAuth } from '../../plugins/auth.js';
 import { lostFoundPhoneError, normalizeLostFoundPhone } from '../../../shared/lost-found-phone.js';
 import { registerCollaboratorRoutes } from './collaborators.routes.js';
 import { registerMarketplaceRoutes } from './marketplace.routes.js';
-import { getMatchMessages } from './match-messages.js';
+import { getMatchMessages, getReportConversations } from './match-messages.js';
 import { contactLostFoundReporter, contactMatchedReporter, createLostFoundReport, removeLostFoundReport, resolveLostFoundReport, updateLostFoundMatchStatus } from './utilities.service.js';
 
 const lostFoundPath = '/api/v1/utilities/lost-found';
@@ -285,6 +285,25 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
   });
 
   typed.route({
+    method: 'GET',
+    url: lostFoundPath + '/:id/contact',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Utilities'],
+      summary: 'Read private conversations on a report as its owner or as a participant',
+      params: z.object({ id: z.uuid() }),
+    },
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const report = await getPrisma().lostFoundItem.findUnique({
+        where: { id: request.params.id }, select: { id: true, reporterId: true },
+      });
+      if (!report) throw Errors.notFound('Lost & Found report');
+      return { conversations: await getReportConversations(report, request.currentUser!.id) };
+    },
+  });
+
+  typed.route({
     method: 'POST',
     url: lostFoundPath + '/:id/contact',
     preHandler: [requireAuth],
@@ -292,10 +311,11 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
       tags: ['Utilities'],
       summary: 'Send a message and your verified email privately to the item reporter',
       params: z.object({ id: z.string().uuid() }),
-      body: z.object({ message: z.string().trim().min(2).max(500) }),
+      body: z.object({ message: z.string().trim().min(2).max(500), claimantId: z.uuid().optional(), requestId: z.uuid().optional() }),
     },
     handler: async (request, reply) => {
-      const result = await contactLostFoundReporter(request.params.id, request.currentUser!, request.body.message);
+      const { message, ...options } = request.body;
+      const result = await contactLostFoundReporter(request.params.id, request.currentUser!, message, options);
       reply.code(result.alreadySent ? 200 : 201);
       return result;
     },

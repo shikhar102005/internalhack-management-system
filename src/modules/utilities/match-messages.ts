@@ -58,10 +58,46 @@ export async function getMatchMessages(matches: MatchParticipants[]) {
         : alert.userId === foundItem.reporterId ? foundItem : null;
       const sender = recipient === lostItem ? foundItem : lostItem;
       if (!recipient || payload.senderId !== sender.reporterId ||
-        (payload.matchId !== id && !(payload.matchId === undefined && payload.itemId === recipient.id))) return [];
+        (payload.matchId !== id && !(payload.matchId === undefined && (payload.itemId === recipient.id || payload.itemId === sender.id)))) return [];
       const details = messageDetails(alert);
       return details ? [details] : [];
     });
     return [id, messages] as const;
   }));
+}
+
+export async function getReportConversations(report: MatchReport, viewerId: string) {
+  const ownerId = report.reporterId;
+  const alerts = await getPrisma().notification.findMany({
+    where: {
+      module: 'UTILITIES', eventType: 'LOST_FOUND_CONTACT',
+      AND: [
+        { payload: { path: ['itemId'], equals: report.id } },
+        viewerId === ownerId
+          ? { OR: [{ userId: ownerId }, { payload: { path: ['senderId'], equals: ownerId } }] }
+          : { OR: [
+            { userId: ownerId, payload: { path: ['senderId'], equals: viewerId } },
+            { userId: viewerId, payload: { path: ['senderId'], equals: ownerId } },
+          ] },
+      ],
+    },
+    select: { id: true, userId: true, createdAt: true, body: true, payload: true },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+  const threads = new Map<string, { claimantId: string; name: string; messages: NonNullable<ReturnType<typeof messageDetails>>[] }>();
+  for (const alert of alerts) {
+    const message = messageDetails(alert);
+    if (!message || alert.userId !== ownerId || message.senderId === ownerId ||
+      (viewerId !== ownerId && viewerId !== message.senderId) || threads.has(message.senderId)) continue;
+    threads.set(message.senderId, { claimantId: message.senderId, name: message.senderName, messages: [] });
+  }
+  for (const alert of alerts) {
+    const message = messageDetails(alert);
+    if (!message) continue;
+    const incoming = alert.userId === ownerId && message.senderId !== ownerId;
+    const claimantId = incoming ? message.senderId : alert.userId;
+    if (viewerId !== ownerId && claimantId !== viewerId) continue;
+    if (incoming || message.senderId === ownerId) threads.get(claimantId)?.messages.push(message);
+  }
+  return [...threads.values()];
 }

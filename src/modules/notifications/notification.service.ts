@@ -6,7 +6,7 @@ import type {
   Prisma,
 } from '../../generated/prisma/client.js';
 import { getPrisma } from '../../lib/prisma.js';
-import { landingLogEventTypes, portalRegistrationLogPrefix } from '../../../shared/notification-events.js';
+import { landingLogEventTypes, lostFoundMessageEvent, portalRegistrationLogPrefix } from '../../../shared/notification-events.js';
 import { sortLandingNotifications } from './landing-notifications.js';
 import {
   classifyNotification,
@@ -169,6 +169,7 @@ export async function getRankedNotifications(
   const rows = await prisma.notification.findMany({
     where: {
       userId,
+      eventType: { not: lostFoundMessageEvent },
       ...(filters.surface && filters.surface !== 'ALL' ? { surface: filters.surface } : {}),
       ...(filters.module ? { module: filters.module } : {}),
       ...(filters.unreadOnly ? { isRead: false } : {}),

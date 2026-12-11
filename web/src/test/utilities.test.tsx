@@ -98,6 +98,32 @@ describe('Student Utilities', () => {
       expect.objectContaining({ method: 'POST', body: expect.stringContaining('"message":"Yes, that sounds like mine."') }));
   });
 
+  it('shows a direct claim inside Review matches even without an automatic match', async () => {
+    const found = { ...report, kind: 'FOUND', status: 'OPEN', pendingMatches: 0 };
+    const claim = {
+      id: 'claim-1', senderId: other.id, senderName: other.fullName, senderEmail: 'peer@vitstudent.ac.in',
+      message: 'There is a blue sticker inside.', createdAt: '2026-12-11T08:00:00Z',
+    };
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path, opts) => {
+      if (path === api + '/lost-found/lost-1/contact') return opts?.method === 'POST' ? json({ sent: true }, 201)
+        : json({ conversations: [{ claimantId: other.id, name: other.fullName, messages: [claim] }] });
+      if (path === api + '/lost-found/lost-1/matches') return json({ matches: [] });
+      return json({ items: [found] });
+    });
+    renderUtilities();
+    fireEvent.click(await screen.findByRole('button', { name: 'Review matches' }));
+    const messages = await screen.findByRole('list', { name: 'Private claim messages' });
+    expect(within(messages).getByText(other.fullName)).toBeInTheDocument();
+    expect(within(messages).getByText(claim.message)).toBeInTheDocument();
+    expect(within(messages).getByRole('link', { name: claim.senderEmail })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    const form = screen.getByRole('form', { name: 'Send reply' });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Message' }), { target: { value: 'I can meet you in the library.' } });
+    fireEvent.submit(form);
+    expect(fetcher).toHaveBeenCalledWith(api + '/lost-found/lost-1/contact',
+      expect.objectContaining({ method: 'POST', body: expect.stringContaining('"claimantId":"peer"') }));
+  });
+
   it('opens the contact form on another student’s Lost & Found report and sends a message', async () => {
     const openReport = {
       id: 'lost-2', kind: 'LOST', title: 'JBL Live Pro 2 TWS', description: 'Black charging case near TT',
@@ -111,13 +137,13 @@ describe('Student Utilities', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Contact reporter' }));
 
     const form = screen.getByRole('form', { name: 'Send message' });
-    expect(within(form).getByText(`Your name, VIT email, and message go privately to ${other.fullName} in Alerts & Account.`)).toBeInTheDocument();
+    expect(within(form).getByText(`Your name, VIT email, and message go privately to ${other.fullName} in Review matches.`)).toBeInTheDocument();
     fireEvent.change(within(form).getByRole('textbox', { name: 'Message' }), { target: { value: 'Found near TT block.' } });
     fireEvent.submit(form);
 
     expect(await screen.findByText('Message sent', { exact: true })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found/lost-2/contact',
-      expect.objectContaining({ method: 'POST', body: '{"message":"Found near TT block."}' }));
+      expect.objectContaining({ method: 'POST', body: expect.stringContaining('"message":"Found near TT block."') }));
   });
 
   it('copies the reporter’s phone without rendering it and provides a private claim action', async () => {

@@ -1,11 +1,25 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { apiRequest } from '../lib/api.ts';
-import { initializeDashboardPreview } from '../lib/dashboard-preview.ts';
+import { initializeDashboardPreview, isDashboardPreview } from '../lib/dashboard-preview.ts';
 
 afterEach(() => {
   window.history.replaceState(null, '', '/?preview=0');
   initializeDashboardPreview();
   window.history.replaceState(null, '', '/');
+});
+
+it('keeps the page usable when browser storage is denied', () => {
+  const denyStorage = () => { throw new DOMException('Storage denied', 'SecurityError'); };
+  const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(denyStorage);
+  const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(denyStorage);
+  try {
+    window.history.replaceState(null, '', '/?preview=1');
+    expect(initializeDashboardPreview).not.toThrow();
+    expect(isDashboardPreview()).toBe(true);
+  } finally {
+    get.mockRestore();
+    set.mockRestore();
+  }
 });
 
 it('uses preview records across routes while keeping auth requests and live mode on the existing API', async () => {

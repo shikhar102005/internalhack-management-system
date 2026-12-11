@@ -21,15 +21,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY package.json ./
-RUN npm install --omit=dev
+ENV PUPPETEER_CACHE_DIR=/opt/puppeteer
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 COPY src ./src
 COPY scripts ./scripts
 
 RUN mkdir -p /data && chown -R node:node /data
 ENV PORT=3001
 ENV WWEBJS_DATA_PATH=/data/.wwebjs_auth
-VOLUME ["/data"]
 EXPOSE 3001
 USER node
 CMD ["npm", "start"]

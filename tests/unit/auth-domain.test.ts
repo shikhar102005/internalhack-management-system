@@ -10,10 +10,22 @@ import {
 describe('VIT Email Domain Restriction Helpers', () => {
   const originalRestrict = env.RESTRICT_TO_VIT_DOMAINS;
   const originalDomains = env.ALLOWED_VIT_EMAIL_DOMAINS;
+  const originalNodeEnv = env.NODE_ENV;
 
   afterEach(() => {
     env.RESTRICT_TO_VIT_DOMAINS = originalRestrict;
     env.ALLOWED_VIT_EMAIL_DOMAINS = originalDomains;
+    env.NODE_ENV = originalNodeEnv;
+  });
+
+  it('always limits production access to the two campus domains', () => {
+    env.NODE_ENV = 'production';
+    env.RESTRICT_TO_VIT_DOMAINS = false;
+    env.ALLOWED_VIT_EMAIL_DOMAINS = 'example.com';
+    expect(getAllowedCampusDomains()).toEqual(['vitstudent.ac.in', 'vit.ac.in']);
+    expect(() => assertAllowedCampusEmail('student@vitstudent.ac.in')).not.toThrow();
+    expect(() => assertAllowedCampusEmail('faculty@vit.ac.in')).not.toThrow();
+    expect(() => assertAllowedCampusEmail('outsider@example.com')).toThrow(AppError);
   });
 
   it('validates exact VIT email domains and blocks domain spoofing', () => {

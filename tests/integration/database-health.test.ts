@@ -15,8 +15,8 @@ describe('Database readiness', () => {
 
   afterAll(async () => app.close());
 
-  it('reports both modules ready after the database query succeeds', async () => {
-    const modules = { academics: true, utilities: true };
+  it('reports the checked modules ready after the database query succeeds', async () => {
+    const modules = { academics: true, utilities: true, vtop: true, hostel: true };
     queryRaw.mockResolvedValueOnce([modules]);
     const reply = await app.inject('/health/db');
     expect(reply.statusCode).toBe(200);
@@ -25,7 +25,7 @@ describe('Database readiness', () => {
   });
 
   it('recognizes a reachable database without the full schema', async () => {
-    const modules = { academics: true, utilities: false };
+    const modules = { academics: true, utilities: true, vtop: false, hostel: false };
     queryRaw.mockResolvedValueOnce([modules]);
     const reply = await app.inject('/health/db');
     expect(reply.statusCode).toBe(503);

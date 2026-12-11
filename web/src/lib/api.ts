@@ -8,6 +8,23 @@ export const VIT_ALLOWED_DOMAINS = ['vitstudent.ac.in', 'vit.ac.in'] as const;
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 
+export function updateTimetableReauthIntent(enabled: boolean): void {
+  try {
+    if (enabled) sessionStorage.setItem(TIMETABLE_REAUTH_KEY, '1');
+    else sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
+  } catch {
+    // Storage denial should not prevent sign-in.
+  }
+}
+
+export function hasTimetableReauthIntent(): boolean {
+  try {
+    return sessionStorage.getItem(TIMETABLE_REAUTH_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function resolveApiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
   if (!API_BASE_URL) return path;

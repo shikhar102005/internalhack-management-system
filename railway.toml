@@ -1,0 +1,8 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+preDeployCommand = ["npm run prisma:migrate:deploy"]
+healthcheckPath = "/health/db"
+healthcheckTimeout = 120

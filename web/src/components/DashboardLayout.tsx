@@ -1,9 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
+import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, NavLink, Navigate, useLocation } from 'react-router-dom';
 import { BedDouble, Bell, BookOpen, CalendarDays, Car, Clock, Compass, LayoutGrid, LogOut, MapPin, Menu, PackageSearch, PanelLeftClose, UserCheck, UtensilsCrossed, WashingMachine } from 'lucide-react';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
 import { getStoredSession, hasValidVitSession, saveStoredSession } from '../lib/api.ts';
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
+import { RouteLoading } from './RouteLoading.tsx';
 import { FluidGrid } from './landing/FluidGrid.tsx';
 import { HostelDeliveryNotifier } from './HostelDeliveryNotifier.tsx';
 import { PageLogButton } from './PageLog.tsx';
@@ -161,12 +162,14 @@ export function DashboardLayout({ children, fullBleed = false, logHistory }: Das
             </div>
             <div className="dash-topbar-action">
               {preview && <span className="dash-preview-label">Preview data</span>}
-              <PageLogButton history={logHistory} />
+              <Suspense fallback={<PageLogButton />}><PageLogButton history={logHistory} /></Suspense>
             </div>
           </header>
         )}
         <main ref={main} id={mainId} className={fullBleed ? 'dash-map-main' : 'dash-content'} tabIndex={-1}>
-          {typeof children === 'function' ? children(open ? null : menuToggle) : children}
+          <Suspense fallback={<RouteLoading />}>
+            {typeof children === 'function' ? children(open ? null : menuToggle) : children}
+          </Suspense>
         </main>
       </div>
       <VtopSyncToast />

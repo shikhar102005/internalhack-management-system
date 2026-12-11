@@ -389,7 +389,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     });
 
     render(<MemoryRouter initialEntries={['/dashboard/ns-autofill']}><AppRoutes /></MemoryRouter>);
-    expect(screen.getByRole('option', { name: 'Class Room', selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Class Room', selected: true })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'MH-Dance Room' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Water Treatment Block' })).toBeInTheDocument();
     fireEvent.change(await screen.findByLabelText(/notice image/i), {

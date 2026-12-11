@@ -38,7 +38,7 @@ describe('Events & communities page', () => {
       id: 'test-event', title, registrationUrl: 'https://untrusted.test/', studentName: 'Synthetic student name',
     });
     const feed = (title: string, hour: string) => ({ events: { state: 'ready', snapshot: {
-      source: 'VTOP', version: 1, capturedAt: `2026-12-09T${hour}:00:00Z`, events: [entry(title)],
+      source: 'VTOP', version: 1, capturedAt: `2026-12-09T${hour}:00:00Z`, events: [{ id: 'incomplete' }, entry(title)],
     } } });
     let response: object = { events: { state: 'not-connected', snapshot: null } };
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>

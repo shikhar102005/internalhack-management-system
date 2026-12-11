@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/client.js';
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import { getPrisma } from '../../lib/prisma.js';
 import {
   createNotificationChannel,
@@ -103,10 +104,15 @@ export async function processPendingOutbox(
       );
     }
     return records.length;
-  });
+  }, { timeout: 30_000 });
 }
 
 export function registerHostelOutboxWorker(app: FastifyInstance): void {
+  if (!env.WHATSAPP_SENDER_URL || !env.WHATSAPP_SENDER_SECRET) {
+    app.log.info('Hostel outbox worker skipped: WHATSAPP_SENDER_URL/SECRET not configured.');
+    return;
+  }
+
   let stopping = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let wakeWait: (() => void) | undefined;

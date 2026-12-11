@@ -1,21 +1,25 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
-import { BedDouble, Bell, BookOpen, CalendarDays, Car, Compass, LayoutGrid, LogOut, MapPin, Menu, PackageSearch, PanelLeftClose, UserCheck, UtensilsCrossed, WashingMachine } from 'lucide-react';
+import { Link, NavLink, Navigate, useLocation } from 'react-router-dom';
+import { BedDouble, Bell, BookOpen, CalendarDays, Car, Clock, Compass, LayoutGrid, LogOut, MapPin, Menu, PackageSearch, PanelLeftClose, UserCheck, UtensilsCrossed, WashingMachine } from 'lucide-react';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
-import { getStoredSession, saveStoredSession } from '../lib/api.ts';
+import { getStoredSession, hasValidVitSession, saveStoredSession } from '../lib/api.ts';
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
 import { FluidGrid } from './landing/FluidGrid.tsx';
+import { HostelDeliveryNotifier } from './HostelDeliveryNotifier.tsx';
+import { PageLogButton } from './PageLog.tsx';
+import { VtopSyncToast } from './VtopSyncToast.tsx';
 import './dashboard.css';
 
 const navIcons = {
   navigation: Compass, overview: LayoutGrid, dining: UtensilsCrossed, academics: BookOpen,
   utilities: PackageSearch, transport: Car, events: CalendarDays, services: WashingMachine,
-  hostel: BedDouble, notifications: Bell,
+  hostel: BedDouble, 'ns-autofill': Clock, notifications: Bell,
 };
 
 interface DashboardLayoutProps {
   children: ReactNode | ((menuToggle: ReactNode) => ReactNode);
   fullBleed?: boolean;
+  logHistory?: ReactNode;
 }
 
 const drawerQuery = '(max-width: 1023px)';
@@ -30,7 +34,7 @@ function isDrawerViewport() {
   return window.matchMedia?.(drawerQuery).matches ?? false;
 }
 
-export function DashboardLayout({ children, fullBleed = false }: DashboardLayoutProps) {
+export function DashboardLayout({ children, fullBleed = false, logHistory }: DashboardLayoutProps) {
   const [drawer, setDrawer] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [session, setSession] = useState(getStoredSession);
@@ -46,6 +50,10 @@ export function DashboardLayout({ children, fullBleed = false }: DashboardLayout
   const title = fullBleed ? 'Navigation' : DASHBOARD_NAV_ITEMS.find((item) => item.to === location.pathname)?.label ?? 'Dashboard';
   const mainId = fullBleed ? 'vit-map-frame' : 'dashboard-main';
   const preview = isDashboardPreview(location.search);
+  const authenticated = hasValidVitSession(session);
+  const authQuery = `${location.hash}${location.search}${typeof window !== 'undefined' ? window.location.hash + window.location.search : ''}`;
+  const oauthCallback = location.pathname === '/dashboard/notifications' &&
+    /(?:^|[?#&])(?:access_token|error|error_description)=/.test(authQuery);
 
   useEffect(() => {
     const sync = () => setSession(getStoredSession());
@@ -96,8 +104,13 @@ export function DashboardLayout({ children, fullBleed = false }: DashboardLayout
       aria-controls={menuId} aria-expanded={open} onClick={() => toggleMenu(true, 'close')}><Menu aria-hidden="true" /></button>
   );
 
+  if (!authenticated && !oauthCallback) {
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
+
   return (
     <div className={`dashboard-shell${fullBleed ? ' dashboard-map' : ''}${open ? ' dash-menu-open' : ''}`}>
+      <HostelDeliveryNotifier />
       {!fullBleed && <FluidGrid />}
       <a href={'#' + mainId} className="dash-skip" inert={modalOpen}>Skip to {fullBleed ? 'campus map' : 'main content'}</a>
       <button className="dash-scrim" type="button" aria-label="Dismiss dashboard menu" tabIndex={-1} inert={!modalOpen}
@@ -146,17 +159,17 @@ export function DashboardLayout({ children, fullBleed = false }: DashboardLayout
               <span aria-hidden="true" className="dash-divider">/</span>
               <span className="dash-current">{title}</span>
             </div>
-            {preview && (
-              <div className="dash-topbar-action">
-                <span className="dash-preview-label">Preview data</span>
-              </div>
-            )}
+            <div className="dash-topbar-action">
+              {preview && <span className="dash-preview-label">Preview data</span>}
+              <PageLogButton history={logHistory} />
+            </div>
           </header>
         )}
         <main ref={main} id={mainId} className={fullBleed ? 'dash-map-main' : 'dash-content'} tabIndex={-1}>
           {typeof children === 'function' ? children(open ? null : menuToggle) : children}
         </main>
       </div>
+      <VtopSyncToast />
     </div>
   );
 }

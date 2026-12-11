@@ -5,7 +5,8 @@ import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createOptionalAuth, createRequireAuth } from '../../plugins/auth.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
-import { isStoredNote, noteFileUrl, redirectToStoredNote, verifyNoteUpload } from './notes-storage.js';
+import { readVtopConnection } from '../integration/vtop-student-sync.js';
+import { isStoredNote, noteFileUrl, redirectToStoredNote, removeStoredNote, verifyNoteUpload } from './notes-storage.js';
 import { registerTimetableRoutes } from './timetable.routes.js';
 
 /**
@@ -81,7 +82,7 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
           uploader: { select: { id: true, fullName: true } },
           votes: userId ? { where: { userId }, select: { userId: true }, take: 1 } : false,
         },
-        orderBy: [{ upvoteCount: 'desc' }, { createdAt: 'desc' }],
+        orderBy: [{ createdAt: 'desc' }, { upvoteCount: 'desc' }],
       });
       return {
         notes: notes.map(({ votes, ...note }) => ({
@@ -107,7 +108,7 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
         fileUrl: z.url({ protocol: /^https?$/ }).optional(),
         filePath: z.string().max(500).optional(),
       }).refine((body) => Boolean(body.fileUrl) !== Boolean(body.filePath), {
-        message: 'Provide either a notes PDF or a link.',
+        message: 'Provide either a notes file or a link.',
       }),
     },
     handler: async (request, reply) => {
@@ -133,29 +134,58 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
           moduleTag: request.body.moduleTag,
           fileUrl,
         },
-        include: { course: true },
+        include: {
+          course: true,
+          uploader: { select: { id: true, fullName: true } },
+        },
       });
 
-      // Notify enrolled students of new notes in their course (Tier 1 requirement)
+      // Flash new shared notes to all VITSY students (prioritizing enrolled courses cleanly).
       try {
-        const enrolledSlots = await prisma.timetableSlot.findMany({
-          where: { courseId: course.id, userId: { not: user.id } },
-          select: { userId: true },
-          distinct: ['userId'],
-        });
-        const alerts = await Promise.allSettled(enrolledSlots.map((slot) => dispatchNotification({
-          userId: slot.userId,
-          module: 'ACADEMICS',
-          eventType: 'NOTE_UPLOADED',
-          title: `New ${course.code} notes (${note.facultyName})`,
-          body: `${user.fullName} shared "${note.title}".`,
-          contextIds: { courseId: course.id },
-          payload: { noteId: note.id, courseCode: course.code },
-        })));
-        const failures = alerts.filter((result) => result.status === 'rejected').length;
+        const [enrolledSlots, recipients] = await Promise.all([
+          prisma.timetableSlot.findMany({
+            where: { courseId: course.id, userId: { not: user.id } },
+            select: { userId: true },
+            distinct: ['userId'],
+          }),
+          prisma.userProfile.findMany({
+            where: { id: { not: user.id } },
+            select: { id: true, vtopCookiesEncrypted: true },
+          }),
+        ]);
+        const enrolledSet = new Set(enrolledSlots.map((slot) => slot.userId));
+        let failures = 0;
+        for (let i = 0; i < recipients.length; i += 10) {
+          const batch = recipients.slice(i, i + 10);
+          const alerts = await Promise.allSettled(
+            batch.map((recipient) => {
+              const vtopSlots = readVtopConnection(recipient.vtopCookiesEncrypted)?.feeds?.timetable?.snapshot?.slots ?? [];
+              const inVtopTimetable = vtopSlots.some(
+                (slot) => slot.courseCode?.trim().toUpperCase() === course.code
+              );
+              const enrolled = enrolledSet.has(recipient.id) || inVtopTimetable;
+              return dispatchNotification({
+                userId: recipient.id,
+                module: 'ACADEMICS',
+                eventType: 'NOTE_UPLOADED',
+                title: `New ${course.code} notes (${note.facultyName})`,
+                body: `${user.fullName} shared "${note.title}".`,
+                contextIds: { courseId: course.id },
+                requirementHint: {
+                  matchesRequirement: true,
+                  requirementReason: enrolled
+                    ? 'Matches a course in your active VTOP timetable'
+                    : 'Shared notes broadcast to VIT students',
+                },
+                payload: { noteId: note.id, courseCode: course.code },
+              });
+            })
+          );
+          failures += alerts.filter((result) => result.status === 'rejected').length;
+        }
         if (failures) request.log.warn({ noteId: note.id, failures }, 'Some note alerts could not be sent');
       } catch (error) {
-        request.log.error({ err: error, noteId: note.id }, 'Could not find recipients for note alerts');
+        request.log.error({ err: error, noteId: note.id }, 'Could not broadcast note upload alerts');
       }
 
       reply.code(201);
@@ -168,7 +198,7 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
     url: '/api/v1/academics/notes/:id/file',
     schema: {
       tags: ['Academics'],
-      summary: 'Open a shared notes PDF',
+      summary: 'Open a shared notes file',
       security: [],
       params: z.object({ id: z.string().uuid() }),
     },
@@ -177,9 +207,34 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
         where: { id: request.params.id },
         select: { fileUrl: true },
       });
-      if (!note || !isStoredNote(note.fileUrl)) throw Errors.notFound('Shared PDF');
+      if (!note || !isStoredNote(note.fileUrl)) throw Errors.notFound('Shared note file');
       reply.header('Cache-Control', 'no-store');
       return reply.redirect(await redirectToStoredNote(note.fileUrl));
+    },
+  });
+
+  typed.route({
+    method: 'DELETE',
+    url: '/api/v1/academics/notes/:id',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Academics'],
+      summary: 'Delete a shared note uploaded by the current student',
+      params: z.object({ id: z.string().uuid() }),
+    },
+    handler: async (request) => {
+      const prisma = getPrisma();
+      const existing = await prisma.sharedNote.findUnique({
+        where: { id: request.params.id },
+        select: { id: true, uploaderId: true, fileUrl: true },
+      });
+      if (!existing) throw Errors.notFound('Shared note');
+      if (existing.uploaderId !== request.currentUser!.id) {
+        throw Errors.forbidden('Only the student who posted this note can delete it.');
+      }
+      await prisma.sharedNote.delete({ where: { id: existing.id } });
+      await removeStoredNote(existing.fileUrl);
+      return { deleted: true, id: existing.id };
     },
   });
 
@@ -263,6 +318,7 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
       summary: 'Create a course study group',
       body: z.object({
         courseCode: z.string().trim().min(3).max(30),
+        courseTitle: z.string().trim().min(2).max(160).optional(),
         name: z.string().trim().min(3).max(120),
         description: z.string().trim().min(5).max(500),
         dayOfWeek: z.number().int().min(1).max(6).optional(),
@@ -281,8 +337,11 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
     handler: async (request, reply) => {
       const prisma = getPrisma();
       const code = request.body.courseCode.trim().toUpperCase();
-      const course = await prisma.course.findUnique({ where: { code } });
-      if (!course) throw Errors.notFound(`Course ${code}`);
+      const course = await prisma.course.upsert({
+        where: { code },
+        update: {},
+        create: { code, title: request.body.courseTitle ?? code, credits: 3 },
+      });
 
       const group = await prisma.$transaction(async (tx) => {
         const created = await tx.studyGroup.create({

@@ -5,11 +5,16 @@ const ALGORITHM = 'aes-256-gcm';
 const SALT = 'vitsy-vtop-aes-256-gcm-v1';
 
 function deriveKey(secretOverride?: string): Buffer {
-  const rawSecret =
+  const configured =
     secretOverride ??
     env.VTOP_CREDENTIALS_SECRET ??
-    (env.SUPABASE_JWT_SECRET.length >= 8 ? env.SUPABASE_JWT_SECRET : 'vitsy-local-dev-vtop-key');
-  return scryptSync(rawSecret, SALT, 32);
+    (env.SUPABASE_JWT_SECRET.length >= 8 ? env.SUPABASE_JWT_SECRET : undefined);
+
+  if (!configured && env.NODE_ENV === 'production') {
+    throw new Error('VTOP_CREDENTIALS_SECRET or SUPABASE_JWT_SECRET must be configured in production.');
+  }
+
+  return scryptSync(configured ?? 'vitsy-local-dev-vtop-key', SALT, 32);
 }
 
 /**

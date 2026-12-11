@@ -1,19 +1,42 @@
-import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BedDouble, Bell, BookOpen, Bus, Clock, Compass, LayoutDashboard, Package, Upload,
-  Utensils, WashingMachine, type LucideIcon,
+  ArrowRight, BedDouble, Bell, BookOpen, Bus, CalendarDays, Clock, Compass,
+  LayoutDashboard, Package, PackageSearch, Utensils, WashingMachine, type LucideIcon,
 } from 'lucide-react';
+import { apiRequest, getStoredSession, type HostelRequestRecord } from '../lib/api.ts';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
 import './late-hour.css';
 
 const icons: Record<string, LucideIcon> = {
   navigation: Compass, overview: LayoutDashboard, dining: Utensils, academics: BookOpen,
-  utilities: Package, transport: Bus, services: WashingMachine, hostel: BedDouble,
-  notifications: Bell,
+  utilities: Package, transport: Bus, events: CalendarDays, services: WashingMachine,
+  hostel: BedDouble, 'ns-autofill': Clock, notifications: Bell,
 };
-const fields = ['Faculty', 'Venue Type', 'Work Related to', 'Brief Detail'];
-const schedule = ['From Date', 'To Date', 'From Time', 'To Time'];
+
+interface RecentUpdateItem {
+  id: string;
+  title: string;
+  detail: string;
+  to: string;
+  kind: 'lost-found' | 'laundry' | 'hostel';
+}
+
+interface LostFoundMineResponse {
+  items?: Array<{
+    id: string;
+    kind: 'LOST' | 'FOUND';
+    status: string;
+    title: string;
+    _count?: { lostMatches?: number; foundMatches?: number };
+  }>;
+}
+
+interface ChotaDhobiUpdateResponse {
+  connected?: boolean;
+  inProgressWashes?: Array<{ orderNo?: string; status?: string; clothesCount?: string }>;
+  createdWashes?: Array<{ orderNo?: string; status?: string; clothesCount?: string }>;
+}
 
 interface ChainNode {
   left: string;
@@ -48,7 +71,7 @@ const S_CURVE_NODES: ChainNode[] = (() => {
     nodes.push({ left: `${x.toFixed(2)}%`, top: `${y.toFixed(2)}cqw`, angle: deg + 90 });
   }
 
-  // 3. Vertical corridor between yellow menu and blue form
+  // 3. Vertical corridor between yellow menu and blue updates panel
   for (let i = 1; i <= vertCount; i++) {
     const y = corner1Cy + i * step;
     nodes.push({ left: `${vertX.toFixed(2)}%`, top: `${y.toFixed(2)}cqw`, angle: 90 });
@@ -62,7 +85,7 @@ const S_CURVE_NODES: ChainNode[] = (() => {
     nodes.push({ left: `${x.toFixed(2)}%`, top: `${y.toFixed(2)}cqw`, angle: deg - 90 });
   }
 
-  // 5. Bottom horizontal run (below blue form, uniform 4.62cqw spacing)
+  // 5. Bottom horizontal run (below blue updates panel, uniform 4.62cqw spacing)
   for (let i = 1; i <= 7; i++) {
     const x = corner2Cx + i * step;
     nodes.push({ left: `${x.toFixed(2)}%`, top: `${botY.toFixed(2)}cqw`, angle: 0 });
@@ -117,15 +140,36 @@ function ConnectedDominoChain({ forceTrigger = false }: { forceTrigger?: boolean
   useEffect(() => {
     const el = run.current;
     if (!el) return;
+    let triggered = false;
+    const triggerOnce = () => {
+      if (triggered) return;
+      triggered = true;
+      topple(0);
+    };
     const checkScroll = () => {
-      const { top } = el.getBoundingClientRect();
-      if (top < window.innerHeight * 0.72) {
-        topple(0);
+      const { top, bottom } = el.getBoundingClientRect();
+      if (top < window.innerHeight * 0.85 && bottom > 0) {
+        triggerOnce();
       }
     };
     checkScroll();
-    window.addEventListener('scroll', checkScroll, { passive: true });
-    return () => window.removeEventListener('scroll', checkScroll);
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              if (entries.some((entry) => entry.isIntersecting)) {
+                triggerOnce();
+              }
+            },
+            { threshold: 0.12 },
+          )
+        : null;
+    observer?.observe(el);
+    window.addEventListener('scroll', checkScroll, { passive: true, capture: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', checkScroll, true);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -184,9 +228,12 @@ export function LateHourSection({
   review?: boolean;
   chainFromGreen?: boolean;
 }) {
-  const [filename, setFilename] = useState('');
-  const [error, setError] = useState('');
   const [reviewPanel, setReviewPanel] = useState<'modules' | 'request'>('modules');
+  const [token, setToken] = useState(() => getStoredSession()?.accessToken);
+  const [updatesState, setUpdatesState] = useState<{
+    token: string;
+    items: RecentUpdateItem[];
+  }>();
   const section = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -194,15 +241,105 @@ export function LateHourSection({
     else if (window.location.hash === '#late-hour-request') section.current?.scrollIntoView();
   }, [review]);
 
-  function selectFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const valid = /^(image\/png|image\/jpeg)$/.test(file.type) ||
-      (!file.type && /\.(png|jpe?g)$/i.test(file.name));
-    setError(valid ? '' : 'Choose a PNG or JPG image.');
-    setFilename(valid ? file.name : '');
-    if (!valid) event.target.value = '';
-  }
+  useEffect(() => {
+    const syncAuth = () => setToken(getStoredSession()?.accessToken);
+    window.addEventListener('vit-auth-changed', syncAuth);
+    window.addEventListener('storage', syncAuth);
+    return () => {
+      window.removeEventListener('vit-auth-changed', syncAuth);
+      window.removeEventListener('storage', syncAuth);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    const controller = new AbortController();
+
+    async function fetchUpdates() {
+      const collected: RecentUpdateItem[] = [];
+      const [lostResult, dhobiResult, hostelResult] = await Promise.allSettled([
+        apiRequest<LostFoundMineResponse>('/api/v1/utilities/lost-found?mine=true', {
+          token,
+          signal: controller.signal,
+        }),
+        apiRequest<ChotaDhobiUpdateResponse>('/api/v1/services/chota-dhobi', {
+          token,
+          signal: controller.signal,
+        }),
+        apiRequest<{ requests?: HostelRequestRecord[] }>('/api/v1/hostel/requests', {
+          token,
+          signal: controller.signal,
+        }),
+      ]);
+
+      if (lostResult.status === 'fulfilled') {
+        for (const item of lostResult.value.items ?? []) {
+          const matchCount = item._count?.lostMatches ?? 0;
+          if (item.kind === 'LOST' && (item.status === 'MATCHED' || matchCount > 0)) {
+            collected.push({
+              id: `lf-${item.id}`,
+              kind: 'lost-found',
+              title: `Someone may have found "${item.title}"`,
+              detail: matchCount > 0 ? `${matchCount} pending match — check Lost & Found` : 'Match reported',
+              to: '/dashboard/utilities',
+            });
+          }
+        }
+      }
+
+      if (dhobiResult.status === 'fulfilled' && dhobiResult.value.connected) {
+        const washes = [
+          ...(dhobiResult.value.inProgressWashes ?? []),
+          ...(dhobiResult.value.createdWashes ?? []),
+        ];
+        for (const wash of washes) {
+          const status = wash.status?.trim() || 'Active';
+          const readyToCollect = /ready|collect|done|completed|dispatch/i.test(status);
+          collected.push({
+            id: `wash-${wash.orderNo ?? status}`,
+            kind: 'laundry',
+            title: readyToCollect
+              ? `Laundry #${wash.orderNo ?? 'order'} is ready to collect`
+              : `Laundry #${wash.orderNo ?? 'order'} is ${status}`,
+            detail: wash.clothesCount ? `${wash.clothesCount} clothes · ${status}` : status,
+            to: '/dashboard/services',
+          });
+        }
+      }
+
+      if (hostelResult.status === 'fulfilled') {
+        for (const req of (hostelResult.value.requests ?? []).slice(0, 2)) {
+          const status = req.deliveryStatus.toLowerCase();
+          if (status !== 'failed') {
+            collected.push({
+              id: `hostel-${req.id}`,
+              kind: 'hostel',
+              title: `Hostel ${req.type === 'CLEANING' ? 'cleaning' : 'maintenance'} (${status})`,
+              detail: req.description || req.room || 'View hostel ticket',
+              to: '/dashboard/hostel',
+            });
+          }
+        }
+      }
+
+      if (active) {
+        setUpdatesState({ token: token!, items: collected });
+      }
+    }
+
+    void fetchUpdates();
+    const timer = window.setInterval(() => void fetchUpdates(), 60_000);
+    window.addEventListener('focus', fetchUpdates);
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', fetchUpdates);
+    };
+  }, [token]);
+
+  const updates = token && updatesState?.token === token ? updatesState.items : [];
 
   return (
     <section className="late-hour" id="late-hour-request" ref={section} tabIndex={-1}
@@ -211,37 +348,53 @@ export function LateHourSection({
         <Link to="/">Home</Link>
         <nav aria-label="Dashboard preview panels">
           <button type="button" aria-pressed={reviewPanel === 'modules'} onClick={() => setReviewPanel('modules')}>Modules</button>
-          <button type="button" aria-pressed={reviewPanel === 'request'} onClick={() => setReviewPanel('request')}>Late Hour Request</button>
+          <button type="button" aria-pressed={reviewPanel === 'request'} onClick={() => setReviewPanel('request')}>Recent Updates</button>
         </nav>
       </header>}
       <div className={`late-stage${review ? ` late-review-${reviewPanel}` : ''}`}>
         <nav className="late-menu" aria-label="Dashboard sections">
           <div className="late-menu-links">
-            {DASHBOARD_NAV_ITEMS.map(item => {
-              if (item.id === 'events' && !review) return (
-                <a key="late-hour" href="#late-hour-request" aria-current="page"><Clock aria-hidden="true" />Late Hour Request</a>
-              );
+            {DASHBOARD_NAV_ITEMS.map((item) => {
               const Icon = icons[item.id];
-              return <Link key={item.id} to={item.to}>{Icon && <Icon aria-hidden="true" />}
-                {item.id === 'services' ? 'Laundry and Directory' : item.label}
-              </Link>;
+              return (
+                <Link key={item.id} to={item.to}>
+                  {Icon && <Icon aria-hidden="true" />}
+                  {item.id === 'services' ? 'Laundry and Directory' : item.label}
+                </Link>
+              );
             })}
           </div>
         </nav>
         <ConnectedDominoChain forceTrigger={chainFromGreen} />
         <div className="late-request">
-          <h2 id="late-hour-heading">Late Hour Request</h2>
-          <label className="late-upload">
-            <Upload aria-hidden="true" /><span>{filename || 'Upload image (png/jpg)'}</span>
-            <input type="file" accept="image/png,image/jpeg" aria-label="Upload image (png/jpg)" onChange={selectFile} />
-          </label>
-          {error && <p className="file-error" role="alert">{error}</p>}
-          <div className="late-details" role="group" aria-label="Late hour request details">
-            {fields.map(label => <input key={label} aria-label={label} placeholder={label} />)}
-            <div className="late-schedule">
-              {schedule.map(label => <input key={label} aria-label={label} placeholder={label} />)}
-            </div>
-            <button disabled title="Submission will be available when the campus request service is connected.">APPLY</button>
+          <h2 id="late-hour-heading">Recent Updates</h2>
+          <div className="late-details recent-updates-box" role="region" aria-label="Recent updates">
+            {updates.length === 0 ? (
+              <p className="recent-updates-empty">Nothing new is happening in your life</p>
+            ) : (
+              <ul className="recent-updates-list">
+                {updates.map((update) => {
+                  const UpdateIcon =
+                    update.kind === 'lost-found'
+                      ? PackageSearch
+                      : update.kind === 'laundry'
+                        ? WashingMachine
+                        : BedDouble;
+                  return (
+                    <li key={update.id}>
+                      <Link to={update.to} className="recent-update-item">
+                        <UpdateIcon aria-hidden="true" />
+                        <span className="recent-update-copy">
+                          <strong>{update.title}</strong>
+                          <small>{update.detail}</small>
+                        </span>
+                        <ArrowRight className="recent-update-arrow" aria-hidden="true" />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
       </div>

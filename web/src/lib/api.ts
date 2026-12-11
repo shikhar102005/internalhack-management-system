@@ -1,6 +1,17 @@
 import { dashboardPreviewResponse } from './dashboard-preview.ts';
 
 const AUTH_STORAGE_KEY = 'vit_campus_session';
+export const TIMETABLE_REAUTH_KEY = 'vitsy-return-to-timetable';
+export const vtopFeedsEndpoint = '/api/v1/integration/vtop/feeds';
+export const VIT_ALLOWED_DOMAINS = ['vitstudent.ac.in', 'vit.ac.in'] as const;
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  if (!API_BASE_URL) return path;
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
 
 export interface StoredSession {
   accessToken: string;
@@ -14,13 +25,45 @@ export interface StoredSession {
     branch?: string | null;
     semester?: number | null;
     hostelBlock?: string | null;
+    roomNumber?: string | null;
+    phone?: string | null;
   };
+}
+
+export function hasValidVitSession(session: StoredSession | null): session is StoredSession {
+  return Boolean(
+    session?.accessToken?.trim() &&
+    session.user?.id &&
+    isAllowedCampusEmail(session.user.vitEmail ?? '', VIT_ALLOWED_DOMAINS)
+  );
+}
+
+function clearCachedClientState(): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
+    sessionStorage.removeItem('vitsy-dashboard-preview');
+    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith('vitsy-private-timetable:')) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 export function getStoredSession(): StoredSession | null {
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as StoredSession) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSession;
+    if (!hasValidVitSession(parsed)) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -28,8 +71,9 @@ export function getStoredSession(): StoredSession | null {
 
 export function saveStoredSession(session: StoredSession | null): void {
   try {
-    if (!session) {
+    if (!hasValidVitSession(session)) {
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      clearCachedClientState();
     } else {
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
     }
@@ -49,26 +93,94 @@ export function isAllowedCampusEmail(email: string, allowedDomains: readonly str
   return allowedDomains.map((d) => d.trim().toLowerCase().replace(/^@+/, '')).includes(parts[1]);
 }
 
+export class ApiRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+    this.name = 'ApiRequestError';
+  }
+}
+
+const pendingRefreshes = new Map<string, Promise<StoredSession | null>>();
+
+async function refreshSession(previous: StoredSession): Promise<StoredSession | null> {
+  const session = getStoredSession();
+  if (session?.user.id !== previous.user.id) return null;
+  if (session.accessToken !== previous.accessToken) return session;
+  if (!session.refreshToken) return null;
+  try {
+    const res = await fetch(resolveApiUrl('/api/v1/auth/refresh'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: session.refreshToken }),
+      redirect: 'error',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      accessToken?: string;
+      refreshToken?: string;
+    };
+    if (!data.accessToken) return null;
+    const latest = getStoredSession();
+    if (latest?.user.id !== previous.user.id) return null;
+    if (latest.accessToken !== session.accessToken || latest.refreshToken !== session.refreshToken) return latest;
+    const updated: StoredSession = {
+      ...latest,
+      accessToken: data.accessToken,
+      refreshToken: data.refreshToken ?? session.refreshToken,
+    };
+    saveStoredSession(updated);
+    return updated;
+  } catch {
+    return null;
+  }
+}
+
+function tryRefreshSession(session: StoredSession) {
+  const pending = pendingRefreshes.get(session.user.id);
+  if (pending) return pending;
+  const refresh = () => refreshSession(session);
+  const task = Promise.resolve(navigator.locks ? navigator.locks.request('vitsy-auth-refresh', refresh) : refresh())
+    .finally(() => pendingRefreshes.delete(session.user.id));
+  pendingRefreshes.set(session.user.id, task);
+  return task;
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { token?: string } = {}
+  options: RequestInit & { token?: string; renewSession?: boolean } = {}
 ): Promise<T> {
   const preview = dashboardPreviewResponse(path, options);
   if (preview) return preview as T;
+  const { token: suppliedToken, renewSession, ...request } = options;
   const session = getStoredSession();
-  const token = options.token ?? session?.accessToken;
-  const headers = new Headers(options.headers);
-  if (!headers.has('Content-Type') && options.body) {
+  const token = suppliedToken ?? session?.accessToken;
+  const headers = new Headers(request.headers);
+  const customAuthorization = headers.has('Authorization');
+  if (!headers.has('Content-Type') && request.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token && !headers.has('Authorization')) {
+  if (token && !customAuthorization) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(path, {
-    ...options,
+  const targetUrl = resolveApiUrl(path);
+  let res = await fetch(targetUrl, {
+    ...request,
+    ...(token ? { cache: request.cache ?? 'no-store' } : {}),
     headers,
   });
+
+  if (res.status === 401 && session && session.accessToken === token && !customAuthorization &&
+    (!suppliedToken || renewSession) && path !== '/api/v1/auth/refresh') {
+    request.signal?.throwIfAborted();
+    const refreshed = await tryRefreshSession(session);
+    if (refreshed) {
+      request.signal?.throwIfAborted();
+      const retryHeaders = new Headers(headers);
+      retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`);
+      res = await fetch(targetUrl, { ...request, cache: request.cache ?? 'no-store', headers: retryHeaders });
+    }
+  }
 
   const text = await res.text();
   let parsed: Record<string, unknown> = {};
@@ -77,7 +189,7 @@ export async function apiRequest<T>(
       parsed = JSON.parse(text) as Record<string, unknown>;
     } catch {
       if (!res.ok) {
-        throw new Error(`Request failed (${res.status})`);
+        throw new ApiRequestError(res.status, `Request failed (${res.status})`);
       }
       throw new Error('Server returned an unexpected non-JSON response.');
     }
@@ -85,10 +197,53 @@ export async function apiRequest<T>(
 
   if (!res.ok) {
     const errObj = parsed.error as { message?: string } | undefined;
-    throw new Error(errObj?.message ?? `Request failed (${res.status})`);
+    const message = errObj?.message ?? `Request failed (${res.status})`;
+    if (res.status === 401 && token && !suppliedToken && !customAuthorization && !path.includes('/integration/vtop') && !path.startsWith('/__vitsy/')) {
+      saveStoredSession(null);
+    }
+    throw new ApiRequestError(res.status, message);
   }
 
   return parsed as T;
+}
+
+const photoExtensions: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const UTILITY_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+
+export async function uploadHostelMaintenancePhoto(file: File): Promise<string> {
+  return uploadUtilityPhoto(file, 'hostel');
+}
+
+export async function uploadUtilityPhoto(file: File, folder: 'hostel' | 'lost-found'): Promise<string> {
+  const extension = Object.hasOwn(photoExtensions, file.type) ? photoExtensions[file.type] : undefined;
+  if (!extension) {
+    throw new Error('Photo must be a JPEG, PNG, or WebP image.');
+  }
+  if (file.size < 1 || file.size > UTILITY_PHOTO_MAX_BYTES) {
+    throw new Error('Photo must be no larger than 5 MB.');
+  }
+
+  const signed = await apiRequest<{ path: string; signedUrl: string }>(
+    '/api/v1/utilities/storage/signed-upload',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        folder,
+        fileName: folder === 'lost-found' ? `photo.${extension}` : file.name,
+      }),
+    }
+  );
+
+  const uploadRes = await fetch(signed.signedUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': file.type },
+    body: file,
+  });
+  if (!uploadRes.ok) {
+    throw new Error(`Photo upload failed (${uploadRes.status}).`);
+  }
+
+  return signed.path;
 }
 
 export interface NavigationConfigResponse {
@@ -186,6 +341,54 @@ export interface MessCreditListingRecord {
   _count: { inquiries: number };
 }
 
+export interface MessCreditBalanceRecord {
+  id?: string;
+  messId: string;
+  messCode?: string;
+  messName?: string;
+  block?: string;
+  type?: string;
+  remainingCredits: number;
+  mess?: { id: string; code?: string; name: string; block: string; type: string };
+}
+
+export interface MessCreditTransactionRecord {
+  id: string;
+  listingId: string;
+  creditsCount: number;
+  amountInr: number;
+  status: 'PENDING' | 'COMPLETED' | 'CANCELLED';
+  mess: { id: string; name: string; block: string };
+  seller: { id: string; fullName: string; phone?: string | null };
+  buyer: { id: string; fullName: string };
+}
+
+export interface MonthlyCreditSummary {
+  totalCredits: number;
+  remainingCredits: number;
+  currentMonth: string;
+  renewed?: boolean;
+}
+
+export interface MessCreditUsageLogRecord {
+  id: string;
+  messId?: string | null;
+  consumedDate: string;
+  items: string[];
+  creditsUsed: number;
+  remainingCredits: number;
+  source: 'BILL_SCAN' | 'MANUAL' | string;
+  rawBillText?: string | null;
+}
+
+export interface ScannedMessBillResult {
+  rawText: string;
+  items: string[];
+  creditsUsed: number | null;
+  creditsLeft: number | null;
+  consumedDate: string;
+}
+
 export interface SharedNoteRecord {
   id: string;
   facultyName: string;
@@ -193,6 +396,7 @@ export interface SharedNoteRecord {
   moduleTag: string | null;
   fileUrl: string;
   upvoteCount: number;
+  createdAt?: string;
   course: { id: string; code: string; title: string };
   uploader: { id: string; fullName: string };
 }
@@ -223,18 +427,6 @@ export interface LostFoundRecord {
   reporter: { id: string; fullName: string };
 }
 
-export interface MarketplaceRecord {
-  id: string;
-  title: string;
-  description: string;
-  category: string;
-  priceInr: number;
-  isExchange: boolean;
-  condition: string;
-  status: string;
-  seller: { id: string; fullName: string; regNo: string | null };
-}
-
 export interface CollaboratorRecord {
   id: string;
   title: string;
@@ -244,24 +436,6 @@ export interface CollaboratorRecord {
   teamSizeMax: number;
   author: { id: string; fullName: string; branch: string | null };
   _count: { interests: number };
-}
-
-export interface CabQuote {
-  provider: 'Uber' | 'Ola' | 'Rapido';
-  rideTier: string;
-  estimatedFareInr: number;
-  fareRangeInr: { min: number; max: number };
-  etaMinutes: number;
-  surgeMultiplier: number;
-  redirectUrl: string;
-  isLowest: boolean;
-}
-
-export interface CabComparisonResponse {
-  distanceKm: number;
-  estimatedDurationMinutes: number;
-  lowestQuote: CabQuote;
-  quotes: CabQuote[];
 }
 
 export interface TransportRouteRecord {
@@ -320,7 +494,10 @@ export interface CampusFacilityRecord {
   category: string;
   locationText: string;
   openHours: string;
-  isAvailable: boolean;
+  isAvailable: boolean | null;
+  aliases?: string[];
+  sourceUrl?: string;
+  mapLabel?: string;
   building: { id: string; code: string; name: string } | null;
 }
 
@@ -336,6 +513,7 @@ export interface NotificationRecord {
   surface: string;
   isFlagged: boolean;
   isRead: boolean;
+  payload?: { matchId?: string; itemId?: string } | null;
   createdAt: string;
 }
 
@@ -354,7 +532,8 @@ export interface GoogleOAuthUrlResponse {
 export interface HostelRequestRecord {
   id: string;
   type: 'CLEANING' | 'MAINTENANCE';
-  roomNumber: string;
+  room?: string;
+  roomNumber?: string;
   category: string | null;
   description: string | null;
   createdAt: string;
@@ -363,6 +542,7 @@ export interface HostelRequestRecord {
 
 export interface VtopStatusResponse {
   connected: boolean;
+  hasActiveSession?: boolean;
   savedCredentials: boolean;
   vtopUsername: string | null;
   portal: 'VTOP' | 'EVENTS_PORTAL';

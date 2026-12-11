@@ -76,6 +76,9 @@ export async function createMessCreditListing(params: {
   const prisma = getPrisma();
   const mess = await prisma.mess.findUnique({ where: { id: params.messId } });
   if (!mess) throw Errors.notFound('Mess');
+  if (mess.type && mess.type !== 'PAID') {
+    throw Errors.badRequest('MRP credits are only usable in Paid Messes.');
+  }
 
   const sellerBalance = await prisma.messCreditBalance.findUnique({
     where: { userId_messId: { userId: params.sellerId, messId: params.messId } },
@@ -123,8 +126,8 @@ export async function createMessCreditListing(params: {
         userId: watcherUserId,
         module: 'DINING',
         eventType: 'MESS_CREDIT_LISTING',
-        title: `Mess Credit Available: ${mess.name} (₹${params.askingPriceInr})`,
-        body: `${listing.seller.fullName} listed ${params.creditsCount} ${params.mealType} credit(s). Open inquiry chat to coordinate.`,
+        title: `MRP Credits Available: ${mess.name} (₹${params.askingPriceInr})`,
+        body: `${listing.seller.fullName} is selling ${params.creditsCount} MRP credit(s) for ${mess.name} (${params.mealType}) at ₹${params.askingPriceInr}.`,
         contextIds: { messId: params.messId, askingPriceInr: params.askingPriceInr },
         payload: { listingId: listing.id, messId: mess.id, askingPriceInr: params.askingPriceInr },
       })
@@ -379,7 +382,7 @@ export async function buyMessCreditListing(params: {
       },
       include: {
         mess: { select: { id: true, code: true, name: true, block: true } },
-        seller: { select: { id: true, fullName: true, regNo: true } },
+        seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
         buyer: { select: { id: true, fullName: true, regNo: true } },
       },
     });
@@ -460,7 +463,7 @@ export async function completeMessCreditTransaction(params: {
       data: { status: 'COMPLETED', transferredAt: new Date() },
       include: {
         mess: { select: { id: true, code: true, name: true, block: true } },
-        seller: { select: { id: true, fullName: true, regNo: true } },
+        seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
         buyer: { select: { id: true, fullName: true, regNo: true } },
       },
     });
@@ -517,7 +520,7 @@ export async function cancelMessCreditTransaction(params: {
       data: { status: 'CANCELLED' },
       include: {
         mess: { select: { id: true, code: true, name: true, block: true } },
-        seller: { select: { id: true, fullName: true, regNo: true } },
+        seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
         buyer: { select: { id: true, fullName: true, regNo: true } },
       },
     });
@@ -551,11 +554,279 @@ export async function listMessCreditTransactions(userId: string) {
     },
     include: {
       mess: { select: { id: true, code: true, name: true, block: true } },
-      seller: { select: { id: true, fullName: true, regNo: true } },
+      seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
       buyer: { select: { id: true, fullName: true, regNo: true } },
       listing: { select: { id: true, validDate: true, status: true } },
     },
     orderBy: { createdAt: 'desc' },
     take: 50,
+  });
+}
+
+const MONTH_INDEX: Record<string, number> = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
+function formatIsoDate(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function extractBillDate(rawText: string): string {
+  const isoMatch = rawText.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch;
+    return `${y}-${m!.padStart(2, '0')}-${d!.padStart(2, '0')}`;
+  }
+  const dmyMatch = rawText.match(/\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b/);
+  if (dmyMatch) {
+    const [, d, m, y] = dmyMatch;
+    return `${y}-${m!.padStart(2, '0')}-${d!.padStart(2, '0')}`;
+  }
+  const textDateMatch = rawText.match(
+    /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*,?\s*(20\d{2})?\b/i
+  );
+  if (textDateMatch) {
+    const day = Number(textDateMatch[1]);
+    const month = MONTH_INDEX[textDateMatch[2]!.toLowerCase()];
+    const year = textDateMatch[3] ? Number(textDateMatch[3]) : new Date().getFullYear();
+    if (month !== undefined && day >= 1 && day <= 31) {
+      return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return formatIsoDate(new Date());
+}
+
+const SKIP_LINE_REGEX =
+  /\b(total|subtotal|sub-total|credits?\s*left|remaining|balance|avail(?:able)?|date|time|tax|gst|cgst|sgst|bill|receipt|invoice|thank\s*you|cashier|order|paid\s*mess|vit\s*vellore|qty|item|price|amount|debited|spent|used)\b/i;
+
+export function parseMessBillText(rawText: string): {
+  items: string[];
+  creditsUsed: number | null;
+  creditsLeft: number | null;
+  consumedDate: string;
+} {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const usedMatch = rawText.match(
+    /(?:credits?\s*used|credits?\s*spent|total\s*(?:credits?|amount|bill)?|debited|deducted|grand\s*total)\s*[:\-]?\s*(?:rs\.?|inr|₹)?\s*(\d{1,4})/i
+  );
+  const leftMatch = rawText.match(
+    /(?:credits?\s*left|remaining\s*(?:credits?)?|balance|avail(?:able)?\s*(?:credits?)?)\s*[:\-]?\s*(?:rs\.?|inr|₹)?\s*(\d{1,4})/i
+  );
+
+  const items: string[] = [];
+  let summedItemPrices = 0;
+
+  for (const line of lines) {
+    if (SKIP_LINE_REGEX.test(line)) continue;
+    // Strip leading index/bullet and trailing price/qty
+    const priceMatch = line.match(/(?:rs\.?|inr|₹)?\s*(\d{1,4})(?:\.\d{1,2})?\s*$/i);
+    const cleaned = line
+      .replace(/^\d+[.)]\s*/, '')
+      .replace(/[-–—:]\s*(?:rs\.?|inr|₹)?\s*\d+(?:\.\d{1,2})?\s*$/i, '')
+      .replace(/\s+(?:rs\.?|inr|₹)?\s*\d+(?:\.\d{1,2})?\s*$/i, '')
+      .trim();
+
+    if (cleaned.length >= 2 && /[a-zA-Z]/.test(cleaned)) {
+      items.push(cleaned);
+      if (priceMatch) {
+        summedItemPrices += Number(priceMatch[1]);
+      }
+    }
+  }
+
+  const creditsUsed = usedMatch
+    ? Number(usedMatch[1])
+    : summedItemPrices > 0
+      ? summedItemPrices
+      : null;
+  const creditsLeft = leftMatch ? Number(leftMatch[1]) : null;
+
+  return {
+    items,
+    creditsUsed,
+    creditsLeft,
+    consumedDate: extractBillDate(rawText),
+  };
+}
+
+export async function scanMessBillImage(imageBase64: string) {
+  const base64Payload = imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+  const buffer = Buffer.from(base64Payload, 'base64');
+  if (!buffer.length || buffer.length > 5 * 1024 * 1024) {
+    throw Errors.badRequest('Bill photo must be a valid image up to 5 MB.');
+  }
+
+  const { createWorker } = await import('tesseract.js');
+  const worker = await createWorker('eng');
+  try {
+    const {
+      data: { text },
+    } = await worker.recognize(buffer);
+    return {
+      rawText: text.trim(),
+      ...parseMessBillText(text),
+    };
+  } finally {
+    await worker.terminate();
+  }
+}
+
+function currentMonthKey(date: Date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export async function getMonthlyCreditSummary(userId: string) {
+  const prisma = getPrisma();
+  const monthKey = currentMonthKey();
+  const user = await prisma.userProfile.findUniqueOrThrow({
+    where: { id: userId },
+    select: {
+      monthlyCreditsTotal: true,
+      monthlyCreditsRemaining: true,
+      monthlyCreditsMonth: true,
+    },
+  });
+
+  if (user.monthlyCreditsTotal > 0 && user.monthlyCreditsMonth !== monthKey) {
+    const updated = await prisma.userProfile.update({
+      where: { id: userId },
+      data: {
+        monthlyCreditsRemaining: user.monthlyCreditsTotal,
+        monthlyCreditsMonth: monthKey,
+      },
+      select: {
+        monthlyCreditsTotal: true,
+        monthlyCreditsRemaining: true,
+        monthlyCreditsMonth: true,
+      },
+    });
+    return {
+      totalCredits: updated.monthlyCreditsTotal,
+      remainingCredits: updated.monthlyCreditsRemaining,
+      currentMonth: updated.monthlyCreditsMonth ?? monthKey,
+      renewed: true,
+    };
+  }
+
+  return {
+    totalCredits: user.monthlyCreditsTotal,
+    remainingCredits: user.monthlyCreditsRemaining,
+    currentMonth: user.monthlyCreditsMonth ?? monthKey,
+    renewed: false,
+  };
+}
+
+export async function setMonthlyCreditTotal(userId: string, totalCredits: number) {
+  const prisma = getPrisma();
+  const monthKey = currentMonthKey();
+  const updated = await prisma.userProfile.update({
+    where: { id: userId },
+    data: {
+      monthlyCreditsTotal: totalCredits,
+      monthlyCreditsRemaining: totalCredits,
+      monthlyCreditsMonth: monthKey,
+    },
+    select: {
+      monthlyCreditsTotal: true,
+      monthlyCreditsRemaining: true,
+      monthlyCreditsMonth: true,
+    },
+  });
+  return {
+    totalCredits: updated.monthlyCreditsTotal,
+    remainingCredits: updated.monthlyCreditsRemaining,
+    currentMonth: updated.monthlyCreditsMonth ?? monthKey,
+  };
+}
+
+export async function recordMessCreditUsage(params: {
+  userId: string;
+  consumedDate: Date;
+  items: string[];
+  creditsUsed: number;
+  source: 'BILL_SCAN' | 'MANUAL';
+  rawBillText?: string;
+}) {
+  const prisma = getPrisma();
+  const monthKey = currentMonthKey();
+
+  return prisma.$transaction(async (tx) => {
+    const user = await tx.userProfile.findUniqueOrThrow({
+      where: { id: params.userId },
+      select: {
+        monthlyCreditsTotal: true,
+        monthlyCreditsRemaining: true,
+        monthlyCreditsMonth: true,
+      },
+    });
+
+    if (user.monthlyCreditsTotal <= 0) {
+      throw Errors.conflict('Set your monthly total credits first.');
+    }
+
+    const activeRemaining =
+      user.monthlyCreditsMonth !== monthKey
+        ? user.monthlyCreditsTotal
+        : user.monthlyCreditsRemaining;
+
+    if (activeRemaining < params.creditsUsed) {
+      throw Errors.conflict(
+        `Insufficient remaining credits (${activeRemaining} left).`
+      );
+    }
+
+    const newRemaining = activeRemaining - params.creditsUsed;
+    await tx.userProfile.update({
+      where: { id: params.userId },
+      data: {
+        monthlyCreditsRemaining: newRemaining,
+        monthlyCreditsMonth: monthKey,
+      },
+    });
+
+    const log = await tx.messCreditUsageLog.create({
+      data: {
+        userId: params.userId,
+        consumedDate: params.consumedDate,
+        items: params.items,
+        creditsUsed: params.creditsUsed,
+        remainingCredits: newRemaining,
+        source: params.source,
+        rawBillText: params.rawBillText,
+      },
+    });
+
+    return {
+      log,
+      summary: {
+        totalCredits: user.monthlyCreditsTotal,
+        remainingCredits: newRemaining,
+        currentMonth: monthKey,
+      },
+    };
+  });
+}
+
+export async function listMessCreditUsageLogs(userId: string) {
+  const prisma = getPrisma();
+  return prisma.messCreditUsageLog.findMany({
+    where: { userId },
+    orderBy: [{ consumedDate: 'desc' }, { createdAt: 'desc' }],
+    take: 100,
   });
 }

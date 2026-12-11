@@ -1,36 +1,37 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { DominoRun } from '../components/landing/DominoRun.tsx';
 import { FluidGrid } from '../components/landing/FluidGrid.tsx';
+import { PageLogButton, usePageLog } from '../components/PageLog.tsx';
 import {
   apiRequest,
   getStoredSession,
   saveStoredSession,
+  TIMETABLE_REAUTH_KEY,
   type GoogleOAuthUrlResponse,
 } from '../lib/api.ts';
 import './login.css';
 
 export function LoginPage() {
+  const [params] = useSearchParams();
+  const reauthTimetable = params.get('reauth') === 'timetable';
   const [session, setSession] = useState(() => getStoredSession());
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const log = usePageLog();
 
   async function signIn() {
     if (busy) return;
     setBusy(true);
-    setError('');
     try {
       const callback = window.location.origin + '/dashboard/notifications';
       const { url } = await apiRequest<GoogleOAuthUrlResponse>(
         '/api/v1/auth/google/url?redirectTo=' + encodeURIComponent(callback)
       );
+      if (reauthTimetable) sessionStorage.setItem(TIMETABLE_REAUTH_KEY, '1');
+      else sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
       window.location.assign(url);
-    } catch (err: unknown) {
-      setError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'Google sign-in is currently unavailable. Please try again later.'
-      );
+    } catch {
+      log({ text: 'Google sign-in is currently unavailable. Please try again later.', error: true });
       setBusy(false);
     }
   }
@@ -44,6 +45,7 @@ export function LoginPage() {
     <div className="vitsy login">
       <FluidGrid />
       <main className="login-stage">
+        <PageLogButton className="page-log-public" />
         <Link to="/" className="login-back">
           <img src="/login/back.png" alt="" />
           Back
@@ -53,7 +55,7 @@ export function LoginPage() {
             Student sign in
           </h1>
           <img className="login-avatar" src="/login/avatar.png" alt="" />
-          {session ? (
+          {session && !reauthTimetable ? (
             <div className="login-error" style={{ top: '47%' }}>
               <p style={{ margin: '0 0 0.75rem', color: '#111' }}>
                 Signed in as {session.user.fullName} ({session.user.vitEmail})
@@ -99,15 +101,10 @@ export function LoginPage() {
               </div>
             </div>
           ) : (
-            <button onClick={() => void signIn()} disabled={busy} className="google-login">
+            <button type="button" onClick={() => void signIn()} disabled={busy} className="google-login">
               <img src="/login/google.png" alt="" />
               {busy ? 'Opening Google…' : 'Sign in with Google'}
             </button>
-          )}
-          {error && (
-            <p role="alert" className="login-error">
-              {error}
-            </p>
           )}
         </section>
         <DominoRun color="orange" layout="vertical" />

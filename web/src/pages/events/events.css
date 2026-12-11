@@ -148,6 +148,7 @@
 }
 
 .events-tab-clubs { --tab-color: var(--events-pink); }
+.events-tab-vtop { --tab-color: var(--events-blue); }
 .events-tab-meetups { --tab-color: var(--events-green); }
 
 .events-tab[aria-current],
@@ -163,6 +164,18 @@
   border: var(--events-border);
 }
 
+.events-vtop-board { background: var(--events-blue); }
+
+.events-vtop-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .4rem;
+  font-size: .84rem;
+}
+
+.events-vtop-status > span { flex: 1 1 15rem; }
+.events-vtop-board .events-card { gap: .35rem; }
+.events-vtop-board .events-card-footer { margin-top: .2rem; }
 .events-toolbar,
 .events-actions {
   display: flex;
@@ -412,5 +425,6 @@
   .events-hero-side { padding-inline: 1rem; }
   .events-tabs { gap: .22rem; }
   .events-tab { flex: 1 1 0; padding-inline: .3rem; }
+  .events-vtop-board .events-search { flex-basis: 6.5rem; }
   .events-form-grid { grid-template-columns: 1fr; }
 }

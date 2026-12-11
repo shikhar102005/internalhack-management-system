@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { Page } from 'playwright-core';
 import { decryptVtopSecret, encryptVtopSecret } from '../../src/modules/integration/vtop-crypto.js';
 import { parseVtopEventsHtml } from '../../src/modules/integration/vtop-events-parser.js';
+import { captureVtopTimetable, readVtopEventPage } from '../../src/modules/integration/vtop-portal-pages.mjs';
 
 describe('VTOP Crypto & Events Parser', () => {
   it('encrypts and decrypts VTOP credentials with AES-256-GCM and rejects tampering', () => {
@@ -77,5 +79,118 @@ describe('VTOP Crypto & Events Parser', () => {
       venue: 'Outdoor Stadium',
       registrationUrl: 'https://events.vit.ac.in/Events/register/42',
     });
+  });
+
+  it('skips loading #timeTableStyle when #semesterSubId matches the user’s cached semester timetable', async () => {
+    const selectOption = vi.fn(async () => []);
+    const tableWaitFor = vi.fn(async () => undefined);
+    const pageEvaluate = vi.fn(async () => ({
+      source: 'VTOP',
+      version: 1,
+      semester: 'Fall Semester 2026-27',
+      semesterId: 'VL20262701',
+      capturedAt: '2026-12-10T05:00:00Z',
+      slots: [],
+    }));
+    const semesterLocator = {
+      waitFor: vi.fn(async () => undefined),
+      evaluate: vi.fn(async () => ({ value: 'VL20262705', label: 'Winter Semester 2026-27' })),
+      selectOption,
+    };
+    const mockPage = {
+      url: () => 'https://vtop.vit.ac.in/vtop/content',
+      locator: (selector: string) => {
+        if (selector === '.hmenuItem') {
+          return {
+            filter: () => ({
+              getAttribute: vi.fn(async () => 'true'),
+              click: vi.fn(async () => undefined),
+            }),
+          };
+        }
+        if (selector === '#MG0001 a') {
+          return { filter: () => ({ press: vi.fn(async () => undefined) }) };
+        }
+        if (selector === '#semesterSubId') return semesterLocator;
+        if (selector === '#timeTableStyle') return { waitFor: tableWaitFor };
+        throw new Error(`Unexpected selector: ${selector}`);
+      },
+      evaluate: pageEvaluate,
+    } as unknown as Page;
+
+    const cached = {
+      source: 'VTOP' as const,
+      version: 1,
+      semester: 'Winter Semester 2026-27',
+      semesterId: 'VL20262705',
+      capturedAt: '2026-12-09T08:00:00Z',
+      slots: [{
+        courseCode: 'BCSE302L', courseTitle: 'Database Systems', slotCode: 'A1',
+        dayOfWeek: 1, startTime: '08:00', endTime: '08:50', roomCode: 'PRP354', classType: 'TH',
+      }],
+    };
+
+    const cachedResult = await captureVtopTimetable(mockPage, cached);
+    expect(cachedResult).toEqual({ snapshot: cached, skipped: true });
+    expect(selectOption).not.toHaveBeenCalled();
+    expect(tableWaitFor).not.toHaveBeenCalled();
+    expect(pageEvaluate).not.toHaveBeenCalled();
+
+    // When VTOP advances to a new semester in #semesterSubId, it syncs once for that semester.
+    semesterLocator.evaluate.mockResolvedValueOnce({ value: 'VL20262701', label: 'Fall Semester 2026-27' });
+    const nextSemesterResult = await captureVtopTimetable(mockPage, cached);
+    expect(nextSemesterResult.skipped).toBe(false);
+    expect(nextSemesterResult.snapshot).toMatchObject({ semesterId: 'VL20262701', semester: 'Fall Semester 2026-27' });
+    expect(selectOption).toHaveBeenCalledWith('VL20262701');
+    expect(tableWaitFor).toHaveBeenCalledTimes(1);
+    expect(pageEvaluate).toHaveBeenCalledTimes(1);
+  });
+
+  it('filters out Limit Exceeded and Closed events when reading #dataTable1', () => {
+    const headers = ['Association', 'Event Title', 'Description', 'Event Date', 'Event Time', 'Registration Date', 'Venue', 'Register'];
+    const makeRow = (cells: Array<{ text: string; modalId?: string; buttons?: string[] }>) => ({
+      cells: cells.map(({ text, modalId }) => ({
+        innerText: text,
+        querySelector: (selector: string) =>
+          selector.includes('button[data-toggle="modal"]') && modalId
+            ? { getAttribute: (attr: string) => attr === 'data-target' ? `#${modalId}` : null }
+            : null,
+      })),
+      querySelectorAll: () =>
+        cells.flatMap((c) => (c.buttons ?? []).map((b) => ({ textContent: b }))),
+    });
+
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) => selector === '#dataTable1' ? {
+        tHead: { rows: [{ cells: headers.map((h) => ({ innerText: h })) }] },
+        tBodies: [{
+          rows: [
+            makeRow([
+              { text: 'IEEE-SPS' }, { text: 'Full Event' }, { text: '', modalId: 'SWF202602401' },
+              { text: '23-Dec-2026' }, { text: '09:00 AM' }, { text: '2026-12-23' }, { text: 'ONLINE' },
+              { text: 'Limit Exceeded' },
+            ]),
+            makeRow([
+              { text: 'CSI' }, { text: 'Closed Event' }, { text: '', modalId: 'SWF202602402' },
+              { text: '15-Dec-2026' }, { text: '05:00 PM' }, { text: '2026-12-15' }, { text: 'MB 210' },
+              { text: 'Closed' },
+            ]),
+            makeRow([
+              { text: 'CODECHEF' }, { text: 'Open Event' }, { text: '', modalId: 'SWF202602409' },
+              { text: '16-Dec-2026' }, { text: '11:00 AM' }, { text: '2026-12-16' }, { text: 'ONLINE' },
+              { text: 'Register', buttons: ['Register'] },
+            ]),
+          ],
+        }],
+      } : null,
+    });
+
+    try {
+      const events = readVtopEventPage();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ id: 'SWF202602409', title: 'Open Event', registered: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -1,57 +1,62 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
-import { createOptionalAuth } from '../../plugins/auth.js';
-import { compareCabFares } from './cab-comparator.js';
+import { compareCabFaresLive, listPublishedTransportFares } from './cab-comparator.js';
+import { searchGooglePlaces } from './google-maps.js';
 
-/**
- * Registers Module 5 (Transportation: Cab Fare Comparison + Redirect & Static Routes).
- * Note: Live shuttle tracking is intentionally excluded per project requirements.
- */
+const label = z.string().trim().min(2).max(300);
+const routePoint = z.union([
+  z.object({ label, placeId: z.string().regex(/^[A-Za-z0-9_-]{1,300}$/) }),
+  z.object({ label, lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
+]);
+
+/** Registers place search, auto and cab fare comparison, and campus route schedules. */
 export async function registerTransportRoutes(app: FastifyInstance): Promise<void> {
-  const optionalAuth = createOptionalAuth();
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
   typed.route({
     method: 'POST',
+    url: '/api/v1/transport/places/search',
+    config: { rateLimit: { max: 40, timeWindow: '1 minute' } },
+    schema: {
+      tags: ['Transport'], summary: 'Search Google Maps for pickup and drop-off locations', security: [],
+      body: z.object({ input: z.string().trim().min(3).max(200) }),
+    },
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { places: await searchGooglePlaces(request.body.input) };
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: '/api/v1/transport/fares',
+    schema: { tags: ['Transport'], summary: 'Read published Vellore auto and cab rates', security: [] },
+    handler: async () => await listPublishedTransportFares(),
+  });
+
+  typed.route({
+    method: 'POST',
     url: '/api/v1/transport/cabs/compare',
-    preHandler: [optionalAuth],
+    config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
     schema: {
       tags: ['Transport'],
-      summary: 'Compare cab fares across Uber, Ola, and Rapido and generate direct booking redirects',
+      summary: 'Compare auto and cab fares using Google Maps driving routes, live Rapido quotes, and published provider rates',
       security: [],
-      body: z.object({
-        pickup: z.object({
-          label: z.string().min(2),
-          lat: z.number().min(-90).max(90),
-          lng: z.number().min(-180).max(180),
-        }),
-        drop: z.object({
-          label: z.string().min(2),
-          lat: z.number().min(-90).max(90),
-          lng: z.number().min(-180).max(180),
-        }),
-      }),
+      body: z.object({ pickup: routePoint, drop: routePoint }),
     },
-    handler: async (request) => {
-      const comparison = compareCabFares(request.body.pickup, request.body.drop);
-
-      const prisma = getPrisma();
-      await prisma.cabFareQueryLog.create({
-        data: {
-          userId: request.currentUser?.id ?? null,
-          pickupLabel: request.body.pickup.label,
-          pickupLat: request.body.pickup.lat,
-          pickupLng: request.body.pickup.lng,
-          dropLabel: request.body.drop.label,
-          dropLat: request.body.drop.lat,
-          dropLng: request.body.drop.lng,
-          quotesJson: comparison as object,
-        },
-      });
-
-      return comparison;
+    handler: async (request, reply) => {
+      const { pickup, drop } = request.body;
+      if ('placeId' in pickup && 'placeId' in drop && pickup.placeId === drop.placeId) {
+        throw Errors.badRequest('Choose different pickup and drop-off locations.');
+      }
+      if ('lat' in pickup && 'lat' in drop && pickup.lat === drop.lat && pickup.lng === drop.lng) {
+        throw Errors.badRequest('Choose different pickup and drop-off locations.');
+      }
+      reply.header('Cache-Control', 'no-store');
+      return await compareCabFaresLive(pickup, drop);
     },
   });
 

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildHostelNotification } from '../../src/modules/hostel/hostel.service.js';
-import { deliverOutboxRecord } from '../../src/modules/hostel/outbox.worker.js';
+import {
+  deliverOutboxRecord,
+  registerHostelOutboxWorker,
+} from '../../src/modules/hostel/outbox.worker.js';
 import {
   createNotificationChannel,
   type NotificationChannel,
@@ -32,6 +35,19 @@ describe('Hostel requests and notification outbox', () => {
       target: 'maintenance',
       text: 'Maintenance required | Room 312 | Issue: ELECTRICAL | Details: Broken light',
       imageUrl: 'https://storage.example/photo.jpg',
+    });
+
+    expect(
+      buildHostelNotification({
+        type: 'MAINTENANCE',
+        roomNumber: '312',
+        hostelBlock: 'Block A',
+        category: 'ELECTRICAL',
+        description: 'Broken light',
+      })
+    ).toEqual({
+      target: 'maintenance',
+      text: 'Maintenance required | Block A, Room 312 | Issue: ELECTRICAL | Details: Broken light',
     });
 
     expect(buildHostelNotification({ type: 'CLEANING', roomNumber: '312' })).toEqual({
@@ -133,5 +149,29 @@ describe('Hostel requests and notification outbox', () => {
       'outbox-2',
       expect.objectContaining({ attempts: 1, status: 'SENT', sentAt: expect.any(Date) })
     );
+  });
+
+  it('skips starting the outbox worker when WhatsApp sender env vars are unset', () => {
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    env.WHATSAPP_SENDER_URL = undefined;
+    env.WHATSAPP_SENDER_SECRET = undefined;
+    const info = vi.fn();
+    const addHook = vi.fn();
+
+    try {
+      registerHostelOutboxWorker({
+        log: { info, error: vi.fn() },
+        addHook,
+      } as never);
+    } finally {
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+    }
+
+    expect(info).toHaveBeenCalledWith(
+      'Hostel outbox worker skipped: WHATSAPP_SENDER_URL/SECRET not configured.'
+    );
+    expect(addHook).not.toHaveBeenCalled();
   });
 });

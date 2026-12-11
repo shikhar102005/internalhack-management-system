@@ -52,12 +52,6 @@ const lostFound = [
   { id: 'preview-report-2', kind: 'FOUND', title: 'Black headphone case', description: 'Found beside the benches outside PRP 214.',
     category: 'ELECTRONICS', locationNote: 'PRP Auditorium', status: 'MATCHED', reporter: student, building: null },
 ];
-const marketplace = [
-  { id: 'preview-listing-1', title: 'Data structures textbook', description: 'Used textbook with a few notes in the margins.',
-    category: 'BOOKS', condition: 'GOOD', priceInr: 450, status: 'AVAILABLE', isExchange: false, seller: student },
-  { id: 'preview-listing-2', title: 'Arduino starter kit', description: 'Happy to swap for a smaller electronics kit.',
-    category: 'ELECTRONICS', condition: 'LIKE_NEW', priceInr: 0, status: 'AVAILABLE', isExchange: true, seller: student },
-];
 const projects = [
   { id: 'preview-project-1', title: 'Campus accessibility map', description: 'Help map accessible entrances and routes between academic blocks.',
     domain: 'DESIGN', skillsNeeded: ['Figma', 'Mapping'], teamSizeMax: 4, author: student, isOpen: true, _count: { interests: 2 } },
@@ -87,15 +81,6 @@ export function dashboardPreviewResponse(path: string, options: RequestInit): ob
   const url = new URL(path, window.location.origin);
   const params = url.searchParams;
   const method = (options.method ?? 'GET').toUpperCase();
-  if (method === 'POST' && url.pathname === '/api/v1/transport/cabs/compare') {
-    const { drop } = JSON.parse(String(options.body ?? '{}')) as { drop?: { label: string } };
-    const fare = drop?.label.includes('Railway') ? 125 : 170;
-    return { distanceKm: fare === 125 ? 5.2 : 8.1, estimatedDurationMinutes: fare === 125 ? 16 : 25, quotes: [
-      { provider: 'Rapido', rideTier: 'Auto', estimatedFareInr: fare, etaMinutes: 5, surgeMultiplier: 1, isLowest: true },
-      { provider: 'Ola', rideTier: 'Mini', estimatedFareInr: fare + 44, etaMinutes: 7, surgeMultiplier: 1, isLowest: false },
-      { provider: 'Uber', rideTier: 'Go', estimatedFareInr: fare + 65, etaMinutes: 6, surgeMultiplier: 1, isLowest: false },
-    ] };
-  }
   if (method !== 'GET') {
     if (/^\/api\/v1\/(academics|utilities|dining|services|events)(\/|$)/.test(url.pathname)) {
       throw new Error('This action is unavailable with preview data.');
@@ -127,9 +112,6 @@ export function dashboardPreviewResponse(path: string, options: RequestInit): ob
     };
     case '/api/v1/utilities/lost-found': return { items: params.get('mine') ? [] :
       filterItems(lostFound, params).filter((item) => (!params.get('kind') || item.kind === params.get('kind')) && (!params.get('status') || item.status === params.get('status'))) };
-    case '/api/v1/utilities/marketplace': return { items: params.get('mine') ? [] :
-      filterItems(marketplace, params).filter((item) => (!params.get('kind') || item.isExchange === (params.get('kind') === 'EXCHANGE')) &&
-        (!params.get('status') || item.status === params.get('status'))) };
     case '/api/v1/utilities/collaborators': return { posts: params.get('mine') ? [] : projects };
     case '/api/v1/events/clubs': return { clubs };
     case '/api/v1/events/meetups': return { meetups: [

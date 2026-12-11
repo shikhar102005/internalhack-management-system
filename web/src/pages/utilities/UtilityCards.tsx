@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { ArrowUpRight, CalendarDays, MapPin, MessageSquare, PackageSearch, ShoppingBag, UsersRound } from 'lucide-react';
+import { ArrowUpRight, Building2, CalendarDays, Clock3, MapPin, MessageSquare, PackageSearch, UsersRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import type { StoredSession } from '../../lib/api.ts';
+import { resolveApiUrl, type CampusFacilityRecord, type StoredSession } from '../../lib/api.ts';
 import {
-  label, marketStatuses, price, reportDate, safeLink, useUtilityRequest, utilityApi, writeUtility,
-  type Application, type Listing, type Match, type Project, type Report, type RunUtilityAction,
+  label, reportDate, safeLink, useUtilityRequest, utilityApi, writeUtility,
+  type Application, type Match, type Project, type Report, type RunUtilityAction,
 } from './data.ts';
 import { UtilityMessageForm } from './UtilityForms.tsx';
 
@@ -16,7 +16,9 @@ interface CardControls {
 }
 
 function PhotoLink({ url }: { url?: string | null }) {
-  const href = safeLink(url);
+  const href = url && /^\/api\/v1\/utilities\/lost-found\/[0-9a-f-]{36}\/photo$/i.test(url)
+    ? resolveApiUrl(url)
+    : safeLink(url);
   return href ? <a className="utility-link" href={href} target="_blank" rel="noopener noreferrer">View photo <ArrowUpRight aria-hidden="true" /></a> : null;
 }
 
@@ -62,8 +64,11 @@ function MatchCard({ match, itemId, busy, run }: { match: Match; itemId: string;
   );
 }
 
-export function ReportCard({ item, session, busy, revision, run }: CardControls & { item: Report }) {
-  const [showMatches, setShowMatches] = useState(false);
+export function ReportCard({ item, session, busy, revision, run, openMatches = false }: CardControls & { item: Report; openMatches?: boolean }) {
+  const [showMatches, setShowMatches] = useState(openMatches);
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const [contacting, setContacting] = useState(false);
+  const [sentTo, setSentTo] = useState<string>();
   const [reload, setReload] = useState(0);
   const own = item.reporter.id === session?.user.id;
   const path = `/lost-found/${item.id}`;
@@ -87,8 +92,10 @@ export function ReportCard({ item, session, busy, revision, run }: CardControls 
       <p className="utility-muted">Reported by {item.reporter.fullName}</p>
       <PhotoLink url={item.imageUrl} />
       <footer className="utility-row utility-spread">
-        <span className="utility-chip">{label(item.status)}</span>
-        {own && <div className="utility-row">
+        <span className={item.status === 'RESOLVED' ? 'utility-chip utility-chip-good' : 'utility-chip'}>
+          Status: {label(item.status)}
+        </span>
+        {own ? <div className="utility-row">
           <button type="button" className="utility-button utility-white" aria-expanded={showMatches}
             onClick={() => setShowMatches(!showMatches)}>
             {showMatches ? 'Hide matches' : `Review matches${item.pendingMatches ? ` (${item.pendingMatches})` : ''}`}
@@ -100,8 +107,43 @@ export function ReportCard({ item, session, busy, revision, run }: CardControls 
                 return 'Report marked resolved.';
               })}>Mark resolved</button>
           )}
-        </div>}
+          {item.status === 'RESOLVED' && !confirmRemoval && (
+            <button type="button" className="utility-link-button" disabled={busy}
+              onClick={() => setConfirmRemoval(true)}>Remove report</button>
+          )}
+        </div> : item.status !== 'RESOLVED' && (session ? (
+          sentTo === session.user.id ? <span className="utility-chip utility-chip-good">Message sent</span> : (
+            <button type="button" className="utility-button" aria-expanded={contacting}
+              onClick={() => setContacting(!contacting)}>
+              <MessageSquare aria-hidden="true" /> {contacting ? 'Close' : 'Contact reporter'}
+            </button>
+          )
+        ) : <Link className="utility-button" to="/login">Sign in to contact</Link>)}
       </footer>
+      {own && item.status === 'RESOLVED' && confirmRemoval && <div className="utility-detail utility-row">
+        <p>Remove this resolved report from Lost &amp; Found?</p>
+        <button className="utility-button utility-white" type="button" disabled={busy} onClick={() => run(async () => {
+          await writeUtility(path, 'DELETE');
+          return 'Report removed.';
+        })}>Confirm removal</button>
+        <button className="utility-link-button" type="button" disabled={busy} onClick={() => setConfirmRemoval(false)}>Cancel</button>
+      </div>}
+      {contacting && session && !own && item.status !== 'RESOLVED' && (
+        <div className="utility-detail-stack">
+          <UtilityMessageForm
+            title="Send message"
+            disclosure={`Your message and VIT email go privately to ${item.reporter.fullName} in Alerts & Account.`}
+            pending={busy}
+            cancel={() => setContacting(false)}
+            submit={(message) => run(async () => {
+              const result = await writeUtility<{ alreadySent: boolean }>(path + '/contact', 'POST', { message });
+              return result.alreadySent
+                ? 'You already contacted this reporter.'
+                : `Message sent to ${item.reporter.fullName}.`;
+            }, () => { setSentTo(session.user.id); setContacting(false); })}
+          />
+        </div>
+      )}
       {own && showMatches && (
         <div className="utility-detail-stack">
           {matches.loading ? <p role="status">Loading matches…</p> :
@@ -115,60 +157,6 @@ export function ReportCard({ item, session, busy, revision, run }: CardControls 
                 </>
               ) : <p role="status">No possible matches yet.</p>}
         </div>
-      )}
-    </article>
-  );
-}
-
-export function ListingCard({ item, session, busy, run }: CardControls & { item: Listing }) {
-  const [contacting, setContacting] = useState(false);
-  const [sentTo, setSentTo] = useState<string>();
-  const own = item.seller.id === session?.user.id;
-  const path = `/marketplace/${item.id}`;
-
-  return (
-    <article className="utility-card">
-      <div className="utility-card-head">
-        <span className="utility-icon utility-icon-market"><ShoppingBag aria-hidden="true" /></span>
-        <div>
-          <span className="utility-kicker">{label(item.category)} · {label(item.condition)}</span>
-          <h2>{item.title}</h2>
-        </div>
-      </div>
-      <p>{item.description}</p>
-      <p className="utility-muted">Listed by {item.seller.fullName}</p>
-      <PhotoLink url={item.imageUrl} />
-      <footer className="utility-row utility-spread">
-        <div className="utility-row">
-          <strong className="utility-price">{item.isExchange ? (item.priceInr > 0 ? `${price(item.priceInr)} or exchange` : 'Exchange') : price(item.priceInr)}</strong>
-          <span className="utility-chip">{label(item.status)}</span>
-        </div>
-        {own ? (
-          <label className="utility-select">
-            <span className="sr-only">Status for {item.title}</span>
-            <select value={item.status} disabled={busy} onChange={(event) => {
-              const status = event.target.value;
-              run(async () => {
-                await writeUtility(path + '/status', 'PATCH', { status });
-                return 'Listing status updated.';
-              });
-            }}>
-              {marketStatuses.map(([status, title]) => <option key={status} value={status}>{title}</option>)}
-            </select>
-          </label>
-        ) : item.status === 'AVAILABLE' && (session ? (
-          sentTo === session.user.id ? <span className="utility-chip">Inquiry sent</span> :
-            <button type="button" className="utility-button" aria-expanded={contacting}
-              onClick={() => setContacting(!contacting)}>Contact seller</button>
-        ) : <Link className="utility-button" to="/login">Sign in to contact</Link>)}
-      </footer>
-      {contacting && session && !own && item.status === 'AVAILABLE' && (
-        <UtilityMessageForm title="Send inquiry" disclosure="Your message and VIT email go privately to the seller."
-          pending={busy} cancel={() => setContacting(false)}
-          submit={(message) => run(async () => {
-            const result = await writeUtility<{ alreadySent: boolean }>(path + '/inquire', 'POST', { message });
-            return result.alreadySent ? 'You already sent an inquiry about this listing.' : 'Inquiry sent to the seller.';
-          }, () => { setSentTo(session.user.id); setContacting(false); })} />
       )}
     </article>
   );
@@ -238,6 +226,31 @@ export function ProjectCard({ post, session, busy, revision, run }: CardControls
               ) : <p role="status">No applications yet.</p>}
         </div>
       )}
+    </article>
+  );
+}
+
+export function DirectoryCard({ place }: { place: CampusFacilityRecord }) {
+  const maps = new URL('https://www.google.com/maps/dir/');
+  maps.search = new URLSearchParams({
+    api: '1', destination: place.mapLabel ?? place.name + ', VIT Vellore', travelmode: 'walking',
+  }).toString();
+  return (
+    <article className="utility-card utility-directory-card">
+      <div className="utility-card-head">
+        <span className="utility-icon utility-icon-directory"><Building2 aria-hidden="true" /></span>
+        <div>
+          <span className="utility-kicker">{label(place.category)}</span>
+          <h2>{place.name}</h2>
+        </div>
+      </div>
+      <p className="utility-row utility-meta"><MapPin aria-hidden="true" /> {place.locationText}</p>
+      <p className="utility-row utility-meta"><Clock3 aria-hidden="true" /> {place.openHours}</p>
+      <footer className="utility-row utility-spread">
+        <a className="utility-button utility-white" href={maps.href} target="_blank" rel="noopener noreferrer">
+          Open in Google Maps <ArrowUpRight aria-hidden="true" />
+        </a>
+      </footer>
     </article>
   );
 }

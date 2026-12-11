@@ -15,7 +15,7 @@ A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** bac
 | **2. Food & Dining + Mess Credits** | Mess discovery, menus, dish reviews, weighted queue estimation, **notification & chat-based Mess Credit Marketplace** | `GET /api/v1/dining/messes`, `POST /api/v1/dining/mess-credits/listings`, `POST /api/v1/dining/mess-credits/listings/:id/inquire` |
 | **3. Student Utilities** | Lost & Found with automatic cross-matching (`pg_trgm` + weighted scoring) & dual alerts, Campus Marketplace, Collaborator Finder, Storage signed URLs | `POST /api/v1/utilities/lost-found`, `GET /api/v1/utilities/marketplace`, `POST /api/v1/utilities/collaborators` |
 | **4. Academics** | Multi-faculty Shared Notes repository, course Study Groups, Timetable Free-Slot Detector + productive recommendations | `GET /api/v1/academics/notes`, `GET /api/v1/academics/timetable/free-slots` |
-| **5. Transportation** | Multi-provider Cab Fare Comparison (Uber/Ola/Rapido) with direct deep-links + static campus route schedules *(live shuttle tracking excluded)* | `POST /api/v1/transport/cabs/compare`, `GET /api/v1/transport/routes` |
+| **5. Transportation** | Google Maps place search and traffic-aware driving routes, separate auto and cab fares from published Vellore tariffs and provider links, static campus route schedules | `POST /api/v1/transport/places/search`, `GET /api/v1/transport/fares`, `POST /api/v1/transport/cabs/compare`, `GET /api/v1/transport/routes` |
 | **6. Events & Communities** | Clubs, Events with atomic capacity-checked registrations, student Meetups | `GET /api/v1/events`, `POST /api/v1/events/:id/register`, `POST /api/v1/events/meetups` |
 | **8. Campus Services** | Laundry machine status (automated webhook + manual staff/student updates) & Campus Directory | `GET /api/v1/services/laundry`, `POST /api/v1/services/laundry/:id/webhook`, `GET /api/v1/services/directory` |
 | **Cross-Platform Integration** | Supabase Auth (`jose` ES256 JWKS + HS256), VTOP JSON/HTML timetable importer, privacy-scoped Form Autofill | `POST /api/v1/auth/login`, `POST /api/v1/integration/vtop/import`, `POST /api/v1/integration/forms/autofill` |
@@ -63,6 +63,12 @@ A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** bac
    - Frontend Landing & Dashboard: [http://localhost:5173](http://localhost:5173)
    - Navigation Dashboard (self-hosted interactive 3D campus map): [http://localhost:5173/dashboard/navigation](http://localhost:5173/dashboard/navigation)
    - Swagger API Docs: [http://localhost:3000/docs](http://localhost:3000/docs)
+
+### Enable live transport routes
+
+Set `GOOGLE_MAPS_API_KEY` in the backend `.env` and restart the API. The key needs **Places API (New)** and **Routes API**. A [Google Maps demo key](https://developers.google.com/maps/demo-key) supports local review with usage limits.
+
+Transport uses Google for place search, road distance and traffic-aware driving time. The server reads Maya Call Taxi and Red Taxi's public Vellore rates. Maya meter estimates exclude add-ons, and Red Taxi trip prices are available in its app. Rapido estimates come from its public trip page when it returns a price. The server needs Chromium, Chrome or Edge to read those estimates. The campus shuttle endpoint serves scheduled routes.
 
 ### Check the database connection
 

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
+import type { UserProfile } from '../../generated/prisma/client.js';
 import { Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAnon } from '../../lib/supabase.js';
@@ -17,6 +18,11 @@ interface UpsertProfileInput {
   email: string;
   fullName: string;
   regNo?: string;
+}
+
+function profileForClient(user: UserProfile) {
+  const { vtopCookiesEncrypted: _privateConnection, vtopPasswordEncrypted: _privatePassword, ...profile } = user;
+  return profile;
 }
 
 async function upsertStudentProfile({
@@ -43,10 +49,10 @@ async function upsertStudentProfile({
   });
 }
 
-function resolveSafeRedirectUrl(requestedRedirectTo?: string): string {
-  const corsOrigins = env.CORS_ORIGIN.split(',')
-    .map((origin) => origin.trim())
-    .filter((origin) => origin && origin !== '*');
+function resolveSafeRedirectUrl(requestedRedirectTo?: string, requestHost?: string): string {
+  const rawOrigins = env.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean);
+  const allowAnyCors = rawOrigins.includes('*');
+  const corsOrigins = rawOrigins.filter((origin) => origin !== '*');
   const defaultOrigin = corsOrigins[1] ?? corsOrigins[0] ?? 'http://localhost:5173';
   const fallback = `${defaultOrigin.replace(/\/$/, '')}/dashboard/notifications`;
 
@@ -61,11 +67,34 @@ function resolveSafeRedirectUrl(requestedRedirectTo?: string): string {
     throw Errors.badRequest('Invalid OAuth redirect URL.');
   }
 
-  const isLocalDevOrigin =
-    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw Errors.badRequest('Invalid OAuth redirect URL protocol.');
+  }
 
-  if (!isLocalDevOrigin && !corsOrigins.includes(parsed.origin)) {
+  const isLocalDevOrigin =
+    parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+
+  const isSameRequestHost =
+    Boolean(requestHost) &&
+    parsed.host.toLowerCase() === requestHost!.split(',')[0]?.trim().toLowerCase() &&
+    (parsed.protocol === 'https:' || isLocalDevOrigin);
+
+  const isTrustedPreviewOrigin =
+    parsed.protocol === 'https:' &&
+    (/\.(app\.github\.dev|githubpreview\.dev|vercel\.app|netlify\.app|onrender\.com|up\.railway\.app|fly\.dev)$/i.test(parsed.hostname));
+
+  const matchesCorsOrigin =
+    allowAnyCors ||
+    corsOrigins.some((allowed) => {
+      if (allowed === parsed.origin) return true;
+      if (allowed.includes('*')) {
+        const escaped = allowed.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '[^/]+');
+        return new RegExp(`^${escaped}$`, 'i').test(parsed.origin);
+      }
+      return false;
+    });
+
+  if (!isLocalDevOrigin && !isSameRequestHost && !isTrustedPreviewOrigin && !matchesCorsOrigin) {
     throw Errors.badRequest('OAuth redirect origin is not permitted by CORS_ORIGIN.');
   }
 
@@ -126,7 +155,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     },
     handler: async (request) => {
       const supabase = getSupabaseAnon();
-      const redirectTo = resolveSafeRedirectUrl(request.query.redirectTo);
+      const forwardedHost = request.headers['x-forwarded-host'];
+      const requestHost = typeof forwardedHost === 'string' ? forwardedHost : request.headers.host;
+      const redirectTo = resolveSafeRedirectUrl(request.query.redirectTo, requestHost);
       const allowedDomains = getAllowedCampusDomains();
       const singleDomain =
         env.RESTRICT_TO_VIT_DOMAINS && allowedDomains.length === 1 ? allowedDomains[0] : undefined;
@@ -185,7 +216,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       });
 
       return {
-        user: profile,
+        user: profileForClient(profile),
         session: {
           accessToken: request.body.accessToken,
           refreshToken: request.body.refreshToken,
@@ -232,7 +263,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
       reply.code(201);
       return {
-        user: profile,
+        user: profileForClient(profile),
         session: data.session
           ? {
               accessToken: data.session.access_token,
@@ -281,7 +312,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       });
 
       return {
-        user: profile,
+        user: profileForClient(profile),
         session: {
           accessToken: data.session.access_token,
           refreshToken: data.session.refresh_token,
@@ -324,7 +355,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       tags: ['Auth'],
       summary: 'Get authenticated student profile & role',
     },
-    handler: async (request) => ({ user: request.currentUser }),
+    handler: async (request) => ({ user: profileForClient(request.currentUser!) }),
   });
 
   typed.route({
@@ -340,8 +371,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         regNo: z.string().min(5).max(20).optional(),
         branch: z.string().optional(),
         semester: z.number().int().min(1).max(12).optional(),
-        hostelBlock: z.string().optional(),
-        roomNumber: z.string().optional(),
+        hostelBlock: z.string().trim().min(1).max(40).optional(),
+        roomNumber: z.string().trim().min(1).max(20).optional(),
         autofillData: z.record(z.string(), z.unknown()).optional(),
       }),
     },
@@ -368,7 +399,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             : {}),
         },
       });
-      return { user: updated };
+      return { user: profileForClient(updated) };
     },
   });
 }

@@ -45,6 +45,7 @@
   font: 400 2.778cqw/1.2 'Delicious Handrawn', cursive;
 }
 .landing-header nav a:hover, .landing-map > a:first-child:hover, .live-row:hover > span { text-decoration: underline; }
+.landing-account-actions { display: flex; align-items: center; gap: .35rem; }
 .profile-link { width: 4.514cqw; aspect-ratio: 1; border: max(1px, 0.176cqw) solid; }
 .profile-link img { width: 100%; height: 100%; object-fit: cover; }
 
@@ -134,7 +135,7 @@
 .live-row > span { flex: none; }
 .live-row small { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 2.25cqw/1.3 var(--font-sans); }
 .row-1 { top: 59.345%; width: 78.5%; }
-.row-2 { top: 71.38%; width: 78.67%; background: url('/landing/laundry-row.svg') center / 100% 100% no-repeat; }
+.row-2 { top: 71.38%; width: 78.67%; }
 .row-3 { top: 83.42%; width: 78.67%; }
 
 .domino-run { position: absolute; --fall: 370ms cubic-bezier(.42,.02,.23,1); }
@@ -239,9 +240,9 @@
   animation: doodle-flash 650ms ease-out both;
 }
 @keyframes doodle-flash { 0%, 53% { opacity: 0; } 17%, 45%, 68%, 100% { opacity: 1; } }
-.landing-stage .domino-run.orange { top: 77.44%; right: 1.04%; width: 23.65%; aspect-ratio: 340.5 / 94; }
+.landing-stage .domino-run.orange { top: 82.5%; right: 1.04%; width: 23.65%; aspect-ratio: 340.5 / 94; }
 @media (max-width: 720px) {
-  .landing-stage .domino-run.orange { position: relative; inset: auto; width: 45%; margin-right: 5%; }
+  .landing-stage .domino-run.orange { position: relative; inset: auto; width: 45%; margin-top: 1.5rem; margin-right: 5%; }
 }
 
 .landing-review {

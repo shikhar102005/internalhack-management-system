@@ -2,7 +2,21 @@ import { useRef, useState, type FormEvent } from 'react';
 import { apiRequest } from '../../lib/api.ts';
 import { academicsApi, days, textField, timeInMinutes, type Course } from './data.ts';
 
-const maxPdfBytes = 8 * 1024 * 1024;
+const maxNoteBytes = 8 * 1024 * 1024;
+const noteExtensionPattern = /\.(pdf|pptx?|docx?|xlsx?|txt|md|csv)$/i;
+const noteAcceptList = '.pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.txt,.md,.csv';
+const mimeByExtension: Record<string, string> = {
+  pdf: 'application/pdf',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  csv: 'text/csv',
+};
 
 interface FormProps {
   busy: boolean;
@@ -38,7 +52,7 @@ function VtopCourseQuickPick({
 }
 
 export function ShareNoteForm({ busy, courses = [], vtopCourses = [], run }: FormProps) {
-  const [source, setSource] = useState('pdf');
+  const [source, setSource] = useState('file');
   const [courseCode, setCourseCode] = useState('');
   const [courseTitle, setCourseTitle] = useState('');
   const [error, setError] = useState('');
@@ -58,30 +72,33 @@ export function ShareNoteForm({ busy, courses = [], vtopCourses = [], run }: For
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const file = source === 'pdf' ? attachment.current?.files?.[0] : undefined;
-    if (source === 'pdf' && (!file || !/\.pdf$/i.test(file.name) || (file.type && file.type !== 'application/pdf') ||
-      !file.size || file.size > maxPdfBytes)) {
-      setError('Choose a PDF no larger than 8 MB.');
+    const file = source === 'file' ? attachment.current?.files?.[0] : undefined;
+    const extMatch = file?.name.match(noteExtensionPattern);
+    if (source === 'file' && (!file || !extMatch || !file.size || file.size > maxNoteBytes)) {
+      setError('Choose a PDF, PPT, PPTX, DOC, DOCX, XLS, XLSX, TXT, MD, or CSV file up to 8 MB.');
       return;
     }
     setError('');
 
     run(async () => {
       let filePath: string | undefined;
-      if (file) {
+      if (file && extMatch) {
         if (uploaded.current?.file !== file) {
-          const name = file.name.slice(0, -4).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100) || 'notes';
+          const ext = extMatch[1]!.toLowerCase();
+          const stem = file.name.slice(0, -(ext.length + 1)).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100) || 'notes';
+          const fileName = `${stem}.${ext}`;
+          const mimeType = file.type || mimeByExtension[ext] || 'application/octet-stream';
           const signed = await apiRequest<{ path: string; signedUrl: string }>('/api/v1/utilities/storage/signed-upload', {
             method: 'POST',
-            body: JSON.stringify({ folder: 'notes', fileName: name + '.pdf' }),
+            body: JSON.stringify({ folder: 'notes', fileName }),
           });
           const upload = new FormData();
           upload.append('cacheControl', '3600');
-          upload.append('', new Blob([file], { type: 'application/pdf' }), name + '.pdf');
+          upload.append('', new Blob([file], { type: mimeType }), fileName);
           const response = await fetch(signed.signedUrl, {
             method: 'PUT', body: upload, headers: { 'x-upsert': 'false' },
           });
-          if (!response.ok) throw new Error('The PDF could not be uploaded. Try again or share a link.');
+          if (!response.ok) throw new Error('The notes file could not be uploaded. Try again or share a link.');
           uploaded.current = { file, path: signed.path };
         }
         filePath = uploaded.current.path;
@@ -138,13 +155,13 @@ export function ShareNoteForm({ busy, courses = [], vtopCourses = [], run }: For
         <label>Module or topic (optional) <input name="moduleTag" maxLength={40} /></label>
         <label>Source
           <select value={source} onChange={(event) => { setSource(event.target.value); setError(''); }}>
-            <option value="pdf">Upload PDF</option>
+            <option value="file">Upload file (PDF, PPTX, Word, etc.)</option>
             <option value="link">Share a link</option>
           </select>
         </label>
-        {source === 'pdf' ? (
-          <label className="academic-wide">PDF file (up to 8 MB)
-            <input ref={attachment} type="file" accept=".pdf,application/pdf" required />
+        {source === 'file' ? (
+          <label className="academic-wide">Notes file (PDF, PPTX, Word, etc. up to 8 MB)
+            <input ref={attachment} type="file" accept={noteAcceptList} required />
           </label>
         ) : (
           <label className="academic-wide">Notes link

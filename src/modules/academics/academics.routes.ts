@@ -6,7 +6,7 @@ import { Errors } from '../../lib/errors.js';
 import { createOptionalAuth, createRequireAuth } from '../../plugins/auth.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { readVtopConnection } from '../integration/vtop-student-sync.js';
-import { isStoredNote, noteFileUrl, redirectToStoredNote, verifyNoteUpload } from './notes-storage.js';
+import { isStoredNote, noteFileUrl, redirectToStoredNote, removeStoredNote, verifyNoteUpload } from './notes-storage.js';
 import { registerTimetableRoutes } from './timetable.routes.js';
 
 /**
@@ -108,7 +108,7 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
         fileUrl: z.url({ protocol: /^https?$/ }).optional(),
         filePath: z.string().max(500).optional(),
       }).refine((body) => Boolean(body.fileUrl) !== Boolean(body.filePath), {
-        message: 'Provide either a notes PDF or a link.',
+        message: 'Provide either a notes file or a link.',
       }),
     },
     handler: async (request, reply) => {
@@ -198,7 +198,7 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
     url: '/api/v1/academics/notes/:id/file',
     schema: {
       tags: ['Academics'],
-      summary: 'Open a shared notes PDF',
+      summary: 'Open a shared notes file',
       security: [],
       params: z.object({ id: z.string().uuid() }),
     },
@@ -207,9 +207,34 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
         where: { id: request.params.id },
         select: { fileUrl: true },
       });
-      if (!note || !isStoredNote(note.fileUrl)) throw Errors.notFound('Shared PDF');
+      if (!note || !isStoredNote(note.fileUrl)) throw Errors.notFound('Shared note file');
       reply.header('Cache-Control', 'no-store');
       return reply.redirect(await redirectToStoredNote(note.fileUrl));
+    },
+  });
+
+  typed.route({
+    method: 'DELETE',
+    url: '/api/v1/academics/notes/:id',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Academics'],
+      summary: 'Delete a shared note uploaded by the current student',
+      params: z.object({ id: z.string().uuid() }),
+    },
+    handler: async (request) => {
+      const prisma = getPrisma();
+      const existing = await prisma.sharedNote.findUnique({
+        where: { id: request.params.id },
+        select: { id: true, uploaderId: true, fileUrl: true },
+      });
+      if (!existing) throw Errors.notFound('Shared note');
+      if (existing.uploaderId !== request.currentUser!.id) {
+        throw Errors.forbidden('Only the student who posted this note can delete it.');
+      }
+      await prisma.sharedNote.delete({ where: { id: existing.id } });
+      await removeStoredNote(existing.fileUrl);
+      return { deleted: true, id: existing.id };
     },
   });
 

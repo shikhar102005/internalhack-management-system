@@ -8,6 +8,7 @@ import {
   checkWhatsAppGroupMember,
   createNotificationChannel,
   normalizeHostelWhatsAppPhone,
+  UnconfirmedWhatsAppDelivery,
   type NotificationChannel,
 } from '../../src/modules/hostel/notification-channel.js';
 import { env, loadEnv } from '../../src/config/env.js';
@@ -99,7 +100,7 @@ describe('Hostel requests and notification outbox', () => {
     const fetcher: typeof fetch = async (input, init) => {
       capturedUrl = String(input);
       capturedInit = init;
-      return new Response(null, { status: 202 });
+      return Response.json({ messageId: 'outbound-1', status: 'confirmed' }, { status: 202 });
     };
 
     try {
@@ -129,13 +130,13 @@ describe('Hostel requests and notification outbox', () => {
     env.WHATSAPP_SENDER_URL = 'http://sender.example/';
     env.WHATSAPP_SENDER_SECRET = 'test-secret';
     const timeout = vi.spyOn(AbortSignal, 'timeout');
-    const channel = createNotificationChannel(async () => new Response(null, { status: 202 }));
+    const channel = createNotificationChannel(async () => Response.json({ messageId: 'outbound-1', status: 'confirmed' }, { status: 202 }));
     try {
       await channel.send({ target: 'maintenance', text: 'Test maintenance request' });
       await channel.send({
         target: 'maintenance', text: 'Test maintenance request', imageUrl: 'https://storage.example/photo.jpg',
       });
-      expect(timeout.mock.calls.map(([duration]) => duration)).toEqual([10_000, 55_000]);
+      expect(timeout.mock.calls.map(([duration]) => duration)).toEqual([52_000, 55_000]);
     } finally {
       timeout.mockRestore();
       env.WHATSAPP_SENDER_URL = previousUrl;
@@ -157,6 +158,7 @@ describe('Hostel requests and notification outbox', () => {
   it('schedules each retry separately and marks the last failed attempt terminal', async () => {
     const channel: NotificationChannel = {
       send: vi.fn().mockRejectedValue(new Error('sender unavailable')),
+      checkDelivery: vi.fn(),
     };
     const updateOutbox = vi.fn(async (_id: string, data: { status: string }) => {
       void data;
@@ -187,7 +189,10 @@ describe('Hostel requests and notification outbox', () => {
   });
 
   it('uses a fresh photo URL for queued maintenance and propagates persistence failures', async () => {
-    const channel: NotificationChannel = { send: vi.fn().mockResolvedValue(undefined) };
+    const channel: NotificationChannel = {
+      send: vi.fn().mockResolvedValue({ messageId: 'outbound-1', status: 'confirmed' }),
+      checkDelivery: vi.fn(),
+    };
     const updateOutbox = vi.fn().mockRejectedValue(new Error('database unavailable'));
     const signPhoto = vi.fn().mockResolvedValue('https://storage.example/fresh.jpg');
 
@@ -209,7 +214,10 @@ describe('Hostel requests and notification outbox', () => {
   });
 
   it('marks successful outbox delivery as sent', async () => {
-    const channel: NotificationChannel = { send: vi.fn().mockResolvedValue(undefined) };
+    const channel: NotificationChannel = {
+      send: vi.fn().mockResolvedValue({ messageId: 'outbound-1', status: 'confirmed' }),
+      checkDelivery: vi.fn(),
+    };
     const updateOutbox = vi.fn(async () => {});
 
     await deliverOutboxRecord(
@@ -228,6 +236,33 @@ describe('Hostel requests and notification outbox', () => {
       'outbox-2',
       expect.objectContaining({ attempts: 1, status: 'SENT', sentAt: expect.any(Date) })
     );
+  });
+
+  it('keeps an unacknowledged message pending and checks the original reference without sending again', async () => {
+    const channel: NotificationChannel = {
+      send: vi.fn().mockResolvedValue({ messageId: 'outbound-1', status: 'awaiting_confirmation' }),
+      checkDelivery: vi.fn().mockRejectedValueOnce(new Error('temporary outage')).mockResolvedValueOnce('confirmed'),
+    };
+    const record = { id: 'job', channel: 'whatsappGroup', payload: { target: 'cleaning', text: 'Room cleaning required' }, attempts: 0 };
+    const update = vi.fn();
+    await deliverOutboxRecord(record, channel, update);
+    expect(update).toHaveBeenLastCalledWith('job', expect.objectContaining({ status: 'PENDING', whatsappMessageId: 'outbound-1' }));
+    const pending = { ...record, whatsappMessageId: 'outbound-1', attempts: 1 };
+    await deliverOutboxRecord(pending, channel, update);
+    expect(update).toHaveBeenLastCalledWith('job', expect.objectContaining({ status: 'PENDING' }));
+    await deliverOutboxRecord(pending, channel, update);
+    expect(update).toHaveBeenLastCalledWith('job', expect.objectContaining({ status: 'SENT' }));
+    expect(channel.send).toHaveBeenCalledOnce();
+    expect(channel.checkDelivery).toHaveBeenCalledWith('cleaning', 'outbound-1');
+  });
+
+  it('does not automatically retry a send whose result was lost', async () => {
+    const channel: NotificationChannel = { send: vi.fn().mockRejectedValue(new UnconfirmedWhatsAppDelivery()), checkDelivery: vi.fn() };
+    const update = vi.fn();
+    await deliverOutboxRecord({
+      id: 'job', channel: 'whatsappGroup', payload: { target: 'cleaning', text: 'Room cleaning required' }, attempts: 0,
+    }, channel, update);
+    expect(update).toHaveBeenCalledWith('job', { status: 'FAILED', attempts: 1, lastError: 'WhatsApp delivery could not be verified.' });
   });
 
   it('skips starting the outbox worker when WhatsApp sender env vars are unset', () => {

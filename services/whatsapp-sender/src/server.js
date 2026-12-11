@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import whatsappWeb from 'whatsapp-web.js';
 
-const { Client, LocalAuth, MessageMedia } = whatsappWeb;
+const { Client, LocalAuth, MessageAck, MessageMedia } = whatsappWeb;
 
 const port = Number(process.env.PORT ?? 3001);
 const secret = process.env.WHATSAPP_SENDER_SECRET?.trim();
@@ -354,6 +354,7 @@ app.get('/groups/status', (request, response) => {
   }
   return response.set('cache-control', 'no-store').json({
     ready,
+    deliveryReceipts: true,
     cleaningConfigured: Boolean(groups.cleaning),
     maintenanceConfigured: Boolean(groups.maintenance),
   });
@@ -466,15 +467,46 @@ app.post('/send', async (request, response) => {
     stage = imageUrl ? 'photo-send' : 'whatsapp';
     const message = await client.sendMessage(groupId, content, {
       ...(imageUrl ? { caption: text } : {}),
-      waitUntilMsgSent: Boolean(imageUrl),
+      waitUntilMsgSent: true,
     });
-    if (!message?.id || message.ack < 0) throw new Error('WhatsApp did not accept the message');
-    return response.status(202).json({ status: 'sent' });
+    const messageId = message?.id?._serialized ?? message?.id?.$1;
+    if (!messageId) throw new Error('WhatsApp did not return a message reference');
+    if (message.ack === MessageAck.ACK_ERROR) {
+      return response.status(422).json({ status: 'failed', error: 'WhatsApp rejected the message.' });
+    }
+    return response.status(202).json({
+      messageId,
+      status: message.ack >= MessageAck.ACK_DEVICE ? 'confirmed' : 'awaiting_confirmation',
+    });
   } catch {
     console.error(`WhatsApp message delivery failed during ${stage}.`);
-    return response.status(502).json({ error: 'WhatsApp message delivery failed' });
+    return response.status(502).json({
+      status: stage === 'photo-download' ? 'retryable' : 'unconfirmed',
+      error: 'WhatsApp message delivery failed',
+    });
   } finally {
     sendInProgress = false;
+  }
+});
+
+app.post('/delivery-status', async (request, response) => {
+  if (!isAuthorized(request.get('x-secret'))) return response.status(401).json({ error: 'Unauthorized' });
+  const { target, messageId } = request.body ?? {};
+  if ((target !== 'cleaning' && target !== 'maintenance') || typeof messageId !== 'string' ||
+      !/^[a-zA-Z0-9_.:@-]{1,240}$/.test(messageId)) {
+    return response.status(400).json({ error: 'Invalid message reference' });
+  }
+  if (!ready || !groups[target]) return response.status(503).json({ error: 'WhatsApp sender unavailable' });
+  try {
+    const message = await client.getMessageById(messageId);
+    const destination = message?.to ?? message?.id?.remote;
+    if (!message?.fromMe || destination !== groups[target]) {
+      return response.status(200).json({ status: 'awaiting_confirmation' });
+    }
+    if (message.ack === MessageAck.ACK_ERROR) return response.json({ status: 'failed' });
+    return response.json({ status: message.ack >= MessageAck.ACK_DEVICE ? 'confirmed' : 'awaiting_confirmation' });
+  } catch {
+    return response.status(503).json({ error: 'WhatsApp confirmation unavailable' });
   }
 });
 

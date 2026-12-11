@@ -299,7 +299,7 @@ describe('Fastify App Integration & Contracts', () => {
     const { env } = await import('../../src/config/env.js');
     const previousUrl = env.WHATSAPP_SENDER_URL;
     const previousSecret = env.WHATSAPP_SENDER_SECRET;
-    const fetchMock = vi.fn(async () => new Response(null, { status: 202 }));
+    const fetchMock = vi.fn(async () => Response.json({ messageId: 'outbound-1', status: 'confirmed' }, { status: 202 }));
     env.WHATSAPP_SENDER_URL = 'https://sender.example';
     env.WHATSAPP_SENDER_SECRET = 'test-secret';
     vi.stubGlobal('fetch', fetchMock);
@@ -312,7 +312,7 @@ describe('Fastify App Integration & Contracts', () => {
         payload: { target: 'cleaning', text: 'room cleaning required' },
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ status: 'sent', target: 'cleaning' });
+      expect(res.json()).toEqual({ status: 'confirmed', target: 'cleaning' });
       expect(fetchMock).toHaveBeenCalledWith(
         'https://sender.example/send',
         expect.objectContaining({
@@ -564,7 +564,19 @@ describe('Fastify App Integration & Contracts', () => {
         userId: TEST_USER_ID,
         type: 'MAINTENANCE',
         room: '312',
+        outbox: { status: 'SENT', whatsappMessageId: 'outbound-1' },
+      },
+      {
+        id: 'legacy-request',
+        type: 'CLEANING',
+        room: '312',
         outbox: { status: 'SENT' },
+      },
+      {
+        id: 'pending-receipt',
+        type: 'CLEANING',
+        room: '312',
+        outbox: { status: 'PENDING', whatsappMessageId: 'outbound-2' },
       },
     ]);
 
@@ -580,6 +592,8 @@ describe('Fastify App Integration & Contracts', () => {
     );
     expect(res.json().requests).toEqual([
       expect.objectContaining({ id: 'hostel-request-1', room: '312', roomNumber: '312', deliveryStatus: 'SENT' }),
+      expect.objectContaining({ id: 'legacy-request', deliveryStatus: 'UNCONFIRMED' }),
+      expect.objectContaining({ id: 'pending-receipt', deliveryStatus: 'AWAITING_CONFIRMATION' }),
     ]);
   });
 

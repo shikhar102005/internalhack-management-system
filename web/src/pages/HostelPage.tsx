@@ -8,6 +8,7 @@ import {
 import {
   apiRequest,
   getStoredSession,
+  isHostelDeliveryPending,
   uploadHostelMaintenancePhoto,
   type HostelRequestRecord,
 } from '../lib/api.ts';
@@ -64,7 +65,7 @@ export function HostelPage() {
   }, [log]);
 
   useEffect(() => {
-    if (!session || !hostelRequests.some((r) => r.deliveryStatus === 'PENDING')) return;
+    if (!session || !hostelRequests.some((r) => isHostelDeliveryPending(r.deliveryStatus))) return;
     const timer = setTimeout(() => {
       void loadHostelRequests();
     }, 1500);
@@ -274,7 +275,10 @@ export function HostelPage() {
                           : 'dash-chip-warn'
                     }`}
                   >
-                    {req.deliveryStatus}
+                    {req.deliveryStatus === 'SENT' ? 'Delivered'
+                      : req.deliveryStatus === 'AWAITING_CONFIRMATION' ? 'Awaiting WhatsApp'
+                      : req.deliveryStatus === 'UNCONFIRMED' ? 'Unconfirmed'
+                      : req.deliveryStatus}
                   </span>
                 </header>
                 <p className="dash-meta">Room {req.roomNumber ?? req.room}</p>

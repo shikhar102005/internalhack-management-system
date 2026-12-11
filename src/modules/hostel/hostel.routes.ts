@@ -13,6 +13,7 @@ import {
   checkWhatsAppGroupMember,
   configureWhatsAppGroup,
   createNotificationChannel,
+  DELIVERY_UNCONFIRMED,
 } from './notification-channel.js';
 import { hostelTestPage } from './hostel-test-page.js';
 
@@ -190,13 +191,17 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
     handler: async (request) => {
       const requests = await getPrisma().hostelRequest.findMany({
         where: { userId: request.currentUser!.id },
-        include: { outbox: { select: { status: true } } },
+        include: { outbox: { select: { status: true, whatsappMessageId: true, lastError: true } } },
         orderBy: { createdAt: 'desc' },
       });
       return {
         requests: requests.map(({ outbox, ...hostelRequest }) => ({
           ...hostelRequestResponse(hostelRequest),
-          deliveryStatus: outbox?.status ?? 'PENDING',
+          deliveryStatus: outbox?.status === 'SENT' && !outbox.whatsappMessageId || outbox?.lastError === DELIVERY_UNCONFIRMED
+            ? 'UNCONFIRMED'
+            : outbox?.status === 'PENDING' && outbox.whatsappMessageId
+              ? 'AWAITING_CONFIRMATION'
+              : outbox?.status ?? 'PENDING',
         })),
       };
     },
@@ -289,11 +294,11 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
       },
       handler: async (request) => {
         try {
-          await createNotificationChannel().send(request.body);
+          const receipt = await createNotificationChannel().send(request.body);
+          return { status: receipt.status, target: request.body.target };
         } catch {
           throw Errors.serviceUnavailable('WhatsApp test delivery failed; check sender readiness.');
         }
-        return { status: 'sent' as const, target: request.body.target };
       },
     });
   }

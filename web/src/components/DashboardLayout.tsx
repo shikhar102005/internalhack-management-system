@@ -6,6 +6,7 @@ import { getStoredSession, hasValidVitSession, saveStoredSession } from '../lib/
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
 import { FluidGrid } from './landing/FluidGrid.tsx';
 import { PageLogButton } from './PageLog.tsx';
+import { VtopSyncToast } from './VtopSyncToast.tsx';
 import './dashboard.css';
 
 const navIcons = {
@@ -166,6 +167,7 @@ export function DashboardLayout({ children, fullBleed = false, logHistory }: Das
           {typeof children === 'function' ? children(open ? null : menuToggle) : children}
         </main>
       </div>
+      <VtopSyncToast />
     </div>
   );
 }

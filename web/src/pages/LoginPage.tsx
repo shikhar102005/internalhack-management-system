@@ -101,7 +101,7 @@ export function LoginPage() {
               </div>
             </div>
           ) : (
-            <button onClick={() => void signIn()} disabled={busy} className="google-login">
+            <button type="button" onClick={() => void signIn()} disabled={busy} className="google-login">
               <img src="/login/google.png" alt="" />
               {busy ? 'Opening Google…' : 'Sign in with Google'}
             </button>

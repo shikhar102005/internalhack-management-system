@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App.tsx';
@@ -121,7 +121,10 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       </MemoryRouter>
     );
 
-    await screen.findByText(/no mess records loaded/i);
+    await screen.findByRole('heading', { name: /^welcome/i });
+    expect(screen.getByRole('heading', { name: /^timetable$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^hostel$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^laundry$/i })).toBeInTheDocument();
     const navLink = screen.getAllByRole('link', { name: /^navigation/i })[0]!;
     fireEvent.click(navLink);
 
@@ -302,14 +305,13 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(screen.getByLabelText(/vtop password/i)).toHaveAttribute('type', 'password');
     expect(screen.getByRole('checkbox', { name: /save vtop credentials/i })).not.toBeChecked();
     expect(await screen.findByText('Saved & Connected')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sync Events & Timetable' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Sync Live Events' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Sync Timetable' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Disconnect' })).toBeEnabled();
     expect(screen.queryByRole('link', { name: /^sign in$/i })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sync Events & Timetable' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
-    expect(await screen.findByText(/events synced .*timetable synced/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Live Events' }));
+    expect((await screen.findAllByText(/events synced .*timetable synced/i)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('link', { name: 'Open private VTOP events' }));
     expect(await screen.findByRole('heading', { name: 'Personal VTOP event' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open VTOP to register' })).toBeNull();
@@ -317,8 +319,9 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(screen.queryByRole('button', { name: 'Confirm registration' })).toBeNull();
     expect(await screen.findByText('Registered', { exact: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Log' }));
-    expect(await screen.findByText('Registered on VTOP.')).toBeInTheDocument();
-    expect(screen.queryByText(/events synced .*timetable synced/i)).not.toBeInTheDocument();
+    const logDialog = screen.getByRole('dialog', { name: 'Page log' });
+    expect(await within(logDialog).findByText('Registered on VTOP.')).toBeInTheDocument();
+    expect(within(logDialog).queryByText(/events synced .*timetable synced/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     fireEvent.click(screen.getByRole('link', { name: 'Sync in Alerts & Account' }));
     fireEvent.click(await screen.findByRole('link', { name: 'Open my VTOP timetable' }));

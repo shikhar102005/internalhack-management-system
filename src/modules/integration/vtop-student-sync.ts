@@ -82,7 +82,12 @@ export function expiredVtopConnection(encrypted: string | null): string | null {
     ? saveVtopConnection({ ...previous, cookies: [], csrfToken: '' }) : null;
 }
 
-export function markVtopEventRegistered(encrypted: string | null, eventId: string): string | null {
+export interface VtopCaptureOptions {
+  syncTimetable?: boolean;
+  syncEvents?: boolean;
+}
+
+export function markVtopEventRegistered(encrypted: string | null, eventId: string, _title?: string): string | null {
   const previous = readVtopConnection(encrypted);
   const eventsSnapshot = previous?.feeds?.events.snapshot;
   if (!previous?.feeds || !eventsSnapshot) return encrypted;
@@ -122,23 +127,36 @@ export async function verifySignedInVtopStudent(page: Page, expectedRegistration
 export async function captureVtopStudentData(
   page: Page,
   expectedRegistration?: string,
-  cachedTimetable: TimetableSnapshot | null = null
+  cachedTimetable: TimetableSnapshot | null = null,
+  options: VtopCaptureOptions = {}
 ): Promise<VtopStudentCapture | null> {
   const registration = await verifySignedInVtopStudent(page, expectedRegistration);
   if (!registration) return null;
 
-  // Check Time Table first while already on /vtop/content so same-semester syncs skip table loading
-  // and only navigate once for Events without reloading the dashboard shell.
-  const timetableResult = await captureVtopTimetable(page, cachedTimetable).catch(() => null);
-  const timetable = (timetableResult?.snapshot ?? null) as TimetableSnapshot | null;
-  const timetableSkipped = Boolean(timetableResult?.skipped);
+  const hasCachedTimetable = Boolean(cachedTimetable && Array.isArray(cachedTimetable.slots) && cachedTimetable.slots.length > 0);
+  const shouldFetchTimetable = Boolean(options.syncTimetable) || !hasCachedTimetable;
 
-  const events = await openEventListing(page)
-    .catch(() =>
-      page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 15_000 }).then(() => openEventListing(page))
-    )
-    .then(() => captureVtopEvents(page))
-    .catch(() => null);
+  let timetable: TimetableSnapshot | null = cachedTimetable;
+  let timetableSkipped = !shouldFetchTimetable;
+
+  if (shouldFetchTimetable) {
+    const timetableResult = await captureVtopTimetable(
+      page,
+      options.syncTimetable ? null : cachedTimetable
+    ).catch(() => null);
+    timetable = (timetableResult?.snapshot ?? (options.syncTimetable ? cachedTimetable : null)) as TimetableSnapshot | null;
+    timetableSkipped = Boolean(timetableResult?.skipped);
+  }
+
+  let events: EventsSnapshot | null = null;
+  if (options.syncEvents !== false) {
+    events = await openEventListing(page)
+      .catch(() =>
+        page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 15_000 }).then(() => openEventListing(page))
+      )
+      .then(() => captureVtopEvents(page))
+      .catch(() => null);
+  }
 
   return { registration, events, timetable, timetableSkipped };
 }

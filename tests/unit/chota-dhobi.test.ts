@@ -1,0 +1,173 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  connectChotaDhobiForUser,
+  getChotaDhobiForUser,
+  parseChotaDhobiDashboardHtml,
+  setChotaDhobiAdapterForTest,
+  submitChotaDhobiWashForUser,
+} from '../../src/modules/services/chota-dhobi.service.js';
+
+const mockUpdate = vi.fn();
+const mockDispatchNotification = vi.fn().mockResolvedValue(undefined);
+
+vi.mock('../../src/lib/prisma.js', () => ({
+  getPrisma: () => ({
+    userProfile: {
+      update: mockUpdate,
+    },
+  }),
+}));
+
+vi.mock('../../src/modules/notifications/notification.service.js', () => ({
+  dispatchNotification: (...args: unknown[]) => mockDispatchNotification(...args),
+}));
+
+describe('Chota Dhobi Integration Service', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setChotaDhobiAdapterForTest(null);
+  });
+
+  it('parses student wash balance, room, and My Wash Orders table from Chota Dhobi HTML', () => {
+    const html = `
+      <html>
+        <body>
+          <h3>Shikhar Pandey</h3>
+          <div>Hostel: MH-Q 412 | Remaining Wash: 35 | Total Washes: 40</div>
+          <form action="/student/wash/book" method="post">
+            <input type="number" name="clothes_count" />
+          </form>
+          <table>
+            <thead>
+              <tr><th>Sl. No</th><th>Order No</th><th>Clothes</th><th>Status</th><th>QR Code</th><th>Date</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>1</td><td>289365</td><td>8</td><td>Order_created</td><td><a href="/student/view_qr/289365">View QR</a></td><td>10-12-2026</td></tr>
+              <tr><td>2</td><td>282739</td><td>11</td><td>Dispatched</td><td></td><td>07-12-2026</td></tr>
+            </tbody>
+          </table>
+        </body>
+      </html>
+    `;
+    const parsed = parseChotaDhobiDashboardHtml(html, '25BBS0123');
+    expect(parsed.applicationNumber).toBe('25BBS0123');
+    expect(parsed.studentName).toBe('Shikhar Pandey');
+    expect(parsed.washesRemaining).toBe('35');
+    expect(parsed.totalWashes).toBe('40');
+    expect(parsed.washFormAction).toBe('/student/wash/book');
+    expect(parsed.washes).toHaveLength(2);
+    expect(parsed.washes[0]?.orderNo).toBe('289365');
+    expect(parsed.washes[0]?.clothesCount).toBe('8');
+    expect(parsed.washes[0]?.status).toBe('Order_created');
+    expect(parsed.washes[0]?.qrUrl).toBe('https://vitvellore.reussis.com/student/view_qr/289365');
+    expect(parsed.washes[0]?.date).toBe('10-12-2026');
+    expect(parsed.washes[1]?.status).toBe('Dispatched');
+  });
+
+  it('saves encrypted Chota Dhobi credentials once and never exposes plaintext password', async () => {
+    setChotaDhobiAdapterForTest({
+      loginAndFetch: async ({ applicationNumber }) => ({
+        cookies: [{ name: 'ci_session', value: 'abc123', domain: 'vitvellore.reussis.com', path: '/' }],
+        dashboard: {
+          applicationNumber,
+          studentName: 'Shikhar Pandey',
+          washesRemaining: '12',
+          totalWashes: '20',
+          inProgress: [],
+          createdWashes: [],
+          washHistory: [],
+          washes: [],
+          capturedAt: '2026-12-10T09:00:00.000Z',
+        },
+      }),
+      fetchDashboard: async () => null,
+      fetchQrCode: async () => ({ qrImageDataUrl: null, cookies: [] }),
+      submitWash: async () => ({ ok: true, message: 'OK', cookies: [] }),
+    });
+
+    const user = { id: 'u1', regNo: '25BBS0123', autofillData: {} } as Record<string, unknown>;
+    const connected = await connectChotaDhobiForUser(user as never, {
+      applicationNumber: '25BBS0123',
+      password: 'adm-secret-password',
+      saveCredentials: true,
+    });
+
+    expect(connected.connected).toBe(true);
+    expect(connected.savedCredentials).toBe(true);
+    expect(JSON.stringify(connected)).not.toContain('adm-secret-password');
+    expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'u1' },
+      })
+    );
+
+    const savedPayload = mockUpdate.mock.calls[0]?.[0]?.data?.autofillData;
+    expect(savedPayload.chotaDhobi.passwordEncrypted).toBeTruthy();
+    expect(savedPayload.chotaDhobi.passwordEncrypted).not.toContain('adm-secret-password');
+
+    const status = await getChotaDhobiForUser({ ...user, autofillData: savedPayload } as never, false);
+    expect(status.connected).toBe(true);
+    expect(status.savedCredentials).toBe(true);
+    expect(JSON.stringify(status)).not.toContain('adm-secret-password');
+  });
+
+  it('submits a wash request using saved encrypted credentials and dispatches notification', async () => {
+    const loginAndFetch = vi.fn().mockResolvedValue({
+      cookies: [{ name: 'ci_session', value: 'fresh', domain: 'vitvellore.reussis.com', path: '/' }],
+      dashboard: {
+        applicationNumber: '25BBS0123',
+        washesRemaining: '12',
+        inProgress: [],
+        createdWashes: [],
+        washHistory: [],
+        washes: [],
+        capturedAt: '2026-12-10T09:00:00.000Z',
+      },
+    });
+    const submitWash = vi.fn().mockResolvedValue({
+      ok: true,
+      message: 'Wash #44 booked for 9 clothes.',
+      cookies: [{ name: 'ci_session', value: 'fresh', domain: 'vitvellore.reussis.com', path: '/' }],
+      dashboard: {
+        applicationNumber: '25BBS0123',
+        washesRemaining: '11',
+        inProgress: [],
+        createdWashes: [{ id: 'wash-1', date: '10-12-2026', status: 'Pending', clothesCount: '9' }],
+        washHistory: [],
+        washes: [{ id: 'wash-1', date: '10-12-2026', status: 'Pending', clothesCount: '9' }],
+        capturedAt: '2026-12-10T09:05:00.000Z',
+      },
+    });
+
+    setChotaDhobiAdapterForTest({
+      loginAndFetch,
+      fetchDashboard: async () => null,
+      fetchQrCode: async () => ({ qrImageDataUrl: null, cookies: [] }),
+      submitWash,
+    });
+
+    const user = { id: 'u1', regNo: '25BBS0123', autofillData: {} } as Record<string, unknown>;
+    await connectChotaDhobiForUser(user as never, {
+      applicationNumber: '25BBS0123',
+      password: 'adm-secret-password',
+      saveCredentials: true,
+    });
+
+    const savedAutofill = mockUpdate.mock.calls[0]?.[0]?.data?.autofillData;
+    const washRes = await submitChotaDhobiWashForUser(
+      { ...user, autofillData: savedAutofill } as never,
+      { clothesCount: 9, washType: 'Normal Wash', remarks: 'White shirts' }
+    );
+
+    expect(washRes.ok).toBe(true);
+    expect(washRes.message).toContain('Wash #44 booked');
+    expect(washRes.dashboard?.washesRemaining).toBe('11');
+    expect(mockDispatchNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'u1',
+        module: 'SERVICES',
+        eventType: 'CHOTA_DHOBI_WASH',
+      })
+    );
+  });
+});

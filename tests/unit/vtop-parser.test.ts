@@ -63,10 +63,10 @@ describe('VTOP Parser & Privacy-Scoped Autofill', () => {
       vtopPasswordEncrypted: null,
       vtopCookiesEncrypted: null,
       vtopPortal: 'VTOP',
-      autofillData: { proctorName: 'Dr. Kavitha Nair' },
       monthlyCreditsTotal: 0,
       monthlyCreditsRemaining: 0,
       monthlyCreditsMonth: null,
+      autofillData: { proctorName: 'Dr. Kavitha Nair' },
       createdAt: new Date(),
       updatedAt: new Date(),
     };

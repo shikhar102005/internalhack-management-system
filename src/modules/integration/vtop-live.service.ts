@@ -9,6 +9,7 @@ import { assertVtopEncryptionReady, decryptVtopSecret, encryptVtopSecret } from 
 import { parseVtopEventsHtml, type ParsedVtopEvent } from './vtop-events-parser.js';
 import { captureVtopAcademicCalendar } from './vtop-academic-calendar.js';
 import type { AcademicCalendarResult } from '../../../shared/academic-calendar.js';
+import { vtopRetryMessage } from '../../../shared/vtop-feedback.js';
 import {
   captureVtopStudentData, expectedVtopRegistration, expiredVtopConnection, markVtopEventRegistered, readVtopConnection,
   registerVtopEventWithPage, saveVtopConnection, updateVtopFeeds, vtopStudentDashboard,
@@ -440,9 +441,7 @@ async function authenticateWithPlaywright(
     }
 
     if (currentUrl.includes('/vtop/login')) {
-      throw Errors.serviceUnavailable(
-        'vtop.vit.ac.in is currently gating login behind Google reCAPTCHA (captchaType=2), which cannot be bypassed automatically. Try again later, switch Portal to VIT Events Portal (events.vit.ac.in), or use VTOP HTML import.'
-      );
+      throw new AppError(503, 'VTOP_RETRY_REQUIRED', vtopRetryMessage);
     }
 
     const cookies = (await context.cookies()).map((c) => ({

@@ -229,8 +229,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         <div className="dash-feedback dash-row" role="status">
           <RefreshCw className="animate-spin" aria-hidden="true" />
           <span>
-            Syncing in background — you can switch to any other tab and a popup notification will
-            appear when it finishes.
+            Syncing in the background. You can switch tabs while it runs.
           </span>
         </div>
       )}

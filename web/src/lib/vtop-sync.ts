@@ -1,9 +1,8 @@
 import { useSyncExternalStore } from 'react';
-import { apiRequest, type VtopConnectResponse } from './api.ts';
+import { ApiRequestError, apiRequest, type VtopConnectResponse } from './api.ts';
+import { vtopRetryMessage } from '../../../shared/vtop-feedback.ts';
 
 export interface VtopSyncToastData {
-  id: number;
-  kind: 'success' | 'error';
   title: string;
   message: string;
   actionTo?: string;
@@ -20,9 +19,6 @@ export interface VtopSyncState {
   toast: VtopSyncToastData | null;
   statusVersion: number;
 }
-
-let toastSeq = 0;
-let dismissTimer: ReturnType<typeof setTimeout> | null = null;
 
 let state: VtopSyncState = {
   busy: false,
@@ -46,28 +42,15 @@ function setState(patch: Partial<VtopSyncState>) {
   emit();
 }
 
-function showToast(toast: Omit<VtopSyncToastData, 'id'>) {
-  if (dismissTimer) {
-    clearTimeout(dismissTimer);
-    dismissTimer = null;
-  }
-  toastSeq += 1;
-  const nextToast: VtopSyncToastData = { id: toastSeq, ...toast };
-  setState({ toast: nextToast });
-  if (toast.kind === 'success') {
-    dismissTimer = setTimeout(() => {
-      if (state.toast?.id === nextToast.id) {
-        setState({ toast: null });
-      }
-    }, 8500);
-  }
+function syncIssues(message?: string): string {
+  return message?.match(/(?:Events|Timetable) could not be refreshed\./g)?.join(' ') ?? '';
+}
+
+function vtopSyncFailure(error: unknown): string {
+  return error instanceof ApiRequestError && error.status < 500 ? error.message : vtopRetryMessage;
 }
 
 export function dismissVtopSyncToast() {
-  if (dismissTimer) {
-    clearTimeout(dismissTimer);
-    dismissTimer = null;
-  }
   setState({ toast: null });
 }
 
@@ -88,7 +71,7 @@ export async function runVtopConnect(payload: {
   captcha?: string;
 }): Promise<{ ok: boolean; captchaRequired: boolean }> {
   if (state.busy) return { ok: false, captchaRequired: false };
-  setState({ busy: true, activeTask: 'connect', error: '', notice: '' });
+  setState({ busy: true, activeTask: 'connect', error: '', notice: '', toast: null });
 
   try {
     const res = await apiRequest<VtopConnectResponse>('/api/v1/integration/vtop/connect', {
@@ -108,48 +91,40 @@ export async function runVtopConnect(payload: {
         activeTask: null,
         challengeId: res.challengeId ?? null,
         captchaDataUrl: res.captchaDataUrl ?? null,
-        notice: res.message,
+        notice: 'Enter the verification code shown to finish connecting to VTOP.',
       });
       if (typeof window !== 'undefined' && !window.location.pathname.includes('/dashboard/notifications')) {
-        showToast({
-          kind: 'error',
+        setState({ toast: {
           title: 'VTOP CAPTCHA Required',
           message: 'Open Alerts & Account to enter the CAPTCHA and complete sign-in.',
           actionTo: '/dashboard/notifications',
           actionLabel: 'Open Alerts & Account',
-        });
+        } });
       }
       return { ok: false, captchaRequired: true };
     }
 
+    const error = syncIssues(res.message);
     setState({
       busy: false,
       activeTask: null,
       challengeId: null,
       captchaDataUrl: null,
-      notice: res.message,
+      error,
+      toast: error ? { title: 'VTOP Sync Incomplete', message: error, actionTo: '/dashboard/notifications', actionLabel: 'Open Alerts & Account' } : null,
       statusVersion: state.statusVersion + 1,
-    });
-    showToast({
-      kind: 'success',
-      title: 'VTOP Sync Complete',
-      message: res.message,
     });
     return { ok: true, captchaRequired: false };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unable to connect to VTOP portal.';
+    const message = vtopSyncFailure(err);
     setState({
       busy: false,
       activeTask: null,
       ...(payload.challengeId ? { challengeId: null, captchaDataUrl: null } : {}),
       error: message,
-    });
-    showToast({
-      kind: 'error',
-      title: 'VTOP Sync Failed',
-      message,
-      actionTo: '/dashboard/notifications',
-      actionLabel: 'Open Alerts & Account',
+      toast: {
+        title: 'VTOP Sync Failed', message, actionTo: '/dashboard/notifications', actionLabel: 'Open Alerts & Account',
+      },
     });
     return { ok: false, captchaRequired: false };
   }
@@ -157,15 +132,13 @@ export async function runVtopConnect(payload: {
 
 export async function runVtopBackgroundSync(mode: 'events' | 'timetable'): Promise<void> {
   if (state.busy) return;
-  setState({ busy: true, activeTask: mode, error: '', notice: '' });
+  setState({ busy: true, activeTask: mode, error: '', notice: '', toast: null });
 
   try {
     const res = await apiRequest<{
       status: string;
       challengeId?: string;
       captchaDataUrl?: string;
-      syncedEventsCount: number;
-      syncedTimetableSlots?: number | null;
       message?: string;
     }>('/api/v1/integration/vtop/sync-events', {
       method: 'POST',
@@ -184,52 +157,33 @@ export async function runVtopBackgroundSync(mode: 'events' | 'timetable'): Promi
         challengeId: res.challengeId ?? null,
         captchaDataUrl: res.captchaDataUrl ?? null,
         notice: msg,
-      });
-      showToast({
-        kind: 'error',
-        title: 'VTOP CAPTCHA Required',
-        message: msg,
-        actionTo: '/dashboard/notifications',
-        actionLabel: 'Open Alerts & Account',
+        toast: {
+          title: 'VTOP CAPTCHA Required', message: msg, actionTo: '/dashboard/notifications', actionLabel: 'Open Alerts & Account',
+        },
       });
       return;
     }
 
-    const message =
-      res.message ??
-      (mode === 'timetable'
-        ? `Timetable synced (${res.syncedTimetableSlots ?? 0} class slots).`
-        : `Synced ${res.syncedEventsCount} live event(s) from VTOP.`);
-
+    const error = syncIssues(res.message);
     setState({
       busy: false,
       activeTask: null,
-      notice: message,
+      challengeId: null,
+      captchaDataUrl: null,
+      error,
+      toast: error ? { title: 'VTOP Sync Incomplete', message: error, actionTo: '/dashboard/notifications', actionLabel: 'Open Alerts & Account' } : null,
       statusVersion: state.statusVersion + 1,
     });
-    showToast({
-      kind: 'success',
-      title: mode === 'timetable' ? 'Timetable Sync Complete' : 'Events Sync Complete',
-      message,
-    });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : mode === 'timetable'
-          ? 'Failed to sync VTOP timetable.'
-          : 'Failed to sync VTOP events.';
+    const message = vtopSyncFailure(err);
     setState({
       busy: false,
       activeTask: null,
       error: message,
-    });
-    showToast({
-      kind: 'error',
-      title: mode === 'timetable' ? 'Timetable Sync Failed' : 'Events Sync Failed',
-      message,
-      actionTo: '/dashboard/notifications',
-      actionLabel: 'Open Alerts & Account',
+      toast: {
+        title: mode === 'timetable' ? 'Timetable Sync Failed' : 'Events Sync Failed',
+        message, actionTo: '/dashboard/notifications', actionLabel: 'Open Alerts & Account',
+      },
     });
   }
 }

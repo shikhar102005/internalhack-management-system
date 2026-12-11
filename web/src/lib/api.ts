@@ -1,5 +1,6 @@
 import { dashboardPreviewResponse } from './dashboard-preview.ts';
 import type { RequestPriority } from '../../../shared/notification-events.ts';
+import { vtopRetryMessage } from '../../../shared/vtop-feedback.ts';
 
 const AUTH_STORAGE_KEY = 'vit_campus_session';
 export const TIMETABLE_REAUTH_KEY = 'vitsy-return-to-timetable';
@@ -182,6 +183,7 @@ export async function apiRequest<T>(
   }
 
   const targetUrl = resolveApiUrl(path);
+  const isVtopRequest = path.startsWith('/api/v1/integration/vtop/');
   let res = await fetch(targetUrl, {
     ...request,
     ...(token ? { cache: request.cache ?? 'no-store' } : {}),
@@ -207,7 +209,7 @@ export async function apiRequest<T>(
       parsed = JSON.parse(text) as Record<string, unknown>;
     } catch {
       if (!res.ok) {
-        throw new ApiRequestError(res.status, `Request failed (${res.status})`);
+        throw new ApiRequestError(res.status, isVtopRequest && res.status >= 500 ? vtopRetryMessage : `Request failed (${res.status})`);
       }
       throw new Error('Server returned an unexpected non-JSON response.');
     }
@@ -215,7 +217,10 @@ export async function apiRequest<T>(
 
   if (!res.ok) {
     const errObj = parsed.error as { message?: string } | undefined;
-    const message = errObj?.message ?? `Request failed (${res.status})`;
+    const rawMessage = errObj?.message ?? `Request failed (${res.status})`;
+    const message = isVtopRequest && (res.status >= 500 || /recaptcha|captcha\s*type/i.test(rawMessage))
+      ? vtopRetryMessage
+      : rawMessage;
     if (res.status === 401 && token && !suppliedToken && !customAuthorization && !path.includes('/integration/vtop') && !path.startsWith('/__vitsy/')) {
       saveStoredSession(null);
     }

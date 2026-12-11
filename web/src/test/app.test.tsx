@@ -270,7 +270,12 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       }
       if (url === '/api/v1/integration/vtop/sync-events' && init?.method === 'POST') {
         synced = true;
-        return okJson({ status: 'CONNECTED', message: 'Events synced (1). Timetable synced (1 class slots).' });
+        return okJson({
+          status: 'CONNECTED',
+          message: String(init.body).includes('"syncTimetable":true')
+            ? 'Timetable could not be refreshed.'
+            : 'Events synced (1). Timetable cached for Current VTOP Semester (1 class slots — use Sync Timetable to refresh).',
+        });
       }
       if (url === '/api/v1/integration/vtop/events/register') {
         return okJson({ registered: true, alreadyRegistered: false, eventId: 'event-1', title: 'Personal VTOP event', message: 'Registered on VTOP.' });
@@ -311,7 +316,10 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(screen.queryByRole('link', { name: /^sign in$/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sync Live Events' }));
-    expect((await screen.findAllByText(/events synced .*timetable synced/i)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sync Live Events' })).toBeEnabled());
+    expect(screen.queryByText(/events synced|timetable cached|sync complete/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Timetable' }));
+    expect((await screen.findAllByText('Timetable could not be refreshed.')).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('link', { name: 'Open private VTOP events' }));
     expect(await screen.findByRole('heading', { name: 'Personal VTOP event' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open VTOP to register' })).toBeNull();
@@ -356,6 +364,35 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     fireEvent.change(newPassword, { target: { value: 'different-test-password' } });
     expect(newPassword).toHaveValue('different-test-password');
     localStorage.removeItem('vit_campus_session');
+  });
+
+  it('shows a retry prompt instead of technical VTOP failures and clears it after a successful retry', async () => {
+    localStorage.setItem('vit_campus_session', JSON.stringify({
+      accessToken: 'tok', refreshToken: 'ref',
+      user: { id: 'u1', vitEmail: 'student@vitstudent.ac.in', fullName: 'Test Student', role: 'STUDENT', regNo: '23BCE1042' },
+    }));
+    const legacyError = 'VTOP login blocked by Google reCAPTCHA (captchaType=2).';
+    let attempts = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url === '/api/v1/integration/vtop/connect') {
+        attempts++;
+        return attempts === 1
+          ? Response.json({ error: { message: legacyError } }, { status: 503 })
+          : Response.json({ status: 'CONNECTED', message: 'Events synced (1).' });
+      }
+      if (url === '/api/v1/integration/vtop/status') return Response.json({ connected: attempts > 1, portal: 'VTOP' });
+      return Response.json({ notifications: [] });
+    });
+    render(<MemoryRouter initialEntries={['/dashboard/notifications']}><AppRoutes /></MemoryRouter>);
+
+    fireEvent.change(await screen.findByLabelText('VTOP Password'), { target: { value: 'test-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect VTOP & Sync' }));
+    expect(await screen.findByText('VTOP is temporarily unavailable. Please try again.')).toBeInTheDocument();
+    expect(screen.queryByText(/recaptcha|captchatype/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect VTOP & Sync' }));
+    expect(await screen.findByRole('button', { name: 'Sync Live Events' })).toBeEnabled();
+    expect(screen.queryByText(/please try again|events synced/i)).not.toBeInTheDocument();
   });
 
   it('scans an NS notice on upload and submits the reviewed application in one click', async () => {

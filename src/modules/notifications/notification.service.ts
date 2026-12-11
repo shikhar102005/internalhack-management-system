@@ -15,7 +15,7 @@ import {
 } from './notification.ranker.js';
 
 export const notificationBus = new EventEmitter();
-notificationBus.setMaxListeners(200);
+notificationBus.setMaxListeners(500);
 
 export interface DispatchNotificationInput {
   userId: string;
@@ -165,7 +165,8 @@ export async function getRankedNotifications(
   } = {}
 ) {
   const prisma = getPrisma();
-  return prisma.notification.findMany({
+  const landing = filters.view === 'landing';
+  const rows = await prisma.notification.findMany({
     where: {
       userId,
       ...(filters.surface && filters.surface !== 'ALL' ? { surface: filters.surface } : {}),
@@ -183,8 +184,12 @@ export async function getRankedNotifications(
       { createdAt: 'desc' },
       { id: 'asc' },
     ],
-    take: filters.limit ?? 50,
+    take: landing ? undefined : filters.limit ?? 50,
   });
+
+  if (!landing) return rows;
+  const sorted = await sortLandingNotifications(rows, userId);
+  return filters.limit === undefined ? sorted : sorted.slice(0, filters.limit);
 }
 
 /**

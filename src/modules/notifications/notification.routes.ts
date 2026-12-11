@@ -195,6 +195,7 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
       if (!activeStreams.delete(close)) return;
       clearInterval(heartbeat);
       notificationBus.off(channel, onNotification);
+      notificationBus.off(lostFoundPostedEvent, onLostFoundPosted);
       const remaining = (streamsPerUser.get(userId) ?? 1) - 1;
       if (remaining) streamsPerUser.set(userId, remaining);
       else streamsPerUser.delete(userId);
@@ -205,12 +206,16 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
     const onNotification = (notification: unknown) => {
       write(`event: notification\ndata: ${JSON.stringify(notification)}\n\n`);
     };
+    const onLostFoundPosted = () => {
+      write(`event: ${lostFoundPostedEvent}\ndata: {}\n\n`);
+    };
     const heartbeat = setInterval(() => write(': keepalive\n\n'), 25_000);
 
     activeStreams.add(close);
     streamsPerUser.set(userId, count + 1);
     response.once('close', cleanup);
     notificationBus.on(channel, onNotification);
+    notificationBus.on(lostFoundPostedEvent, onLostFoundPosted);
     write(`event: connected\ndata: ${JSON.stringify({ userId })}\n\n`);
   });
 }

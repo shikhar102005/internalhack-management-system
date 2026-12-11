@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { env } from '../../config/env.js';
 import { AppError } from '../../lib/errors.js';
 
@@ -462,41 +460,6 @@ const CAFE_MENUS: Record<string, Record<MealType, string[]>> = {
     ],
   },
 };
-
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
-
-let cachedCampusMenus: Map<string, Map<string, string[]>> | null = null;
-
-function loadCampusMessMenus(): Map<string, Map<string, string[]>> {
-  if (cachedCampusMenus) return cachedCampusMenus;
-  cachedCampusMenus = new Map();
-  try {
-    const raw = readFileSync(resolve(process.cwd(), 'web/public/campus-map/data/campus.json'), 'utf8');
-    const parsed = JSON.parse(raw) as {
-      mess?: { items?: Array<{ hall: string; day: string; meal: string; menu: string }> };
-    };
-    for (const item of parsed.mess?.items ?? []) {
-      let hallMap = cachedCampusMenus.get(item.hall);
-      if (!hallMap) {
-        hallMap = new Map();
-        cachedCampusMenus.set(item.hall, hallMap);
-      }
-      const key = `${item.day.toUpperCase()}:${item.meal.toUpperCase()}`;
-      if (!hallMap.has(key)) {
-        hallMap.set(
-          key,
-          item.menu
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        );
-      }
-    }
-  } catch {
-    // Ignore if campus.json is unavailable in a given environment
-  }
-  return cachedCampusMenus;
-}
 
 type WeeklyMenu = Record<number, Record<MealType, string[]>>;
 

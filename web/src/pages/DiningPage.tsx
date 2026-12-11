@@ -46,7 +46,7 @@ export function DiningPage() {
       const res = await apiRequest<{ menus: MessMenuRecord[] }>(
         `/api/v1/dining/messes/${messId}/menus?dayOfWeek=${day}`
       );
-      setMenuEntries(res.menus);
+      setMenuEntries(Array.isArray(res?.menus) ? res.menus : []);
     } catch {
       setMenuEntries([]);
       log({ text: 'Could not load the mess menu.', error: true });
@@ -61,7 +61,7 @@ export function DiningPage() {
       const res = await apiRequest<{ menus: MessMenuRecord[] }>(
         `/api/v1/dining/menus/${category}?dayOfWeek=${day}`
       );
-      setMenuEntries(res.menus);
+      setMenuEntries(Array.isArray(res?.menus) ? res.menus : []);
     } catch {
       setMenuEntries([]);
     } finally {

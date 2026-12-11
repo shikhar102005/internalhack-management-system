@@ -78,6 +78,14 @@ After starting the backend, open [database readiness](http://localhost:3000/heal
 
 Check the actual page endpoints with `GET /api/v1/academics/notes` and `GET /api/v1/utilities/lost-found`. These should return `200` with JSON, including when the database has no posts. Write operations require a bearer token. Configure Supabase Auth for sign-in and Supabase Storage for PDF uploads.
 
+### Deploy the hardened backend
+
+Apply the pending database migrations with `npm run prisma:migrate:deploy` before starting the updated API and hostel worker. The migrations restrict direct Supabase table access and add the retry schedule used by the worker. Use the application database owner or a separately configured server role for Prisma.
+
+Add the exact frontend origins, including any previews used for sign-in, to `CORS_ORIGIN` and allow their callback URLs in Supabase Auth. Use HTTPS for frontend origins in production. A database profile that was pre-provisioned for a staff account must be linked to that account's verified Supabase user ID by an administrator.
+
+Leave `LAUNDRY_WEBHOOK_SECRET` blank if there is no telemetry feed. For a production feed, configure a secret of at least 32 characters on both the API and the telemetry sender.
+
 ---
 
 ## Verification Commands

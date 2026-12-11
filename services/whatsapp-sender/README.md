@@ -10,7 +10,7 @@ Set these environment variables:
 
 | Variable | Purpose |
 |---|---|
-| `WHATSAPP_SENDER_SECRET` | Shared secret; must match the API configuration |
+| `WHATSAPP_SENDER_SECRET` | Shared secret of at least 32 characters that matches the API configuration |
 | `CLEANING_GROUP_ID` | WhatsApp group ID for cleaning requests |
 | `MAINTENANCE_GROUP_ID` | WhatsApp group ID for maintenance requests |
 | `SUPABASE_URL` | Supabase project URL used to allowlist signed image URLs |
@@ -24,7 +24,7 @@ npm install
 npm start
 ```
 
-Scan the displayed QR code with the dedicated account. The LocalAuth data path must be preserved across restarts. For Docker, mount a persistent volume at `/data`; never bake the session directory into an image or commit it.
+Open `/qr` over localhost or an HTTPS connection. Sign in as `pairing` with `WHATSAPP_SENDER_SECRET` as the password and scan the QR with the dedicated account. The LocalAuth data path must be preserved across restarts. For Docker, mount a persistent volume at `/data`; never bake the session directory into an image or commit it.
 
 To find a group's ID, stop the sender first, then run:
 

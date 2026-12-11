@@ -11,6 +11,7 @@ export interface NotificationChannel {
 }
 
 export const NOTIFICATION_CHANNEL_NAME = 'whatsappGroup';
+const SENDER_TIMEOUT_MS = 10_000;
 
 export function createNotificationChannel(
   fetcher: typeof fetch = fetch
@@ -25,6 +26,8 @@ export function createNotificationChannel(
         `${env.WHATSAPP_SENDER_URL.replace(/\/+$/, '')}/send`,
         {
           method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(SENDER_TIMEOUT_MS),
           headers: {
             'content-type': 'application/json',
             'x-secret': env.WHATSAPP_SENDER_SECRET,
@@ -51,6 +54,8 @@ export async function configureWhatsAppGroup(params: {
     `${env.WHATSAPP_SENDER_URL.replace(/\/+$/, '')}/groups/${params.target}/invite`,
     {
       method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(SENDER_TIMEOUT_MS),
       headers: {
         'content-type': 'application/json',
         'x-secret': env.WHATSAPP_SENDER_SECRET,
@@ -70,7 +75,11 @@ export async function getWhatsAppGroupStatus(): Promise<{ cleaningConfigured: bo
 
   const response = await fetch(
     `${env.WHATSAPP_SENDER_URL.replace(/\/+$/, '')}/groups/status`,
-    { headers: { 'x-secret': env.WHATSAPP_SENDER_SECRET } }
+    {
+      headers: { 'x-secret': env.WHATSAPP_SENDER_SECRET },
+      redirect: 'error',
+      signal: AbortSignal.timeout(SENDER_TIMEOUT_MS),
+    }
   );
   if (!response.ok) {
     throw new Error(`WhatsApp sender returned HTTP ${response.status}.`);
@@ -90,6 +99,8 @@ export async function checkWhatsAppGroupMember(params: {
     `${env.WHATSAPP_SENDER_URL.replace(/\/+$/, '')}/groups/${params.target}/check-member`,
     {
       method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(SENDER_TIMEOUT_MS),
       headers: {
         'content-type': 'application/json',
         'x-secret': env.WHATSAPP_SENDER_SECRET,

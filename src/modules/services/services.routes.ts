@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -118,7 +119,10 @@ export async function registerServicesRoutes(app: FastifyInstance): Promise<void
       }),
     },
     handler: async (request) => {
-      if (request.headers['x-webhook-secret'] !== env.LAUNDRY_WEBHOOK_SECRET) {
+      if (!env.LAUNDRY_WEBHOOK_SECRET) throw Errors.serviceUnavailable('Laundry webhook is disabled.');
+      const expected = Buffer.from(env.LAUNDRY_WEBHOOK_SECRET);
+      const supplied = Buffer.from(request.headers['x-webhook-secret']);
+      if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
         throw Errors.unauthorized('Invalid laundry webhook secret.');
       }
 
@@ -133,6 +137,7 @@ export async function registerServicesRoutes(app: FastifyInstance): Promise<void
           availableMachines: clampedAvailable,
           status: request.body.status,
           source: 'AUTOMATED',
+          updatedByUserId: null,
         },
       });
 

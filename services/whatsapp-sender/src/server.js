@@ -3,13 +3,12 @@ import { createRequire } from 'node:module';
 import express from 'express';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import qrcode from 'qrcode-terminal';
 import whatsappWeb from 'whatsapp-web.js';
 
 const { Client, LocalAuth, MessageMedia } = whatsappWeb;
 
 const port = Number(process.env.PORT ?? 3001);
-const secret = process.env.WHATSAPP_SENDER_SECRET;
+const secret = process.env.WHATSAPP_SENDER_SECRET?.trim();
 const supabaseUrl = process.env.SUPABASE_URL;
 const authDataPath = process.env.WWEBJS_DATA_PATH ?? '/data/.wwebjs_auth';
 const groupConfigPath = process.env.HOSTEL_GROUPS_PATH ?? join(dirname(authDataPath), 'hostel-groups.json');
@@ -18,8 +17,8 @@ const groups = {
   maintenance: process.env.MAINTENANCE_GROUP_ID ?? '',
 };
 
-if (!secret || !supabaseUrl) {
-  throw new Error('Set WHATSAPP_SENDER_SECRET and SUPABASE_URL.');
+if (!secret || secret.length < 32 || !supabaseUrl) {
+  throw new Error('Set SUPABASE_URL and a WHATSAPP_SENDER_SECRET of at least 32 characters.');
 }
 
 try {
@@ -44,6 +43,7 @@ const client = new Client({
 });
 let ready = false;
 let latestQr = '';
+let groupConfigWrite = Promise.resolve();
 const require = createRequire(import.meta.url);
 const QRCode = require('qrcode-terminal/vendor/QRCode');
 const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel');
@@ -101,11 +101,16 @@ async function joinAndSaveGroup(target, inviteCode) {
     throw new Error('Could not resolve the WhatsApp group.');
   }
 
-  groups[target] = groupId;
-  await mkdir(dirname(groupConfigPath), { recursive: true });
-  const tempPath = `${groupConfigPath}.${process.pid}.tmp`;
-  await writeFile(tempPath, JSON.stringify(groups), { mode: 0o600 });
-  await rename(tempPath, groupConfigPath);
+  const write = groupConfigWrite.then(async () => {
+    const nextGroups = { ...groups, [target]: groupId };
+    await mkdir(dirname(groupConfigPath), { recursive: true });
+    const tempPath = `${groupConfigPath}.${process.pid}.tmp`;
+    await writeFile(tempPath, JSON.stringify(nextGroups), { mode: 0o600 });
+    await rename(tempPath, groupConfigPath);
+    groups[target] = groupId;
+  });
+  groupConfigWrite = write.catch(() => {});
+  await write;
   return groupId;
 }
 
@@ -134,10 +139,12 @@ client.on('ready', async () => {
 client.on('authenticated', () => console.info('WhatsApp account authenticated.'));
 client.on('auth_failure', () => {
   ready = false;
+  latestQr = '';
   console.error('WhatsApp authentication failed; remove the persisted session and pair again.');
 });
 client.on('disconnected', () => {
   ready = false;
+  latestQr = '';
   console.error('WhatsApp sender disconnected.');
 });
 
@@ -167,7 +174,17 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
 
-app.get('/qr', (_request, response) => {
+app.get('/qr', (request, response) => {
+  response.setHeader('cache-control', 'no-store');
+  response.setHeader('x-frame-options', 'DENY');
+  const authorization = request.get('authorization') ?? '';
+  const credentials = authorization.startsWith('Basic ')
+    ? Buffer.from(authorization.slice(6), 'base64').toString('utf8')
+    : '';
+  if (!credentials.startsWith('pairing:') || !isAuthorized(credentials.slice('pairing:'.length))) {
+    response.setHeader('www-authenticate', 'Basic realm="WhatsApp pairing"');
+    return response.status(401).send('Pairing authentication required.');
+  }
   response.setHeader('content-type', 'text/html; charset=utf-8');
   if (ready) {
     return response.send(
@@ -182,6 +199,13 @@ app.get('/qr', (_request, response) => {
   return response.send(
     `<!doctype html><html><head><meta http-equiv="refresh" content="5"></head><body style="font-family:sans-serif;background:#111;color:#fff;display:grid;place-items:center;min-height:100vh;margin:0"><div style="text-align:center"><h3 style="margin:0 0 12px">Scan with WhatsApp</h3>${renderQrSvg(latestQr)}<p style="color:#aaa;font-size:12px">Linked Devices &rarr; Link a Device (auto-refreshes)</p></div></body></html>`
   );
+});
+
+app.get('/groups/status', (request, response) => {
+  if (!isAuthorized(request.get('x-secret'))) {
+    return response.status(401).json({ error: 'Unauthorized' });
+  }
+  return response.json({ cleaningConfigured: Boolean(groups.cleaning) });
 });
 
 app.post('/groups/:target/invite', async (request, response) => {

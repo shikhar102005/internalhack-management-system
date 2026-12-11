@@ -310,7 +310,7 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
     handler: async (request) => {
       const supabase = getSupabaseAdmin();
       const safeFile = request.body.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const fileKey = request.body.folder === 'lost-found'
+      const fileKey = request.body.folder === 'lost-found' || request.body.folder === 'hostel'
         ? randomUUID() + safeFile.slice(safeFile.lastIndexOf('.')).toLowerCase()
         : `${Date.now()}-${safeFile}`;
       const objectPath = `${request.body.folder}/${request.currentUser!.id}/${fileKey}`;

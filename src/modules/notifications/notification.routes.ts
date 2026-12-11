@@ -120,15 +120,20 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
               pushEnabled: z.boolean().default(true),
             })
           )
-          .min(1),
+          .min(1)
+          .max(platformModuleEnum.options.length)
+          .refine((items) => new Set(items.map(({ module }) => module)).size === items.length, {
+            message: 'Each module may appear only once.',
+          }),
       }),
     },
     handler: async (request) => {
       const prisma = getPrisma();
       const userId = request.currentUser!.id;
+      const preferences = [...request.body.preferences].sort((a, b) => a.module.localeCompare(b.module));
 
       await prisma.$transaction(
-        request.body.preferences.map((pref) =>
+        preferences.map((pref) =>
           prisma.notificationPreference.upsert({
             where: { userId_module: { userId, module: pref.module } },
             update: {
@@ -154,33 +159,54 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
     },
   });
 
-  // Server-Sent Events (SSE) live push stream complementing Supabase Realtime
-  app.get('/api/v1/notifications/stream', { preHandler: [requireAuth] }, async (request, reply) => {
+  const activeStreams = new Set<() => void>();
+  const streamsPerUser = new Map<string, number>();
+  app.addHook('preClose', async () => {
+    for (const close of activeStreams) close();
+  });
+
+  app.get('/api/v1/notifications/stream', { preHandler: [requireAuth], exposeHeadRoute: false }, async (request, reply) => {
     const userId = request.currentUser!.id;
-    reply.raw.writeHead(200, {
+    const count = streamsPerUser.get(userId) ?? 0;
+    if (count >= 3) throw Errors.tooManyRequests('Too many open notification streams.');
+    if (activeStreams.size >= 500) throw Errors.serviceUnavailable('Notification streams are at capacity.');
+
+    const response = reply.raw;
+    reply.hijack();
+    for (const [name, value] of Object.entries(reply.getHeaders())) {
+      if (value !== undefined) response.setHeader(name, value);
+    }
+    response.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
     });
-
-    reply.raw.write(`event: connected\ndata: ${JSON.stringify({ userId })}\n\n`);
-
-    const onNotification = (notification: unknown) => {
-      reply.raw.write(`event: notification\ndata: ${JSON.stringify(notification)}\n\n`);
-    };
-
-    const heartbeat = setInterval(() => {
-      reply.raw.write(': keepalive\n\n');
-    }, 25000);
 
     const channel = `user:${userId}`;
-    notificationBus.on(channel, onNotification);
-
-    request.raw.on('close', () => {
+    const close = () => {
+      cleanup();
+      response.end();
+    };
+    const cleanup = () => {
+      if (!activeStreams.delete(close)) return;
       clearInterval(heartbeat);
       notificationBus.off(channel, onNotification);
-    });
+      const remaining = (streamsPerUser.get(userId) ?? 1) - 1;
+      if (remaining) streamsPerUser.set(userId, remaining);
+      else streamsPerUser.delete(userId);
+    };
+    const write = (message: string) => {
+      if (!response.destroyed && !response.write(message)) response.destroy();
+    };
+    const onNotification = (notification: unknown) => {
+      write(`event: notification\ndata: ${JSON.stringify(notification)}\n\n`);
+    };
+    const heartbeat = setInterval(() => write(': keepalive\n\n'), 25_000);
 
-    return reply;
+    activeStreams.add(close);
+    streamsPerUser.set(userId, count + 1);
+    response.once('close', cleanup);
+    notificationBus.on(channel, onNotification);
+    write(`event: connected\ndata: ${JSON.stringify({ userId })}\n\n`);
   });
 }

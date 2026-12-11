@@ -385,8 +385,17 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
       });
       if (!listing) throw Errors.notFound('Mess credit listing');
 
+      const userId = request.currentUser!.id;
       const inquiries = await prisma.messCreditInquiry.findMany({
-        where: { listingId: listing.id },
+        where: {
+          listingId: listing.id,
+          ...(listing.sellerId === userId ? {} : {
+            OR: [
+              { senderId: userId },
+              { senderId: listing.sellerId, listing: { inquiries: { some: { senderId: userId } } } },
+            ],
+          }),
+        },
         include: { sender: { select: { id: true, fullName: true, regNo: true } } },
         orderBy: { createdAt: 'asc' },
       });

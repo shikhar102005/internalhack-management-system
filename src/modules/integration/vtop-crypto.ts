@@ -3,6 +3,7 @@ import { env } from '../../config/env.js';
 
 const ALGORITHM = 'aes-256-gcm';
 const SALT = 'vitsy-vtop-aes-256-gcm-v1';
+let cachedKey: { secret: string; key: Buffer } | undefined;
 
 function deriveKey(secretOverride?: string): Buffer {
   const configured =
@@ -14,7 +15,10 @@ function deriveKey(secretOverride?: string): Buffer {
     throw new Error('VTOP_CREDENTIALS_SECRET or SUPABASE_JWT_SECRET must be configured in production.');
   }
 
-  return scryptSync(configured ?? 'vitsy-local-dev-vtop-key', SALT, 32);
+  const secret = configured ?? 'vitsy-local-dev-vtop-key';
+  if (secretOverride !== undefined) return scryptSync(secret, SALT, 32);
+  if (cachedKey?.secret !== secret) cachedKey = { secret, key: scryptSync(secret, SALT, 32) };
+  return cachedKey.key;
 }
 
 /**

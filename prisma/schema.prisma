@@ -325,6 +325,7 @@ model NavNode {
 
   @@unique([floorId, code])
   @@index([code])
+  @@index([searchableText(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_nav_nodes_searchable_trgm")
   @@map("nav_nodes")
 }
 
@@ -469,7 +470,7 @@ model MessCreditWatch {
 }
 
 model MessCreditBalance {
-  id               String   @id @default(uuid()) @db.Uuid
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId           String   @map("user_id") @db.Uuid
   messId           String   @map("mess_id") @db.Uuid
   remainingCredits Int      @default(0) @map("remaining_credits")
@@ -484,7 +485,7 @@ model MessCreditBalance {
 }
 
 model MessCreditTransaction {
-  id            String                      @id @default(uuid()) @db.Uuid
+  id            String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   listingId     String                      @map("listing_id") @db.Uuid
   sellerId      String                      @map("seller_id") @db.Uuid
   buyerId       String                      @map("buyer_id") @db.Uuid
@@ -509,7 +510,7 @@ model MessCreditTransaction {
 }
 
 model MessCreditUsageLog {
-  id               String   @id @default(uuid()) @db.Uuid
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId           String   @map("user_id") @db.Uuid
   messId           String?  @map("mess_id") @db.Uuid
   consumedDate     DateTime @map("consumed_date")
@@ -551,6 +552,8 @@ model LostFoundItem {
   foundMatches LostFoundMatch[] @relation("FoundSide")
 
   @@index([kind, status, category])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_lost_found_items_title_trgm")
+  @@index([description(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_lost_found_items_description_trgm")
   @@map("lost_found_items")
 }
 
@@ -673,6 +676,7 @@ model SharedNote {
   votes    NoteVote[]
 
   @@index([courseId, facultyName])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_shared_notes_title_trgm")
   @@map("shared_notes")
 }
 
@@ -968,10 +972,11 @@ model NotificationOutbox {
   attempts        Int          @default(0)
   lastError       String?      @map("last_error")
   createdAt       DateTime     @default(now()) @map("created_at")
+  nextAttemptAt   DateTime     @default(now()) @map("next_attempt_at")
   sentAt          DateTime?    @map("sent_at")
 
   hostelRequest HostelRequest? @relation(fields: [hostelRequestId], references: [id], onDelete: Cascade)
 
-  @@index([status, createdAt])
+  @@index([status, nextAttemptAt, createdAt])
   @@map("notification_outbox")
 }

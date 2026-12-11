@@ -113,6 +113,11 @@ function cookiesToHeader(cookies: VtopCookie[]): string {
   return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
 }
 
+function isChotaDhobiPortalUrl(value: string): boolean {
+  const url = URL.parse(value);
+  return Boolean(url && url.origin === CHOTA_DHOBI_BASE && !url.username && !url.password);
+}
+
 async function fetchChotaDhobiWithJar(
   url: string,
   init: RequestInit & { cookies: VtopCookie[]; referer?: string; origin?: string }
@@ -121,8 +126,13 @@ async function fetchChotaDhobiWithJar(
   let currentUrl = url;
   let method = (init.method ?? 'GET').toUpperCase();
   let body = init.body;
+  const timeout = AbortSignal.timeout(12_000);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
 
   for (let hop = 0; hop < 6; hop += 1) {
+    if (!isChotaDhobiPortalUrl(currentUrl)) {
+      throw Errors.badRequest('The laundry portal URL is outside the configured origin.');
+    }
     const headers: Record<string, string> = {
       'User-Agent': BROWSER_UA,
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/png,image/webp,*/*;q=0.8',
@@ -137,12 +147,13 @@ async function fetchChotaDhobiWithJar(
       headers,
       body: method === 'GET' || method === 'HEAD' ? undefined : body,
       redirect: 'manual',
-      signal: init.signal ?? AbortSignal.timeout(12_000),
+      signal,
     });
 
     jar = mergeSetCookies(jar, res.headers.getSetCookie?.() ?? []);
     const location = res.headers.get('location');
     if (location && res.status >= 300 && res.status < 400) {
+      await res.body?.cancel();
       currentUrl = new URL(location, currentUrl).toString();
       if (res.status === 301 || res.status === 302 || res.status === 303) {
         method = 'GET';
@@ -445,16 +456,16 @@ export function parseChotaDhobiDashboardHtml(
       .replace(/\s+/g, ' ')
       .trim() || undefined;
 
-  const createdMatch = bodyText.match(/Created\s*Wash\s*[:\-]?\s*(\d+)/i);
-  const inProgressMatch = bodyText.match(/In\s*Progress\s*[:\-]?\s*(\d+)/i);
+  const createdMatch = bodyText.match(/Created\s*Wash\s*[:-]?\s*(\d+)/i);
+  const inProgressMatch = bodyText.match(/In\s*Progress\s*[:-]?\s*(\d+)/i);
   const remainingCardMatch =
-    bodyText.match(/Remaining\s*Wash(?:es)?\s*[:\-]?\s*(\d+)/i) ??
-    bodyText.match(/(?:remaining|balance|left|available)\s*(?:washes|cycles|credits)?\s*[:\-]?\s*(\d+)/i) ??
+    bodyText.match(/Remaining\s*Wash(?:es)?\s*[:-]?\s*(\d+)/i) ??
+    bodyText.match(/(?:remaining|balance|left|available)\s*(?:washes|cycles|credits)?\s*[:-]?\s*(\d+)/i) ??
     bodyText.match(/(\d+)\s*(?:washes?\s*(?:left|remaining|available))/i);
 
-  const totalMatch = bodyText.match(/(?:total|allowed|plan)\s*(?:washes|cycles)?\s*[:\-]?\s*(\d+)/i);
-  const roomMatch = bodyText.match(/(?:room|hostel|block)\s*[:\-]?\s*([A-Z]{1,4}[-\s]?\d{1,4}[A-Z]?)/i);
-  const planMatch = bodyText.match(/(?:plan|package)\s*[:\-]\s*([A-Za-z0-9\s-]{3,40})/i);
+  const totalMatch = bodyText.match(/(?:total|allowed|plan)\s*(?:washes|cycles)?\s*[:-]?\s*(\d+)/i);
+  const roomMatch = bodyText.match(/(?:room|hostel|block)\s*[:-]?\s*([A-Z]{1,4}[-\s]?\d{1,4}[A-Z]?)/i);
+  const planMatch = bodyText.match(/(?:plan|package)\s*[:-]\s*([A-Za-z0-9\s-]{3,40})/i);
 
   const washes = parseTableRecords(html, 'Recorded');
   const formInfo = parseCreateWashFormFields(html);
@@ -489,7 +500,7 @@ async function hydrateAllChotaDhobiSections(
 ): Promise<{ cookies: VtopCookie[]; dashboard: ChotaDhobiDashboard }> {
   const base = parseChotaDhobiDashboardHtml(dashHtml, applicationNumber);
   const links = discoverSidebarLinks(dashHtml, dashUrl);
-  let jar = [...initialCookies];
+  const jar = [...initialCookies];
 
   const fetchSection = async (url: string | null) => {
     if (!url) return null;
@@ -683,7 +694,10 @@ const defaultChotaDhobiAdapter: ChotaDhobiAdapter = {
       if (!browser) browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
 
       try {
-        const context = await browser.newContext({ userAgent: BROWSER_UA });
+        const context = await browser.newContext({ userAgent: BROWSER_UA, serviceWorkers: 'block' });
+        await context.route('**/*', (route) =>
+          isChotaDhobiPortalUrl(route.request().url()) ? route.continue() : route.abort()
+        );
         if (cookies.length > 0) {
           await context.addCookies(
             cookies.map((c) => ({
@@ -702,7 +716,8 @@ const defaultChotaDhobiAdapter: ChotaDhobiAdapter = {
         if (!page.url().includes('/student/login')) {
           if (orderNo) {
             const rowBtn = page
-              .locator(`tr:has-text("${orderNo}") button:has-text("View QR"), tr:has-text("${orderNo}") a:has-text("View QR")`)
+              .locator('tr').filter({ hasText: orderNo })
+              .locator('button:has-text("View QR"), a:has-text("View QR")')
               .first();
             if ((await rowBtn.count()) > 0) {
               await rowBtn.click().catch(() => undefined);
@@ -1015,6 +1030,9 @@ export async function getChotaDhobiQrForUser(
   user: UserProfile,
   input: { qrUrl?: string; orderNo?: string }
 ) {
+  if (input.qrUrl && !isChotaDhobiPortalUrl(input.qrUrl)) {
+    throw Errors.badRequest('The laundry QR URL must belong to the configured portal.');
+  }
   const stored = readStoredChotaDhobi(user);
   if (!stored) {
     throw Errors.unauthorized('Connect your Chota Dhobi account first.');

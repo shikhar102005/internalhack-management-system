@@ -10,94 +10,40 @@ import {
   assertAllowedCampusEmail,
   createRequireAuth,
   getAllowedCampusDomains,
+  profileRegistrationNumber,
+  upsertStudentProfile,
   verifySupabaseJwt,
 } from '../../plugins/auth.js';
-
-interface UpsertProfileInput {
-  supabaseUserId: string;
-  email: string;
-  fullName: string;
-  regNo?: string;
-}
 
 function profileForClient(user: UserProfile) {
   const { vtopCookiesEncrypted: _privateConnection, vtopPasswordEncrypted: _privatePassword, ...profile } = user;
   return profile;
 }
 
-async function upsertStudentProfile({
-  supabaseUserId,
-  email,
-  fullName,
-  regNo,
-}: UpsertProfileInput) {
-  const prisma = getPrisma();
-  return prisma.userProfile.upsert({
-    where: { supabaseUserId },
-    update: {
-      vitEmail: email,
-      ...(fullName ? { fullName } : {}),
-      ...(regNo ? { regNo } : {}),
-    },
-    create: {
-      supabaseUserId,
-      vitEmail: email,
-      fullName: fullName || email.split('@')[0] || 'VIT Student',
-      regNo: regNo ?? null,
-      role: 'STUDENT',
-    },
-  });
+function parseRedirectUrl(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    const localHttp = env.NODE_ENV !== 'production' && url.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    return (url.protocol === 'https:' || localHttp) && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
 }
 
-function resolveSafeRedirectUrl(requestedRedirectTo?: string, requestHost?: string): string {
-  const rawOrigins = env.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean);
-  const allowAnyCors = rawOrigins.includes('*');
-  const corsOrigins = rawOrigins.filter((origin) => origin !== '*');
-  const defaultOrigin = corsOrigins[1] ?? corsOrigins[0] ?? 'http://localhost:5173';
-  const fallback = `${defaultOrigin.replace(/\/$/, '')}/dashboard/notifications`;
-
-  if (!requestedRedirectTo) {
-    return fallback;
+function resolveSafeRedirectUrl(requestedRedirectTo?: string): string {
+  const origins = env.CORS_ORIGIN.split(',').flatMap((value) => {
+    const url = parseRedirectUrl(value.trim());
+    return url && url.pathname === '/' && !url.search && !url.hash && !url.hostname.includes('*')
+      ? [url.origin]
+      : [];
+  });
+  const defaultOrigin = origins[1] ?? origins[0];
+  const redirectTo = requestedRedirectTo ?? (defaultOrigin && `${defaultOrigin}/dashboard/notifications`);
+  const parsed = redirectTo && parseRedirectUrl(redirectTo);
+  if (!parsed || !origins.includes(parsed.origin)) {
+    throw Errors.badRequest('OAuth redirect origin must be explicitly configured in CORS_ORIGIN.');
   }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(requestedRedirectTo);
-  } catch {
-    throw Errors.badRequest('Invalid OAuth redirect URL.');
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw Errors.badRequest('Invalid OAuth redirect URL protocol.');
-  }
-
-  const isLocalDevOrigin =
-    parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-
-  const isSameRequestHost =
-    Boolean(requestHost) &&
-    parsed.host.toLowerCase() === requestHost!.split(',')[0]?.trim().toLowerCase() &&
-    (parsed.protocol === 'https:' || isLocalDevOrigin);
-
-  const isTrustedPreviewOrigin =
-    parsed.protocol === 'https:' &&
-    (/\.(app\.github\.dev|githubpreview\.dev|vercel\.app|netlify\.app|onrender\.com|up\.railway\.app|fly\.dev)$/i.test(parsed.hostname));
-
-  const matchesCorsOrigin =
-    allowAnyCors ||
-    corsOrigins.some((allowed) => {
-      if (allowed === parsed.origin) return true;
-      if (allowed.includes('*')) {
-        const escaped = allowed.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '[^/]+');
-        return new RegExp(`^${escaped}$`, 'i').test(parsed.origin);
-      }
-      return false;
-    });
-
-  if (!isLocalDevOrigin && !isSameRequestHost && !isTrustedPreviewOrigin && !matchesCorsOrigin) {
-    throw Errors.badRequest('OAuth redirect origin is not permitted by CORS_ORIGIN.');
-  }
-
   return parsed.toString();
 }
 
@@ -154,10 +100,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     handler: async (request) => {
+      const redirectTo = resolveSafeRedirectUrl(request.query.redirectTo);
       const supabase = getSupabaseAnon();
-      const forwardedHost = request.headers['x-forwarded-host'];
-      const requestHost = typeof forwardedHost === 'string' ? forwardedHost : request.headers.host;
-      const redirectTo = resolveSafeRedirectUrl(request.query.redirectTo, requestHost);
       const allowedDomains = getAllowedCampusDomains();
       const singleDomain =
         env.RESTRICT_TO_VIT_DOMAINS && allowedDomains.length === 1 ? allowedDomains[0] : undefined;
@@ -213,6 +157,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         supabaseUserId: claims.sub,
         email,
         fullName: claims.fullName ?? email.split('@')[0] ?? 'VIT Student',
+        regNo: claims.regNo,
       });
 
       return {
@@ -247,23 +192,20 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { full_name: fullName } },
+        options: { data: { full_name: fullName, ...(regNo ? { reg_no: regNo } : {}) } },
       });
 
       if (error || !data.user) {
         throw Errors.badRequest(error?.message ?? 'Failed to register user in Supabase Auth');
       }
 
-      const profile = await upsertStudentProfile({
-        supabaseUserId: data.user.id,
-        email,
-        fullName,
-        regNo,
-      });
+      const profile = data.session
+        ? await upsertStudentProfile({ supabaseUserId: data.user.id, email, fullName, regNo })
+        : null;
 
       reply.code(201);
       return {
-        user: profileForClient(profile),
+        user: profile ? profileForClient(profile) : null,
         session: data.session
           ? {
               accessToken: data.session.access_token,
@@ -309,6 +251,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         supabaseUserId: data.user.id,
         email: resolvedEmail,
         fullName,
+        regNo: profileRegistrationNumber(data.user.user_metadata?.reg_no),
       });
 
       return {

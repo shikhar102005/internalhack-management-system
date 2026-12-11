@@ -37,6 +37,9 @@ class SenderClient extends Client {
     const waitForFunction = page.waitForFunction.bind(page);
     page.waitForFunction = (predicate, options, ...args) =>
       waitForFunction(predicate, { polling: 250, ...options }, ...args);
+    const network = await page.createCDPSession();
+    await network.send('Network.enable');
+    await network.send('Network.setBlockedURLs', { urls: ['*.woff', '*.woff2'] });
     return super.initWebVersionCache();
   }
 }
@@ -47,6 +50,7 @@ const client = new SenderClient({
   }),
   authTimeoutMs: 75_000,
   puppeteer: {
+    headless: 'shell',
     ...(process.env.PUPPETEER_EXECUTABLE_PATH
       ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH }
       : {}),
@@ -54,8 +58,8 @@ const client = new SenderClient({
       '--no-sandbox',
       '--disable-setuid-sandbox',
       '--disable-gpu',
-      '--renderer-process-limit=2',
-      '--js-flags=--max-old-space-size=448',
+      '--renderer-process-limit=1',
+      '--js-flags=--max-old-space-size=416 --max-semi-space-size=4',
       '--blink-settings=imagesEnabled=false',
     ],
   },

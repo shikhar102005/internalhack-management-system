@@ -565,6 +565,10 @@ export interface HostelRequestRecord {
   deliveryStatus: string;
 }
 
+export function isHostelDeliveryPending(status: string) {
+  return status === 'PENDING' || status === 'AWAITING_CONFIRMATION';
+}
+
 export interface VtopStatusResponse {
   connected: boolean;
   hasActiveSession?: boolean;

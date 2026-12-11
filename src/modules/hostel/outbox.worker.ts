@@ -6,8 +6,10 @@ import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAdmin } from '../../lib/supabase.js';
 import {
   createNotificationChannel,
+  DELIVERY_UNCONFIRMED,
   getWhatsAppGroupStatus,
   NOTIFICATION_CHANNEL_NAME,
+  UnconfirmedWhatsAppDelivery,
   type NotificationChannel,
 } from './notification-channel.js';
 
@@ -20,6 +22,8 @@ interface OutboxRecord {
   payload: unknown;
   attempts: number;
   photoPath?: string | null;
+  whatsappMessageId?: string | null;
+  dispatchStartedAt?: Date | null;
 }
 
 const messageSchema = z.object({
@@ -38,26 +42,42 @@ export async function deliverOutboxRecord(
   updateOutbox: (
     id: string,
     data: {
-      attempts: number;
+      attempts?: number;
       lastError: string | null;
       status: 'PENDING' | 'SENT' | 'FAILED';
       sentAt?: Date;
       nextAttemptAt?: Date;
+      whatsappMessageId?: string;
     }
   ) => Promise<void>,
   signPhoto = createPhotoUrl
 ): Promise<void> {
   const parsed = messageSchema.safeParse(record.payload);
   const attempts = record.attempts + 1;
+  if (record.whatsappMessageId && parsed.success) {
+    const status = await channel.checkDelivery(parsed.data.target, record.whatsappMessageId)
+      .catch(() => 'awaiting_confirmation' as const);
+    if (status === 'confirmed') {
+      await updateOutbox(record.id, { status: 'SENT', lastError: null, sentAt: new Date() });
+    } else if (status === 'failed') {
+      await updateOutbox(record.id, { status: 'FAILED', lastError: 'WhatsApp reported a delivery failure.' });
+    } else {
+      await updateOutbox(record.id, {
+        status: 'PENDING', lastError: null, nextAttemptAt: new Date(Date.now() + 15_000),
+      });
+    }
+    return;
+  }
 
+  let receipt: Awaited<ReturnType<NotificationChannel['send']>>;
   try {
     if (!parsed.success || record.channel !== NOTIFICATION_CHANNEL_NAME) {
       throw new Error('Outbox notification payload or channel is invalid.');
     }
     const imageUrl = record.photoPath ? await signPhoto(record.photoPath) : parsed.data.imageUrl;
-    await channel.send({ ...parsed.data, imageUrl });
+    receipt = await channel.send({ ...parsed.data, imageUrl });
   } catch (error) {
-    const retry = attempts < MAX_ATTEMPTS;
+    const retry = !(error instanceof UnconfirmedWhatsAppDelivery) && attempts < MAX_ATTEMPTS;
     await updateOutbox(record.id, {
       attempts,
       lastError: retryableErrorMessage(error),
@@ -67,7 +87,10 @@ export async function deliverOutboxRecord(
     return;
   }
 
-  await updateOutbox(record.id, { attempts, lastError: null, status: 'SENT', sentAt: new Date() });
+  const delivery = receipt.status === 'confirmed'
+    ? { status: 'SENT' as const, sentAt: new Date() }
+    : { status: 'PENDING' as const, nextAttemptAt: new Date(Date.now() + 5_000) };
+  await updateOutbox(record.id, { ...delivery, attempts, lastError: null, whatsappMessageId: receipt.messageId });
 }
 
 async function createPhotoUrl(path: string): Promise<string> {
@@ -82,23 +105,34 @@ export async function processPendingOutbox(
   prisma: PrismaClient = getPrisma(),
   channel: NotificationChannel = createNotificationChannel()
 ): Promise<number> {
-  return prisma.$transaction(async (transaction) => {
+  const record = await prisma.$transaction(async (transaction) => {
     const [record] = await transaction.$queryRaw<OutboxRecord[]>`
-      SELECT outbox.id, outbox.channel, outbox.payload, outbox.attempts, request.photo_path AS "photoPath"
+      SELECT outbox.id, outbox.channel, outbox.payload, outbox.attempts, request.photo_path AS "photoPath",
+        outbox.whatsapp_message_id AS "whatsappMessageId", outbox.dispatch_started_at AS "dispatchStartedAt"
       FROM notification_outbox AS outbox
       LEFT JOIN hostel_requests AS request ON request.id = outbox.hostel_request_id
       WHERE outbox.status = 'PENDING'::"OutboxStatus" AND outbox.next_attempt_at <= CURRENT_TIMESTAMP
+        AND (outbox.dispatch_started_at IS NULL OR outbox.dispatch_started_at <= CURRENT_TIMESTAMP - INTERVAL '2 minutes')
       ORDER BY outbox.next_attempt_at ASC, outbox.created_at ASC
       LIMIT 1
       FOR UPDATE OF outbox SKIP LOCKED
     `;
 
-    if (!record) return 0;
-    await deliverOutboxRecord(record, channel, async (id, data) => {
-      await transaction.notificationOutbox.update({ where: { id }, data });
+    if (!record) return null;
+    const interrupted = record.dispatchStartedAt && !record.whatsappMessageId;
+    await transaction.notificationOutbox.update({
+      where: { id: record.id },
+      data: interrupted
+        ? { status: 'FAILED', lastError: DELIVERY_UNCONFIRMED, dispatchStartedAt: null }
+        : { dispatchStartedAt: new Date() },
     });
-    return 1;
-  }, { timeout: 65_000 });
+    return interrupted ? null : record;
+  });
+  if (!record) return 0;
+  await deliverOutboxRecord(record, channel, async (id, data) => {
+    await prisma.notificationOutbox.update({ where: { id }, data: { ...data, dispatchStartedAt: null } });
+  });
+  return 1;
 }
 
 export function registerHostelOutboxWorker(app: FastifyInstance): void {
@@ -119,7 +153,7 @@ export function registerHostelOutboxWorker(app: FastifyInstance): void {
       try {
         if (Date.now() - senderCheckedAt >= 5_000) {
           senderCheckedAt = Date.now();
-          senderReady = await getWhatsAppGroupStatus().then(status => status.ready === true).catch(() => false);
+          senderReady = await getWhatsAppGroupStatus().then(status => status.ready && status.deliveryReceipts === true).catch(() => false);
         }
         if (senderReady && !stopping && await processPendingOutbox()) continue;
       } catch (error) {

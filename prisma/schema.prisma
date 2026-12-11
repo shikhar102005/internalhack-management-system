@@ -975,6 +975,8 @@ model NotificationOutbox {
   createdAt       DateTime     @default(now()) @map("created_at")
   nextAttemptAt   DateTime     @default(now()) @map("next_attempt_at")
   sentAt          DateTime?    @map("sent_at")
+  whatsappMessageId String?    @map("whatsapp_message_id")
+  dispatchStartedAt DateTime?  @map("dispatch_started_at")
 
   hostelRequest HostelRequest? @relation(fields: [hostelRequestId], references: [id], onDelete: Cascade)
 

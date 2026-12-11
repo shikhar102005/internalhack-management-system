@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
-import { apiRequest, getStoredSession, type HostelRequestRecord } from '../lib/api.ts';
+import { apiRequest, getStoredSession, isHostelDeliveryPending, type HostelRequestRecord } from '../lib/api.ts';
 
 interface PopupState {
   id: string;
   text: string;
-  kind: 'success' | 'error';
+  kind: 'success' | 'error' | 'notice';
 }
 
 export function notifyHostelRequestQueued(request: HostelRequestRecord): void {
@@ -59,7 +59,7 @@ export function HostelDeliveryNotifier() {
         if (cancelled) return;
 
         for (const req of res.requests) {
-          if (req.deliveryStatus === 'PENDING') {
+          if (isHostelDeliveryPending(req.deliveryStatus)) {
             pendingRequestsRef.current.set(req.id, req);
             continue;
           }
@@ -70,7 +70,7 @@ export function HostelDeliveryNotifier() {
             if (req.deliveryStatus === 'SENT') {
               setPopup({
                 id: `${req.id}-sent`,
-                text: `${kindLabel} message sent to WhatsApp for Room ${roomLabel}.`,
+                text: `WhatsApp confirmed delivery of the ${kindLabel.toLowerCase()} message for Room ${roomLabel}.`,
                 kind: 'success',
               });
             } else if (req.deliveryStatus === 'FAILED') {
@@ -78,6 +78,12 @@ export function HostelDeliveryNotifier() {
                 id: `${req.id}-failed`,
                 text: `${kindLabel} message failed to send for Room ${roomLabel}.`,
                 kind: 'error',
+              });
+            } else if (req.deliveryStatus === 'UNCONFIRMED') {
+              setPopup({
+                id: `${req.id}-unconfirmed`,
+                text: `WhatsApp has not confirmed delivery of the ${kindLabel.toLowerCase()} message for Room ${roomLabel}.`,
+                kind: 'notice',
               });
             }
           }
@@ -110,15 +116,18 @@ export function HostelDeliveryNotifier() {
       className={`fixed top-4 left-1/2 z-50 flex w-[min(92vw,460px)] -translate-x-1/2 items-center gap-3.5 rounded-2xl border px-5 py-4 shadow-2xl backdrop-blur-md ${
         popup.kind === 'error'
           ? 'border-[#e5484d] bg-[#2c1619]/95 text-[#ffd7dc]'
-          : 'border-[#30a46c] bg-[#142a20]/95 text-[#d5f7e6]'
+          : popup.kind === 'notice'
+            ? 'border-[#e2b958] bg-[#2b2515]/95 text-[#ffe6a2]'
+            : 'border-[#30a46c] bg-[#142a20]/95 text-[#d5f7e6]'
       }`}
     >
       <div
         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-          popup.kind === 'error' ? 'bg-[#e5484d]/20 text-[#ff8b94]' : 'bg-[#30a46c]/20 text-[#6ee7b7]'
+          popup.kind === 'error' ? 'bg-[#e5484d]/20 text-[#ff8b94]'
+            : popup.kind === 'notice' ? 'bg-[#e2b958]/20 text-[#ffe6a2]' : 'bg-[#30a46c]/20 text-[#6ee7b7]'
         }`}
       >
-        {popup.kind === 'error' ? (
+        {popup.kind !== 'success' ? (
           <AlertCircle className="h-5 w-5" aria-hidden="true" />
         ) : (
           <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
@@ -126,7 +135,7 @@ export function HostelDeliveryNotifier() {
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-bold leading-tight">
-          {popup.kind === 'error' ? 'Message Failed to Send' : 'Message Sent'}
+          {popup.kind === 'error' ? 'Message Failed to Send' : popup.kind === 'notice' ? 'Delivery Unconfirmed' : 'Message Delivered'}
         </p>
         <p className="mt-0.5 text-xs leading-snug opacity-90">{popup.text}</p>
       </div>

@@ -7,12 +7,21 @@ export interface HostelNotificationMessage {
 }
 
 export interface NotificationChannel {
-  send(message: HostelNotificationMessage): Promise<void>;
+  send(message: HostelNotificationMessage): Promise<{ messageId: string; status: 'confirmed' | 'awaiting_confirmation' }>;
+  checkDelivery(target: HostelNotificationMessage['target'], messageId: string): Promise<'confirmed' | 'awaiting_confirmation' | 'failed'>;
 }
 
 export const NOTIFICATION_CHANNEL_NAME = 'whatsappGroup';
+export const DELIVERY_UNCONFIRMED = 'WhatsApp delivery could not be verified.';
 const SENDER_TIMEOUT_MS = 10_000;
+const TEXT_SEND_TIMEOUT_MS = 52_000;
 const PHOTO_SEND_TIMEOUT_MS = 55_000;
+
+export class UnconfirmedWhatsAppDelivery extends Error {
+  constructor() {
+    super(DELIVERY_UNCONFIRMED);
+  }
+}
 
 export function createNotificationChannel(
   fetcher: typeof fetch = fetch
@@ -28,17 +37,40 @@ export function createNotificationChannel(
         {
           method: 'POST',
           redirect: 'error',
-          signal: AbortSignal.timeout(message.imageUrl ? PHOTO_SEND_TIMEOUT_MS : SENDER_TIMEOUT_MS),
+          signal: AbortSignal.timeout(message.imageUrl ? PHOTO_SEND_TIMEOUT_MS : TEXT_SEND_TIMEOUT_MS),
           headers: {
             'content-type': 'application/json',
             'x-secret': env.WHATSAPP_SENDER_SECRET,
           },
           body: JSON.stringify(message),
         }
-      );
+      ).catch(() => { throw new UnconfirmedWhatsAppDelivery(); });
+      const receipt = await response.json().catch(() => null) as { messageId?: unknown; status?: unknown } | null;
       if (!response.ok) {
+        if (receipt?.status === 'unconfirmed' || ([500, 502, 504].includes(response.status) && receipt?.status !== 'retryable')) {
+          throw new UnconfirmedWhatsAppDelivery();
+        }
         throw new Error(`WhatsApp sender returned HTTP ${response.status}.`);
       }
+      if (typeof receipt?.messageId !== 'string' || !/^[a-zA-Z0-9_.:@-]{1,240}$/.test(receipt.messageId) ||
+          (receipt.status !== 'confirmed' && receipt.status !== 'awaiting_confirmation')) {
+        throw new UnconfirmedWhatsAppDelivery();
+      }
+      return { messageId: receipt.messageId, status: receipt.status };
+    },
+    async checkDelivery(target, messageId) {
+      if (!env.WHATSAPP_SENDER_URL || !env.WHATSAPP_SENDER_SECRET) throw new Error('WhatsApp sender is not configured.');
+      const response = await fetcher(`${env.WHATSAPP_SENDER_URL.replace(/\/+$/, '')}/delivery-status`, {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(SENDER_TIMEOUT_MS),
+        headers: { 'content-type': 'application/json', 'x-secret': env.WHATSAPP_SENDER_SECRET },
+        body: JSON.stringify({ target, messageId }),
+      });
+      if (!response.ok) throw new Error('WhatsApp confirmation is temporarily unavailable.');
+      const receipt = await response.json() as { status?: unknown } | null;
+      if (receipt?.status === 'confirmed' || receipt?.status === 'failed') return receipt.status;
+      return 'awaiting_confirmation';
     },
   };
 }
@@ -69,7 +101,7 @@ export async function configureWhatsAppGroup(params: {
   }
 }
 
-export async function getWhatsAppGroupStatus(): Promise<{ ready: boolean; cleaningConfigured: boolean; maintenanceConfigured: boolean }> {
+export async function getWhatsAppGroupStatus(): Promise<{ ready: boolean; deliveryReceipts?: boolean; cleaningConfigured: boolean; maintenanceConfigured: boolean }> {
   if (!env.WHATSAPP_SENDER_URL || !env.WHATSAPP_SENDER_SECRET) {
     throw new Error('WhatsApp sender is not configured.');
   }

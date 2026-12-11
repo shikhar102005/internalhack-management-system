@@ -9,6 +9,21 @@ import { readVtopConnection } from '../integration/vtop-student-sync.js';
 import { isStoredNote, noteFileUrl, redirectToStoredNote, removeStoredNote, verifyNoteUpload } from './notes-storage.js';
 import { registerTimetableRoutes } from './timetable.routes.js';
 
+function upsertNoteCourse(
+  prisma: ReturnType<typeof getPrisma>,
+  rawCode: string,
+  rawCourseTitle?: string
+) {
+  const code = rawCode.trim().toUpperCase();
+  const cleanTitle = rawCourseTitle?.trim();
+  const namedTitle = cleanTitle && cleanTitle.toUpperCase() !== code ? cleanTitle : undefined;
+  return prisma.course.upsert({
+    where: { code },
+    update: namedTitle ? { title: namedTitle } : {},
+    create: { code, title: namedTitle ?? code, credits: 3 },
+  });
+}
+
 /**
  * Registers Module 4 (Academics: Multi-Faculty Notes, Study Groups, Timetable Free Slots) routes.
  */
@@ -114,16 +129,11 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
     handler: async (request, reply) => {
       const prisma = getPrisma();
       const user = request.currentUser!;
-      const code = request.body.courseCode.trim().toUpperCase();
       const fileUrl = request.body.filePath
         ? await verifyNoteUpload(user.id, request.body.filePath)
         : request.body.fileUrl!;
 
-      const course = await prisma.course.upsert({
-        where: { code },
-        update: {},
-        create: { code, title: request.body.courseTitle ?? code, credits: 3 },
-      });
+      const course = await upsertNoteCourse(prisma, request.body.courseCode, request.body.courseTitle);
 
       const note = await prisma.sharedNote.create({
         data: {
@@ -210,6 +220,60 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
       if (!note || !isStoredNote(note.fileUrl)) throw Errors.notFound('Shared note file');
       reply.header('Cache-Control', 'no-store');
       return reply.redirect(await redirectToStoredNote(note.fileUrl));
+    },
+  });
+
+  typed.route({
+    method: 'PATCH',
+    url: '/api/v1/academics/notes/:id',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Academics'],
+      summary: 'Update note metadata and course name for a note uploaded by the current student',
+      params: z.object({ id: z.string().uuid() }),
+      body: z.object({
+        courseCode: z.string().trim().min(3).max(30).optional(),
+        courseTitle: z.string().trim().max(160).optional(),
+        facultyName: z.string().trim().min(2).max(120).optional(),
+        title: z.string().trim().min(3).max(160).optional(),
+        moduleTag: z.string().trim().max(40).nullable().optional(),
+      }),
+    },
+    handler: async (request) => {
+      const prisma = getPrisma();
+      const user = request.currentUser!;
+      const existing = await prisma.sharedNote.findUnique({
+        where: { id: request.params.id },
+        include: { course: true },
+      });
+      if (!existing) throw Errors.notFound('Shared note');
+      if (existing.uploaderId !== user.id) {
+        throw Errors.forbidden('Only the student who posted this note can edit it.');
+      }
+
+      const nextCourseCode = request.body.courseCode?.trim().toUpperCase() ?? existing.course.code;
+      const shouldUpsertCourse =
+        request.body.courseCode !== undefined || request.body.courseTitle !== undefined;
+      const course = shouldUpsertCourse
+        ? await upsertNoteCourse(prisma, nextCourseCode, request.body.courseTitle)
+        : existing.course;
+
+      const updated = await prisma.sharedNote.update({
+        where: { id: existing.id },
+        data: {
+          courseId: course.id,
+          ...(request.body.title !== undefined ? { title: request.body.title } : {}),
+          ...(request.body.facultyName !== undefined ? { facultyName: request.body.facultyName } : {}),
+          ...(request.body.moduleTag !== undefined ? { moduleTag: request.body.moduleTag } : {}),
+        },
+        include: {
+          course: true,
+          uploader: { select: { id: true, fullName: true } },
+          votes: { where: { userId: user.id }, select: { userId: true }, take: 1 },
+        },
+      });
+      const { votes, ...rest } = updated;
+      return { note: { ...rest, fileUrl: noteFileUrl(rest), upvoted: Boolean(votes.length) } };
     },
   });
 

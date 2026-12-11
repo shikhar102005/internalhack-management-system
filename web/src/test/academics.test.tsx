@@ -242,11 +242,12 @@ describe('Academics page', () => {
       if (url === '/api/v1/utilities/storage/signed-upload') return json({ path, signedUrl });
       if (url === signedUrl) return json({});
       if (url === api + '/notes' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { courseCode: string; courseTitle?: string };
         notes = [
           {
-            ...JSON.parse(String(init.body)),
+            ...body,
             id: 'note-1',
-            course,
+            course: { id: 'c-soc', code: body.courseCode, title: body.courseTitle ?? body.courseCode },
             uploader: ownUploader,
             fileUrl: publishedUrl,
             upvoteCount: 0,
@@ -260,6 +261,18 @@ describe('Academics page', () => {
         notes = notes.filter((n) => (n as { id: string }).id !== 'note-1');
         return json({ deleted: true, id: 'note-1' });
       }
+      if (url === api + '/notes/note-1' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as {
+          title: string; facultyName: string; courseCode: string; courseTitle?: string;
+        };
+        notes = notes.map((n) => (n as { id: string }).id === 'note-1' ? {
+          ...(n as object),
+          title: body.title,
+          facultyName: body.facultyName,
+          course: { id: 'c-soc', code: body.courseCode, title: body.courseTitle ?? body.courseCode },
+        } : n);
+        return json({ note: notes[0] });
+      }
       return json({ notes, courses: [course], groups: [] });
     });
 
@@ -272,7 +285,8 @@ describe('Academics page', () => {
     const form = within(formElement);
     fireEvent.change(form.getByLabelText('Note title'), { target: { value: 'Quick deck' } });
     fireEvent.change(form.getByLabelText('Faculty name'), { target: { value: 'Prof. Nair' } });
-    fireEvent.change(form.getByLabelText('Course code'), { target: { value: course.code } });
+    fireEvent.change(form.getByLabelText('Course code'), { target: { value: 'BHUM106L' } });
+    expect(form.getByLabelText(/course name/i)).toHaveValue('');
     fireEvent.change(form.getByLabelText(/notes file/i), {
       target: {
         files: [new File(['pptx-bytes'], 'deck.pptx', {
@@ -284,10 +298,18 @@ describe('Academics page', () => {
 
     expect(await screen.findByRole('link', { name: 'Download notes' })).toHaveAttribute('href', publishedUrl);
     expect(screen.getByText('New', { exact: true })).toBeInTheDocument();
+    expect(screen.getByText('BHUM106L')).toBeInTheDocument();
+    expect(screen.queryByText(/BHUM106L\s*·\s*BHUM106L/)).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(signedUrl, expect.objectContaining({ method: 'PUT' }));
     expect(fetchMock).toHaveBeenCalledWith(api + '/notes', expect.objectContaining({
       method: 'POST', body: expect.stringContaining(`"filePath":"${path}"`),
     }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Quick deck' }));
+    const editForm = within(screen.getByRole('form', { name: 'Edit Quick deck' }));
+    fireEvent.change(editForm.getByLabelText('Course name'), { target: { value: 'Principles of Sociology' } });
+    fireEvent.click(editForm.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('BHUM106L · Principles of Sociology')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Quick deck' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));

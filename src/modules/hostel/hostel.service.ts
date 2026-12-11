@@ -45,6 +45,7 @@ export async function createHostelRequest(params: {
   description?: string;
   photoPath?: string;
   notification: HostelNotificationMessage;
+  awaitingMembership?: boolean;
 }) {
   const prisma = getPrisma();
 
@@ -64,7 +65,7 @@ export async function createHostelRequest(params: {
       data: {
         hostelRequestId: request.id,
         channel: NOTIFICATION_CHANNEL_NAME,
-        payload: { ...params.notification },
+        payload: { ...params.notification, ...(params.awaitingMembership ? { verifyMembership: true } : {}) },
       },
     });
 

@@ -502,6 +502,35 @@ describe('Fastify App Integration & Contracts', () => {
     expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledOnce();
   });
 
+  it('saves a cleaning request for later membership verification when the sender is disconnected', async () => {
+    const { env } = await import('../../src/config/env.js');
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    env.WHATSAPP_SENDER_URL = 'https://sender.example';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ error: 'WhatsApp sender is not ready' }, { status: 503 }));
+    mockPrisma.userProfile.findUnique.mockResolvedValue({
+      id: TEST_USER_ID, supabaseUserId: 'supa-student-1', vitEmail: 'aarav@vitstudent.ac.in',
+      fullName: 'Aarav Sharma', role: 'STUDENT', hostelBlock: 'Block A', roomNumber: '312', phone: '+91 9876543210',
+    });
+    mockPrisma.hostelRequest.create.mockResolvedValue({ id: 'deferred-request', type: 'CLEANING', room: '312' });
+    try {
+      const response = await app.inject({
+        method: 'POST', url: '/api/v1/hostel/cleaning', headers: { authorization: `Bearer ${studentToken}` },
+      });
+      expect(response.statusCode).toBe(201);
+      expect(response.json()).toMatchObject({ deliveryStatus: 'PENDING', awaitingMembership: true });
+      expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ payload: expect.objectContaining({ verifyMembership: true }) }),
+      }));
+    } finally {
+      fetchMock.mockRestore();
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+    }
+  });
+
   it('validates maintenance requests and accepts one without a photo', async () => {
     mockPrisma.userProfile.findUnique.mockResolvedValue({
       id: TEST_USER_ID,

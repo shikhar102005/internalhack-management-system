@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getStoredSession, saveStoredSession, vtopFeedsEndpoint } from '../lib/api.ts';
@@ -221,48 +221,82 @@ describe('Academics page', () => {
     }));
   });
 
-  it('publishes a PDF using the signed upload and presents the stable download link', async () => {
+  it('publishes PPTX, Word, and PDF files and lets the uploader delete their own note', async () => {
     signIn();
-    const path = 'notes/student/123-reference.pdf';
+    const path = 'notes/student/123-deck.pptx';
     const signedUrl = 'https://example.test/signed-upload';
     const publishedUrl = '/api/v1/academics/notes/e36c8b14-bfa3-47be-9de5-ab22118251ac/file';
-    let notes: object[] = [];
+    let notes: object[] = [
+      {
+        id: 'peer-note',
+        title: 'Peer Word Doc',
+        facultyName: 'Prof. Roy',
+        course,
+        uploader,
+        fileUrl: 'https://example.test/word.docx',
+        upvoteCount: 0,
+      },
+    ];
+    const ownUploader = { id: 'student', fullName: 'Test Student' };
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       if (url === '/api/v1/utilities/storage/signed-upload') return json({ path, signedUrl });
       if (url === signedUrl) return json({});
       if (url === api + '/notes' && init?.method === 'POST') {
-        notes = [{
-          ...JSON.parse(String(init.body)),
-          id: 'note-1',
-          course,
-          uploader,
-          fileUrl: publishedUrl,
-          upvoteCount: 0,
-          createdAt: new Date().toISOString(),
-        }];
+        notes = [
+          {
+            ...JSON.parse(String(init.body)),
+            id: 'note-1',
+            course,
+            uploader: ownUploader,
+            fileUrl: publishedUrl,
+            upvoteCount: 0,
+            createdAt: new Date().toISOString(),
+          },
+          ...notes,
+        ];
         return json({ note: notes[0] }, 201);
+      }
+      if (url === api + '/notes/note-1' && init?.method === 'DELETE') {
+        notes = notes.filter((n) => (n as { id: string }).id !== 'note-1');
+        return json({ deleted: true, id: 'note-1' });
       }
       return json({ notes, courses: [course], groups: [] });
     });
 
     renderAcademics();
+    expect(await screen.findByRole('heading', { name: 'Peer Word Doc' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete Peer Word Doc' })).toBeNull();
+
     fireEvent.click(screen.getByRole('button', { name: 'Share notes' }));
     const formElement = screen.getByRole('form', { name: 'Share notes' });
     const form = within(formElement);
-    fireEvent.change(form.getByLabelText('Note title'), { target: { value: 'Quick reference' } });
+    fireEvent.change(form.getByLabelText('Note title'), { target: { value: 'Quick deck' } });
     fireEvent.change(form.getByLabelText('Faculty name'), { target: { value: 'Prof. Nair' } });
     fireEvent.change(form.getByLabelText('Course code'), { target: { value: course.code } });
-    fireEvent.change(form.getByLabelText('PDF file (up to 8 MB)'), {
-      target: { files: [new File(['%PDF-1.7'], 'reference.pdf', { type: 'application/pdf' })] },
+    fireEvent.change(form.getByLabelText(/notes file/i), {
+      target: {
+        files: [new File(['pptx-bytes'], 'deck.pptx', {
+          type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        })],
+      },
     });
     fireEvent.submit(formElement);
 
-    expect(await screen.findByRole('link', { name: 'Download PDF' })).toHaveAttribute('href', publishedUrl);
+    expect(await screen.findByRole('link', { name: 'Download notes' })).toHaveAttribute('href', publishedUrl);
     expect(screen.getByText('New', { exact: true })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(signedUrl, expect.objectContaining({ method: 'PUT' }));
     expect(fetchMock).toHaveBeenCalledWith(api + '/notes', expect.objectContaining({
       method: 'POST', body: expect.stringContaining(`"filePath":"${path}"`),
     }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Quick deck' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(api + '/notes/note-1', expect.objectContaining({ method: 'DELETE' })));
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('Shared note deleted.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
+    expect(await screen.findByRole('heading', { name: 'Peer Word Doc' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Quick deck' })).toBeNull();
   });
 
   it('loads JSON into a draft before replacing the saved timetable', async () => {

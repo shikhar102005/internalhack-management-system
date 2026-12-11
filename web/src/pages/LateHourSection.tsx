@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight, BedDouble, Bell, BookOpen, Bus, CalendarDays, Clock, Compass,
-  LayoutDashboard, Package, PackageSearch, Utensils, WashingMachine, X, type LucideIcon,
+  ArrowRight, BedDouble, Bell, BookOpen, CalendarDays,
+  PackageSearch, WashingMachine, X, type LucideIcon,
 } from 'lucide-react';
 import { apiRequest, getStoredSession, resolveApiUrl, vtopFeedsEndpoint, type HostelRequestRecord, type NotificationRecord } from '../lib/api.ts';
-import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
+import { VitJigsawPuzzle } from '../components/landing/VitJigsawPuzzle.tsx';
 import { isLandingLog, lostFoundPostedEvent, type RequestPriority } from '../../../shared/notification-events.ts';
 import type { AcademicCalendarResult, AcademicCalendarSnapshot } from '../../../shared/academic-calendar.ts';
 import { usePrivateTimetable, type LocalTimetableFeed } from './academics/VtopTimetable.tsx';
@@ -14,12 +14,6 @@ import type { Timetable } from './academics/data.ts';
 import { parseVtopFeed } from './events/vtop-feed.ts';
 import { classActivity, registeredEventActivity, retainScheduleNotices, sortLandingActivity, type CampusRegistration, type RecentUpdateItem } from './landing-activity.ts';
 import './late-hour.css';
-
-const icons: Record<string, LucideIcon> = {
-  navigation: Compass, overview: LayoutDashboard, dining: Utensils, academics: BookOpen,
-  utilities: Package, transport: Bus, events: CalendarDays, services: WashingMachine,
-  hostel: BedDouble, 'ns-autofill': Clock, notifications: Bell,
-};
 
 const updateIcons: Record<RecentUpdateItem['kind'], LucideIcon> = {
   'lost-found': PackageSearch, laundry: WashingMachine, hostel: BedDouble, notification: Bell,
@@ -578,24 +572,12 @@ export function LateHourSection({
       {review && <header className="late-review-header">
         <Link to="/">Home</Link>
         <nav aria-label="Dashboard preview panels">
-          <button type="button" aria-pressed={reviewPanel === 'modules'} onClick={() => setReviewPanel('modules')}>Modules</button>
+          <button type="button" aria-pressed={reviewPanel === 'modules'} onClick={() => setReviewPanel('modules')}>Puzzle</button>
           <button type="button" aria-pressed={reviewPanel === 'request'} onClick={() => setReviewPanel('request')}>Recent Updates</button>
         </nav>
       </header>}
       <div className={`late-stage${review ? ` late-review-${reviewPanel}` : ''}`}>
-        <nav className="late-menu" aria-label="Dashboard sections">
-          <div className="late-menu-links">
-            {DASHBOARD_NAV_ITEMS.map((item) => {
-              const Icon = icons[item.id];
-              return (
-                <Link key={item.id} to={item.to}>
-                  {Icon && <Icon aria-hidden="true" />}
-                  {item.id === 'services' ? 'Laundry and Directory' : item.label}
-                </Link>
-              );
-            })}
-          </div>
-        </nav>
+        <VitJigsawPuzzle />
         <ConnectedDominoChain forceTrigger={chainFromGreen} />
         <div className="late-request">
           <h2 id="late-hour-heading">Recent Updates</h2>

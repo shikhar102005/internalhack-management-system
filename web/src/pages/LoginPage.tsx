@@ -17,11 +17,13 @@ export function LoginPage() {
   const reauthTimetable = params.get('reauth') === 'timetable';
   const [session, setSession] = useState(() => getStoredSession());
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const log = usePageLog();
 
   async function signIn() {
     if (busy) return;
     setBusy(true);
+    setError(null);
     try {
       const callback = window.location.origin + '/dashboard/notifications';
       const { url } = await apiRequest<GoogleOAuthUrlResponse>(
@@ -30,8 +32,13 @@ export function LoginPage() {
       if (reauthTimetable) sessionStorage.setItem(TIMETABLE_REAUTH_KEY, '1');
       else sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
       window.location.assign(url);
-    } catch {
-      log({ text: 'Google sign-in is currently unavailable. Please try again later.', error: true });
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Google sign-in is currently unavailable. Please try again later.';
+      log({ text: message, error: true });
+      setError(message);
       setBusy(false);
     }
   }
@@ -101,10 +108,27 @@ export function LoginPage() {
               </div>
             </div>
           ) : (
-            <button type="button" onClick={() => void signIn()} disabled={busy} className="google-login">
-              <img src="/login/google.png" alt="" />
-              {busy ? 'Opening Google…' : 'Sign in with Google'}
-            </button>
+            <>
+              <button type="button" onClick={() => void signIn()} disabled={busy} className="google-login">
+                <img src="/login/google.png" alt="" />
+                {busy ? 'Opening Google…' : 'Sign in with Google'}
+              </button>
+              {error && (
+                <p
+                  className="login-error"
+                  role="alert"
+                  style={{
+                    color: '#fff',
+                    background: 'rgba(12, 12, 15, 0.9)',
+                    border: '2px solid #000',
+                    padding: '0.45rem 0.75rem',
+                    margin: 0,
+                  }}
+                >
+                  {error}
+                </p>
+              )}
+            </>
           )}
         </section>
         <DominoRun color="orange" layout="vertical" />

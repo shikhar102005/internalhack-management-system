@@ -696,7 +696,7 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
       tags: ['Dining'],
       summary: 'Record eaten items and deduct used credits from monthly credit balance',
       body: z.object({
-        consumedDate: z.string().min(8),
+        consumedDate: z.iso.date(),
         items: z.array(z.string().trim().min(1).max(120)).min(1).max(30),
         creditsUsed: z.number().int().min(1).max(9000),
         source: z.enum(['BILL_SCAN', 'MANUAL']).default('MANUAL'),

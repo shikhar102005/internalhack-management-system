@@ -50,6 +50,7 @@
 - Switched the linked WhatsApp sender to the lighter Chromium headless shell after renderer crashes on the 1 GB Railway service. Live checks confirmed a scannable QR for the reported wash and successful membership lookups for both configured hostel destinations.
 - Traced a failed maintenance photo to the WhatsApp media path after the signed JPEG downloaded successfully. Enabled browser image preparation, extended the outbox deadline for photo uploads, and wait for WhatsApp’s media send result before reporting success.
 - Retried only the approved maintenance photo ticket. The production outbox recorded `SENT`, and WhatsApp reported one matching image with delivery acknowledgement.
+- Scoped dining bill OCR to priced receipt rows and separated printed totals, balances, and dates. The dashboard clears unread fields on each scan and asks for review before a deduction. Verified scan, deduction, meal history, and Page Log together using a test receipt and account fixture.
 
 ---
 *Last updated: 2026-12-11*

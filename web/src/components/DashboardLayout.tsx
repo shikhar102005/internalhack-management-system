@@ -5,6 +5,7 @@ import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
 import { getStoredSession, hasValidVitSession, saveStoredSession } from '../lib/api.ts';
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
 import { FluidGrid } from './landing/FluidGrid.tsx';
+import { PageLogButton } from './PageLog.tsx';
 import { VtopSyncToast } from './VtopSyncToast.tsx';
 import './dashboard.css';
 
@@ -17,6 +18,7 @@ const navIcons = {
 interface DashboardLayoutProps {
   children: ReactNode | ((menuToggle: ReactNode) => ReactNode);
   fullBleed?: boolean;
+  logHistory?: ReactNode;
 }
 
 const drawerQuery = '(max-width: 1023px)';
@@ -31,7 +33,7 @@ function isDrawerViewport() {
   return window.matchMedia?.(drawerQuery).matches ?? false;
 }
 
-export function DashboardLayout({ children, fullBleed = false }: DashboardLayoutProps) {
+export function DashboardLayout({ children, fullBleed = false, logHistory }: DashboardLayoutProps) {
   const [drawer, setDrawer] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [session, setSession] = useState(getStoredSession);
@@ -155,11 +157,10 @@ export function DashboardLayout({ children, fullBleed = false }: DashboardLayout
               <span aria-hidden="true" className="dash-divider">/</span>
               <span className="dash-current">{title}</span>
             </div>
-            {preview && (
-              <div className="dash-topbar-action">
-                <span className="dash-preview-label">Preview data</span>
-              </div>
-            )}
+            <div className="dash-topbar-action">
+              {preview && <span className="dash-preview-label">Preview data</span>}
+              <PageLogButton history={logHistory} />
+            </div>
           </header>
         )}
         <main ref={main} id={mainId} className={fullBleed ? 'dash-map-main' : 'dash-content'} tabIndex={-1}>

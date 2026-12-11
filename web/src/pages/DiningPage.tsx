@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Clock3, Navigation, UtensilsCrossed, X } from 'lucide-react';
 import { DashboardPage, DashboardPages, DashboardTabs } from '../components/DashboardPage.tsx';
 import { CreditManagementPanel } from '../components/CreditManagementPanel.tsx';
+import { usePageLog } from '../components/PageLog.tsx';
 import {
   apiRequest,
   getStoredSession,
@@ -27,7 +28,7 @@ type View = typeof tabs[number]['id'];
 export function DiningPage() {
   const [view, setView] = useState<View>('messes');
   const [revision, setRevision] = useState(0);
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const log = usePageLog();
   const [selectedMess, setSelectedMess] = useState<MessRecord | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<FixedMenuCategory | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(() => new Date().getDay());
@@ -48,6 +49,7 @@ export function DiningPage() {
       setMenuEntries(res.menus);
     } catch {
       setMenuEntries([]);
+      log({ text: 'Could not load the mess menu.', error: true });
     } finally {
       setMenuLoading(false);
     }
@@ -98,6 +100,7 @@ export function DiningPage() {
     navigate(`/dashboard/navigation?${params.toString()}`);
   }
 
+
   return (
     <DashboardPage
       title="Dining & Credits"
@@ -115,15 +118,6 @@ export function DiningPage() {
     >
       <DashboardTabs tabs={tabs} selected={view} onSelect={setView} label="Dining sections" />
       <div className="dash-panel">
-        {feedback && (
-          <p
-            className={`dash-feedback${feedback.error ? ' dash-error' : ''}`}
-            role={feedback.error ? 'alert' : 'status'}
-          >
-            {feedback.text}
-          </p>
-        )}
-
         {view === 'messes' && (
           <DashboardPages
             items={messes}
@@ -178,7 +172,7 @@ export function DiningPage() {
             session={session}
             revision={revision}
             onUpdated={(text, isError) => {
-              setFeedback({ text, error: isError });
+              log({ text, error: isError });
               if (!isError) setRevision((v) => v + 1);
             }}
           />

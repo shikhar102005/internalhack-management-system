@@ -3,14 +3,17 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventsPage } from '../pages/EventsPage.tsx';
 import { saveStoredSession } from '../lib/api.ts';
+import { PageLogButton, PageLogProvider } from '../components/PageLog.tsx';
 
 const club = {
   id: 'club1', name: 'Design Club', category: 'CREATIVE', description: 'Student designers',
   admin: { id: 'admin1', fullName: 'Test Admin' },
 };
 
-function renderEvents() {
-  return render(<MemoryRouter><EventsPage /></MemoryRouter>);
+function renderEvents(path = '/dashboard/events') {
+  return render(<MemoryRouter initialEntries={[path]}>
+    <PageLogProvider page="/dashboard/events"><PageLogButton /><EventsPage /></PageLogProvider>
+  </MemoryRouter>);
 }
 
 function json(data: object, status = 200) {
@@ -40,12 +43,12 @@ describe('Events & communities page', () => {
     let response: object = { events: { state: 'not-connected', snapshot: null } };
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
       json(input === '/api/v1/integration/vtop/feeds' ? response : {}));
-    render(<MemoryRouter initialEntries={['/dashboard/events?view=vtop']}><EventsPage /></MemoryRouter>);
+    renderEvents('/dashboard/events?view=vtop');
 
     response = feed('Synced event', '08');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh view' }));
     expect(await screen.findByRole('heading', { name: 'Synced event' })).toBeInTheDocument();
-    expect(screen.getByText('Last synced')).toBeInTheDocument();
+    expect(screen.queryByText('VTOP events last synced.')).not.toBeInTheDocument();
     expect(screen.queryByText('Synthetic student name')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Register on VTOP' })).toBeInTheDocument();
 
@@ -56,7 +59,10 @@ describe('Events & communities page', () => {
       source: 'VTOP', version: 1, capturedAt: '2026-12-09T09:00:00Z', events: [entry('Rescheduled event')],
     } } };
     fireEvent.click(screen.getByRole('button', { name: 'Refresh view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
     expect(await screen.findByText(/VTOP needs a new sign-in/)).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getAllByText('VTOP events last synced.')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     expect(screen.getByRole('heading', { name: 'Rescheduled event' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open VTOP to register' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/vtop/login');
     expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
@@ -110,14 +116,15 @@ describe('Events & communities page', () => {
     fireEvent.submit(form);
 
     expect(await screen.findByRole('heading', { name: 'Study circle', level: 2 })).toBeInTheDocument();
-    expect(screen.getByText('Meetup created.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('Meetup created.')).toBeInTheDocument();
     expect(screen.getByText('Joined', { exact: true })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith('/api/v1/events/meetups', expect.objectContaining({
       method: 'POST', body: expect.stringContaining('"meetupAt":"2099-03-13T10:00:00.000Z"'),
     }));
   });
 
-  it('asks confirmation inside VITSY and registers directly when the VTOP session is live', async () => {
+  it('registers in one click when the VTOP session is live', async () => {
     saveStoredSession({
       accessToken: 'test-token', refreshToken: 'test-refresh',
       user: { id: 'host', vitEmail: 'test@vitstudent.ac.in', fullName: 'Test Student', role: 'STUDENT' },
@@ -147,15 +154,16 @@ describe('Events & communities page', () => {
     expect(screen.queryByRole('link', { name: 'Open VTOP to register' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Register on VTOP' }));
-    const prompt = screen.getByRole('group', { name: 'Confirm registration for Cloud Workshop' });
-    expect(within(prompt).getByText(/do you want to register for/i)).toBeInTheDocument();
-    fireEvent.click(within(prompt).getByRole('button', { name: 'Confirm registration' }));
+    expect(screen.queryByRole('button', { name: 'Confirm registration' })).toBeNull();
 
-    expect(await screen.findByText('Registered on VTOP.')).toBeInTheDocument();
-    expect(screen.getByText('Registered', { exact: true })).toBeInTheDocument();
+    expect(await screen.findByText('Registered', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText('Registered on VTOP.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(within(screen.getByRole('dialog')).getByText('Registered on VTOP.')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/integration/vtop/events/register', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({ eventId: 'EVT100', title: 'Cloud Workshop' }),
     }));
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/v1/integration/vtop/events/register')).toHaveLength(1);
   });
 });

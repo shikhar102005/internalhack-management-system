@@ -2,25 +2,19 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, CalendarDays, MapPin, RefreshCw, Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { DashboardPages } from '../../components/DashboardPage.tsx';
+import { usePageLog } from '../../components/PageLog.tsx';
 import { ApiRequestError, apiRequest, vtopFeedsEndpoint } from '../../lib/api.ts';
 import { createVtopDemoEvents, parseVtopFeed, vtopPortalUrl, type VtopEvent, type VtopFeed } from './vtop-feed.ts';
-
-const captureFormat = new Intl.DateTimeFormat('en-IN', {
-  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
-});
 
 export function VtopEvents({ active, demo, accessToken }: { active: boolean; demo: boolean; accessToken?: string }) {
   const [feedState, setFeedState] = useState<{ token: string; feed: VtopFeed }>();
   const [query, setQuery] = useState('');
   const [revision, setRevision] = useState(0);
-  const [confirmState, setConfirmState] = useState<{ token: string; id: string } | null>(null);
   const [registeringId, setRegisteringId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [noticeState, setNoticeState] = useState<{ token: string; text: string; error?: boolean }>();
+  const log = usePageLog();
   const [demoEvents] = useState(createVtopDemoEvents);
   const feed = accessToken && feedState?.token === accessToken ? feedState.feed : undefined;
-  const confirmId = accessToken && confirmState?.token === accessToken ? confirmState.id : null;
-  const notice = accessToken && noticeState?.token === accessToken ? noticeState : undefined;
   const snapshot = feed?.snapshot;
   const events = snapshot?.events ?? (demo && !accessToken ? demoEvents : []);
   const term = query.trim().toLowerCase();
@@ -68,15 +62,23 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
     };
   }, [accessToken, active, revision]);
 
-  const reconnect = feed?.state === 'needs-sign-in';
-  const unavailable = feed?.state === 'unavailable';
   const liveSession = Boolean(accessToken && feed?.state === 'ready');
+  const capturedAt = snapshot?.capturedAt;
+  const feedStateName = feed?.state;
+
+  useEffect(() => {
+    if (capturedAt) log({ text: 'VTOP events last synced.', timestamp: capturedAt, key: 'vtop-events:' + capturedAt });
+    if (feedStateName === 'needs-sign-in') {
+      log({ text: 'VTOP needs a new sign-in. Reconnect in Alerts & Account.', error: true, key: 'vtop-events-state' });
+    } else if (feedStateName === 'unavailable') {
+      log({ text: 'VTOP event sync is unavailable.', error: true, key: 'vtop-events-state' });
+    }
+  }, [capturedAt, feedStateName, log]);
 
   async function syncFromVtop() {
     if (!accessToken || syncing || registeringId) return;
     const token = accessToken;
     setSyncing(true);
-    setNoticeState(undefined);
     try {
       const response = await apiRequest<{ status: string; message?: string }>('/api/v1/integration/vtop/sync-events', {
         method: 'POST',
@@ -85,18 +87,16 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
         body: JSON.stringify({}),
       });
       if (response.status === 'CAPTCHA_REQUIRED') {
-        setNoticeState({
-          token,
+        log({
           text: 'VTOP requested a CAPTCHA. Open Alerts & Account below to complete sync.',
           error: true,
         });
       } else {
-        setNoticeState({ token, text: response.message ?? 'Synced latest events from VTOP.' });
+        log({ text: response.message ?? 'Synced latest events from VTOP.' });
       }
       setRevision((value) => value + 1);
     } catch (error) {
-      setNoticeState({
-        token,
+      log({
         text: error instanceof Error ? error.message : 'Could not sync VTOP events. Try again in Alerts & Account.',
         error: true,
       });
@@ -106,10 +106,9 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
   }
 
   async function registerOnVtop(event: VtopEvent) {
-    if (!accessToken || registeringId) return;
+    if (!accessToken || registeringId || syncing) return;
     const token = accessToken;
     setRegisteringId(event.id);
-    setNoticeState(undefined);
     try {
       const response = await apiRequest<{ registered: boolean; alreadyRegistered?: boolean; message: string }>(
         '/api/v1/integration/vtop/events/register',
@@ -120,6 +119,7 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
           body: JSON.stringify({ eventId: event.id, title: event.title }),
         }
       );
+      if (!response.registered) throw new Error(response.message || 'VTOP did not confirm registration.');
       setFeedState((current) => current?.token === token && current.feed.snapshot ? {
         token,
         feed: {
@@ -131,12 +131,10 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
           },
         },
       } : current);
-      setConfirmState(null);
-      setNoticeState({ token, text: response.message });
+      log({ text: response.message });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not register on VTOP. Try again.';
-      setConfirmState(null);
-      setNoticeState({ token, text: message, error: true });
+      log({ text: message, error: true });
       if (error instanceof ApiRequestError && error.status === 409) {
         setRevision((value) => value + 1);
       }
@@ -167,22 +165,7 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
           </button>
         )}
       </div>
-      <p className="events-vtop-status" role="status">
-        {snapshot ? <><strong>Last synced</strong> · <time dateTime={snapshot.capturedAt}>{captureFormat.format(new Date(snapshot.capturedAt))} IST</time></> :
-          demo && !accessToken ? <><strong>Sample data</strong> · {events.length} demo events</> : <strong>VTOP feed</strong>}
-        {reconnect && <span>VTOP needs a new sign-in. {snapshot && 'Showing the last successful sync.'}</span>}
-        {unavailable && snapshot && <span>Latest sync unavailable. Showing the last successful sync.</span>}
-        <span>
-          {liveSession
-            ? 'Live VTOP session active — register directly from VITSY.'
-            : <>Register on VTOP under <strong>Events → Event Registration</strong>.</>}
-        </span>
-      </p>
-      {notice && (
-        <p className={`events-feedback${notice.error ? ' events-error' : ''}`} role={notice.error ? 'alert' : 'status'}>
-          {notice.text}
-        </p>
-      )}
+      {demo && !accessToken && <p className="events-vtop-status"><strong>Sample data</strong></p>}
       <DashboardPages key={`${term}:${snapshot?.capturedAt ?? 'sample'}`} items={visible} label="VTOP event" limit={2}
         empty={term ? 'No events match your search.' : snapshot ? 'VTOP listed no upcoming events.' :
           feed ? 'The first VTOP sync is pending.' : 'Checking the VTOP feed…'}
@@ -201,42 +184,14 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
               {event.registered ? (
                 <span className="events-confirmed">Registered</span>
               ) : liveSession ? (
-                confirmId === event.id ? (
-                  <div className="events-confirm" role="group" aria-label={`Confirm registration for ${event.title}`}>
-                    <p className="events-description">Do you want to register for <strong>{event.title}</strong>?</p>
-                    <div className="events-actions">
-                      <button
-                        type="button"
-                        className="events-button"
-                        disabled={Boolean(registeringId)}
-                        onClick={() => void registerOnVtop(event)}
-                      >
-                        {registeringId === event.id ? 'Registering on VTOP…' : 'Confirm registration'}
-                      </button>
-                      <button
-                        type="button"
-                        className="events-button events-secondary"
-                        disabled={Boolean(registeringId)}
-                        onClick={() => setConfirmState(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="events-button"
-                    disabled={Boolean(registeringId)}
-                    onClick={() => {
-                      if (!accessToken) return;
-                      setNoticeState(undefined);
-                      setConfirmState({ token: accessToken, id: event.id });
-                    }}
-                  >
-                    Register on VTOP
-                  </button>
-                )
+                <button
+                  type="button"
+                  className="events-button"
+                  disabled={syncing || Boolean(registeringId)}
+                  onClick={() => void registerOnVtop(event)}
+                >
+                  {registeringId === event.id ? 'Registering on VTOP…' : 'Register on VTOP'}
+                </button>
               ) : (
                 <a className="events-button" href={vtopPortalUrl} target="_blank" rel="noopener noreferrer">
                   Open VTOP to register <ArrowUpRight aria-hidden="true" />

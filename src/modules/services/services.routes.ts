@@ -6,6 +6,7 @@ import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createRequireAuth } from '../../plugins/auth.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
+import { directoryCategories, listVitDirectory } from './vit-directory.js';
 import {
   connectChotaDhobiForUser,
   disconnectChotaDhobiForUser,
@@ -13,6 +14,8 @@ import {
   getChotaDhobiQrForUser,
   submitChotaDhobiWashForUser,
 } from './chota-dhobi.service.js';
+
+const storedFacilityCategories = z.enum(['CAFE', 'SPORTS_COURT', 'GYM', 'ATM', 'MEDICAL', 'LIBRARY', 'OTHER']);
 
 async function notifyLaundrySubscribers(facilityId: string, facilityName: string, available: number) {
   if (available <= 0) return;
@@ -195,8 +198,9 @@ export async function registerServicesRoutes(app: FastifyInstance): Promise<void
       security: [],
       querystring: z.object({
         category: z
-          .enum(['CAFE', 'SPORTS_COURT', 'GYM', 'ATM', 'MEDICAL', 'LIBRARY', 'OTHER'])
+          .enum(directoryCategories)
           .optional(),
+        source: z.literal('vit').optional(),
         availableOnly: z
           .enum(['true', 'false'])
           .optional()
@@ -205,10 +209,20 @@ export async function registerServicesRoutes(app: FastifyInstance): Promise<void
       }),
     },
     handler: async (request) => {
+      if (request.query.source === 'vit') {
+        const { category, availableOnly, q } = request.query;
+        const query = q?.trim().toLowerCase();
+        const facilities = (await listVitDirectory()).filter((place) =>
+          (!category || place.category === category) && (!availableOnly || place.isAvailable === true) &&
+          (!query || [place.name, place.locationText, ...place.aliases].some((text) => text.toLowerCase().includes(query))));
+        return { facilities };
+      }
+      const storedCategory = storedFacilityCategories.optional().safeParse(request.query.category);
+      if (!storedCategory.success) return { facilities: [] };
       const prisma = getPrisma();
       const facilities = await prisma.campusFacility.findMany({
         where: {
-          ...(request.query.category ? { category: request.query.category } : {}),
+          ...(storedCategory.data ? { category: storedCategory.data } : {}),
           ...(request.query.availableOnly ? { isAvailable: true } : {}),
           ...(request.query.q
             ? {

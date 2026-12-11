@@ -164,6 +164,17 @@ export async function resolveLostFoundReport(itemId: string, userId: string) {
   }, transactionOptions);
 }
 
+export async function removeLostFoundReport(itemId: string, userId: string) {
+  return getPrisma().$transaction(async (tx) => {
+    await lockLostFound(tx);
+    const report = await tx.lostFoundItem.findUnique({ where: { id: itemId } });
+    if (!report) throw Errors.notFound('Lost & Found report');
+    if (report.reporterId !== userId) throw Errors.forbidden('Only the reporter can remove this item.');
+    if (report.status !== 'RESOLVED') throw Errors.conflict('Mark the report resolved before removing it.');
+    return tx.lostFoundItem.delete({ where: { id: itemId } });
+  }, transactionOptions);
+}
+
 export async function contactMatchedReporter(matchId: string, sender: UserProfile, message: string) {
   const alert = await getPrisma().$transaction(async (tx) => {
     await lockLostFound(tx);
@@ -175,6 +186,28 @@ export async function contactMatchedReporter(matchId: string, sender: UserProfil
       eventType: 'LOST_FOUND_CONTACT',
       title: `Message about ${other.title}`,
       reason: 'A reporter contacted you about a Lost & Found match',
+    });
+  }, transactionOptions);
+  if (alert) publishUtilityAlerts([alert]);
+  return { sent: true, alreadySent: !alert };
+}
+
+export async function contactLostFoundReporter(itemId: string, sender: UserProfile, message: string) {
+  const alert = await getPrisma().$transaction(async (tx) => {
+    await lockLostFound(tx);
+    const item = await tx.lostFoundItem.findUnique({ where: { id: itemId } });
+    if (!item) throw Errors.notFound('Lost & Found report');
+    if (item.reporterId === sender.id) {
+      throw Errors.conflict('You cannot contact yourself on your own report.');
+    }
+    if (item.status === 'RESOLVED') {
+      throw Errors.conflict('This Lost & Found report has already been resolved.');
+    }
+    return saveContactAlert(tx, sender, message, { key: 'itemId', id: item.id }, {
+      userId: item.reporterId,
+      eventType: 'LOST_FOUND_CONTACT',
+      title: `Message about ${item.title}`,
+      reason: 'Someone contacted you about your Lost & Found report',
     });
   }, transactionOptions);
   if (alert) publishUtilityAlerts([alert]);

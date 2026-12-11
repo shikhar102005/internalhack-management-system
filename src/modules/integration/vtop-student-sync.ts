@@ -4,6 +4,7 @@ import { Errors } from '../../lib/errors.js';
 import { decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
 import { captureVtopEvents, captureVtopTimetable, openEventListing, readVtopTimetablePage, registerVtopEventOnPage } from './vtop-portal-pages.mjs';
 import type { VtopCookie } from './vtop-live.service.js';
+import type { AcademicCalendarSnapshot } from '../../../shared/academic-calendar.js';
 
 export const vtopStudentDashboard = 'https://vtop.vit.ac.in/vtop/content';
 
@@ -29,6 +30,7 @@ interface VtopConnection {
   csrfToken: string;
   feeds?: VtopFeeds;
   registration?: string;
+  calendar?: AcademicCalendarSnapshot;
 }
 
 const registrationPattern = /^\d{2}[A-Z]{2,5}\d{3,7}$/i;
@@ -76,7 +78,8 @@ export function updateVtopFeeds(capture: VtopStudentCapture | undefined, previou
 
 export function expiredVtopConnection(encrypted: string | null): string | null {
   const previous = readVtopConnection(encrypted);
-  return previous?.feeds ? saveVtopConnection({ ...previous, cookies: [], csrfToken: '' }) : null;
+  return previous && (previous.feeds || previous.calendar)
+    ? saveVtopConnection({ ...previous, cookies: [], csrfToken: '' }) : null;
 }
 
 export interface VtopCaptureOptions {
@@ -84,13 +87,12 @@ export interface VtopCaptureOptions {
   syncEvents?: boolean;
 }
 
-export function markVtopEventRegistered(encrypted: string | null, eventId: string, title: string): string | null {
+export function markVtopEventRegistered(encrypted: string | null, eventId: string, _title?: string): string | null {
   const previous = readVtopConnection(encrypted);
   const eventsSnapshot = previous?.feeds?.events.snapshot;
   if (!previous?.feeds || !eventsSnapshot) return encrypted;
-  const wantedTitle = title.trim().toLowerCase();
   const nextEvents = eventsSnapshot.events.map((event) =>
-    event.id === eventId || event.title.trim().toLowerCase() === wantedTitle
+    event.id === eventId
       ? { ...event, registered: true }
       : event
   );
@@ -106,7 +108,7 @@ export function markVtopEventRegistered(encrypted: string | null, eventId: strin
   });
 }
 
-async function verifySignedInVtopStudent(page: Page, expectedRegistration?: string): Promise<string | null> {
+export async function verifySignedInVtopStudent(page: Page, expectedRegistration?: string): Promise<string | null> {
   const portal = new URL(vtopStudentDashboard);
   if (new URL(page.url()).origin !== portal.origin) return null;
   const identity = await page.locator('#navbarDropdown').textContent({ timeout: 6000 }).catch(() => null);

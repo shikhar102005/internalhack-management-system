@@ -152,7 +152,7 @@ describe('VTOP Crypto & Events Parser', () => {
       cells: cells.map(({ text, modalId }) => ({
         innerText: text,
         querySelector: (selector: string) =>
-          selector === 'button[data-toggle="modal"]' && modalId
+          selector.includes('button[data-toggle="modal"]') && modalId
             ? { getAttribute: (attr: string) => attr === 'data-target' ? `#${modalId}` : null }
             : null,
       })),

@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App.tsx';
@@ -103,7 +103,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       </MemoryRouter>
     );
 
-    await screen.findByText('API Connected');
+    expect(screen.queryByRole('button', { name: 'Log' })).toBeNull();
     const navTrigger = screen.getByRole('link', { name: /^open navigation$/i });
     fireEvent.click(navTrigger);
 
@@ -149,6 +149,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
 
     expect(screen.queryByRole('heading', { name: /indoor floor a\* assist/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /indoor a\* assist/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Log$/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /open in new tab/i })).not.toBeInTheDocument();
   });
 
@@ -315,10 +316,13 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(await screen.findByRole('heading', { name: 'Personal VTOP event' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open VTOP to register' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Register on VTOP' }));
-    expect(screen.getByRole('group', { name: 'Confirm registration for Personal VTOP event' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm registration' }));
-    expect(await screen.findByText('Registered on VTOP.')).toBeInTheDocument();
-    expect(screen.getByText('Registered', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm registration' })).toBeNull();
+    expect(await screen.findByText('Registered', { exact: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    const logDialog = screen.getByRole('dialog', { name: 'Page log' });
+    expect(await within(logDialog).findByText('Registered on VTOP.')).toBeInTheDocument();
+    expect(within(logDialog).queryByText(/events synced .*timetable synced/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     fireEvent.click(screen.getByRole('link', { name: 'Sync in Alerts & Account' }));
     fireEvent.click(await screen.findByRole('link', { name: 'Open my VTOP timetable' }));
     expect(await screen.findByText('Current VTOP Semester')).toBeInTheDocument();
@@ -375,6 +379,12 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       if (url === '/api/v1/integration/ns/fill') {
         return ok({ ok: true, status: 'SENT' });
       }
+      if (url === '/api/v1/integration/forms/submissions') {
+        return ok({ submissions: [{
+          id: 'ns-history-1', status: 'SENT', createdAt: '2026-12-12T10:00:00Z',
+          template: { code: 'NS_LATE_HOUR' }, filledData: { workRelatedTo: 'Clubs and Chapters', faculty: 'History fixture' },
+        }] });
+      }
       return ok({ submissions: [] });
     });
 
@@ -393,6 +403,11 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     const apply = screen.getByRole('button', { name: 'Apply on VTOP' });
     expect(apply).toBeEnabled();
     fireEvent.click(apply);
+    expect(screen.queryByText('Recent Autofill Submissions')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('Recent Autofill Submissions')).toBeInTheDocument();
+    expect(await screen.findByText('Sent to VTOP')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Activity messages'));
     expect(await screen.findByText('Late-hour application sent to VTOP.')).toBeInTheDocument();
     expect(apply).toBeDisabled();
     const requests = fetchSpy.mock.calls.filter(([url]) => url === '/api/v1/integration/ns/fill');
@@ -440,7 +455,10 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       </StrictMode>
     );
 
-    expect(await screen.findByText(/signed in with google as shikhar pandey/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'VTOP Live Portal Connector' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('Signed in with Google.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     fireEvent.click(screen.getByRole('button', { name: 'Account' }));
     expect(await screen.findByRole('link', { name: 'Open private VTOP events' })).toBeInTheDocument();
     localStorage.removeItem('vit_campus_session');
@@ -599,7 +617,9 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     const descInput = await screen.findByLabelText(/maintenance issue description/i);
     fireEvent.change(descInput, { target: { value: 'Fan not working' } });
     fireEvent.click(screen.getByRole('button', { name: /submit maintenance ticket/i }));
-    expect(await screen.findByText(/maintenance ticket queued for room 412/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText(/maintenance ticket queued/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     expect(maintenanceBodies[0]).toEqual({
       category: 'ELECTRICAL',
       description: 'Fan not working',
@@ -612,7 +632,8 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     fireEvent.change(descInput, { target: { value: 'Pipe leaking' } });
     fireEvent.click(screen.getByRole('button', { name: /submit maintenance ticket/i }));
 
-    expect(await screen.findByText(/pipe leaking|maintenance ticket queued for room 412/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    await waitFor(() => expect(screen.getAllByText(/maintenance ticket queued/i)).toHaveLength(2));
     expect(maintenanceBodies[1]).toEqual({
       category: 'ELECTRICAL',
       description: 'Pipe leaking',

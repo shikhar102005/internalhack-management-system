@@ -439,6 +439,8 @@
 .dash-transport-page .dash-meta { line-height: 1.3; }
 .transport-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
 .transport-place { position: relative; display: grid; gap: .25rem; min-width: 0; }
+.transport-field-label { min-height: 1.8rem; }
+.dash-transport-page .transport-locate { min-height: 1.8rem; padding: .1rem .45rem; font-size: .85rem; }
 .transport-place .dash-input { width: 100%; }
 .transport-suggestions { position: absolute; inset: calc(100% + .15rem) 0 auto; z-index: 3; background: var(--dash-paper); border: var(--dash-edge); }
 .transport-suggestions ul { max-height: 13rem; overflow-y: auto; }

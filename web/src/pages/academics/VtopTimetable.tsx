@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CalendarDays, MapPin } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiRequestError, apiRequest, vtopFeedsEndpoint } from '../../lib/api.ts';
+import { usePageLog } from '../../components/PageLog.tsx';
 import { messageFrom } from './data.ts';
 import { defaultTimetableDay, TimetableDayPicker, timetableDays } from './TimetableDayPicker.tsx';
 import { timetableClock, vtopDaySessions, type VtopDaySlot } from './vtop-day.ts';
@@ -9,7 +10,6 @@ import { timetableClock, vtopDaySessions, type VtopDaySlot } from './vtop-day.ts
 const endpoint = '/__vitsy/vtop-timetable';
 const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const keyPattern = /^[a-f0-9]{64}$/;
-const syncedAt = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 
 function validSlot(value: unknown): value is VtopDaySlot {
   if (!value || typeof value !== 'object') return false;
@@ -62,17 +62,17 @@ export function usePrivateTimetable(accountId: string) {
 
 export function AttachVtopTimetable({ credential, privateKey, onFinish }: { credential: string; privateKey: string; onFinish: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const log = usePageLog();
   async function attach() {
     setBusy(true);
-    setError('');
     try {
       await apiRequest(endpoint, {
         method: 'POST', token: credential, renewSession: true, headers: { 'X-VITSY-Timetable-Link': privateKey },
       });
+      log({ text: 'VTOP timetable linked.' });
       onFinish();
     } catch (failure) {
-      setError(messageFrom(failure, 'Couldn’t link this timetable.'));
+      log({ text: messageFrom(failure, 'Couldn’t link this timetable.'), error: true });
       setBusy(false);
     }
   }
@@ -84,11 +84,11 @@ export function AttachVtopTimetable({ credential, privateKey, onFinish }: { cred
       <button type="button" className="academic-button" disabled={busy} onClick={() => void attach()}>{busy ? 'Linking…' : 'Link timetable'}</button>
       <button type="button" className="academic-button academic-secondary" disabled={busy} onClick={onFinish}>Cancel</button>
     </div>
-    {error && <p className="academic-error" role="alert">{error}</p>}
   </section>;
 }
 
 export function VtopTimetable({ credential, account = false, onClose }: { credential: string; account?: boolean; local?: boolean; onClose?: () => void }) {
+  const log = usePageLog();
   const [selectedDay, setDay] = useState<number>();
   const [feedState, setFeedState] = useState<{ key: string; feed: LocalTimetableFeed }>();
   const requestKey = `${account ? 'account' : 'local'}:${credential}`;
@@ -140,6 +140,14 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
   const snapshot = feed?.snapshot;
   const valid = snapshot?.source === 'VTOP' && typeof snapshot.semester === 'string' &&
     Number.isFinite(Date.parse(snapshot.capturedAt)) && Array.isArray(snapshot.slots) && snapshot.slots.every(validSlot);
+  const capturedAt = valid ? snapshot.capturedAt : undefined;
+  const state = feed?.state;
+  useEffect(() => {
+    if (capturedAt) log({ text: 'VTOP timetable last synced.', timestamp: capturedAt, key: 'vtop-timetable:' + capturedAt });
+    if (state === 'needs-sign-in' || state === 'unavailable' || state === 'request-failed') {
+      log({ text: emptyAccountMessage(state), error: true, key: 'vtop-timetable-state' });
+    }
+  }, [capturedAt, state, log]);
   const lastDay = valid ? snapshot.slots.reduce((last, slot) => Math.max(last, slot.dayOfWeek), 5) : 5;
   const day = selectedDay && selectedDay <= lastDay ? selectedDay : defaultTimetableDay(valid ? snapshot.slots : [], lastDay);
   const slots = valid ? vtopDaySessions(snapshot.slots, day) : [];
@@ -175,14 +183,7 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
             )) : <p className="academic-state">No VTOP classes for this day.</p>}
           </section>
           <footer className="academic-vtop-sync">
-            <div>
-              <strong>{snapshot.semester}</strong>
-              <p role="status">Last synced <time dateTime={snapshot.capturedAt}>{syncedAt.format(new Date(snapshot.capturedAt))} IST</time></p>
-              {feed?.state === 'not-connected' && <p>Connect VTOP to enable automatic updates.</p>}
-              {(feed?.state === 'unavailable' || feed?.state === 'needs-sign-in' || feed?.state === 'request-failed') && <p role="status">
-                {feed.state === 'needs-sign-in' ? 'Reconnect VTOP to refresh these classes.' : 'The latest refresh failed. Showing your last synced classes.'}
-              </p>}
-            </div>
+            <strong>{snapshot.semester}</strong>
             {connectionButton}
           </footer>
         </>

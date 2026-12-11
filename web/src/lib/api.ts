@@ -207,14 +207,19 @@ export async function apiRequest<T>(
   return parsed as T;
 }
 
-const HOSTEL_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const HOSTEL_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const photoExtensions: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const UTILITY_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 
 export async function uploadHostelMaintenancePhoto(file: File): Promise<string> {
-  if (!HOSTEL_PHOTO_TYPES.includes(file.type.toLowerCase())) {
+  return uploadUtilityPhoto(file, 'hostel');
+}
+
+export async function uploadUtilityPhoto(file: File, folder: 'hostel' | 'lost-found'): Promise<string> {
+  const extension = Object.hasOwn(photoExtensions, file.type) ? photoExtensions[file.type] : undefined;
+  if (!extension) {
     throw new Error('Photo must be a JPEG, PNG, or WebP image.');
   }
-  if (file.size < 1 || file.size > HOSTEL_PHOTO_MAX_BYTES) {
+  if (file.size < 1 || file.size > UTILITY_PHOTO_MAX_BYTES) {
     throw new Error('Photo must be no larger than 5 MB.');
   }
 
@@ -223,8 +228,8 @@ export async function uploadHostelMaintenancePhoto(file: File): Promise<string> 
     {
       method: 'POST',
       body: JSON.stringify({
-        folder: 'hostel',
-        fileName: file.name,
+        folder,
+        fileName: folder === 'lost-found' ? `photo.${extension}` : file.name,
       }),
     }
   );
@@ -391,6 +396,7 @@ export interface SharedNoteRecord {
   moduleTag: string | null;
   fileUrl: string;
   upvoteCount: number;
+  createdAt?: string;
   course: { id: string; code: string; title: string };
   uploader: { id: string; fullName: string };
 }
@@ -419,18 +425,6 @@ export interface LostFoundRecord {
   createdAt: string;
   building: { id: string; code: string; name: string } | null;
   reporter: { id: string; fullName: string };
-}
-
-export interface MarketplaceRecord {
-  id: string;
-  title: string;
-  description: string;
-  category: string;
-  priceInr: number;
-  isExchange: boolean;
-  condition: string;
-  status: string;
-  seller: { id: string; fullName: string; regNo: string | null };
 }
 
 export interface CollaboratorRecord {
@@ -500,7 +494,10 @@ export interface CampusFacilityRecord {
   category: string;
   locationText: string;
   openHours: string;
-  isAvailable: boolean;
+  isAvailable: boolean | null;
+  aliases?: string[];
+  sourceUrl?: string;
+  mapLabel?: string;
   building: { id: string; code: string; name: string } | null;
 }
 
@@ -516,6 +513,7 @@ export interface NotificationRecord {
   surface: string;
   isFlagged: boolean;
   isRead: boolean;
+  payload?: { matchId?: string; itemId?: string } | null;
   createdAt: string;
 }
 

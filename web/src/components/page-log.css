@@ -1,0 +1,56 @@
+.page-log-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .32rem;
+  min-height: 1.95rem;
+  padding: .27rem .56rem;
+  border: 2px solid #111;
+  background: #fffdfa;
+  color: #111;
+  font: 400 .9rem/1 Anton, sans-serif;
+  cursor: pointer;
+}
+
+.page-log-button:hover { background: #e8ebff; }
+.page-log-button svg { width: .95rem; height: .95rem; }
+.page-log-dot { width: .55rem; height: .55rem; background: #748bff; border: 1px solid #111; }
+.page-log-public { position: absolute; top: 1rem; right: 1rem; z-index: 2; }
+
+.page-log-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(34rem, calc(100% - 2rem));
+  max-height: min(31rem, calc(100dvh - 2rem));
+  padding: 0;
+  border: 2px solid #111;
+  background: #fffdfa;
+  color: #111;
+  font: .95rem/1.35 var(--font-sans, sans-serif);
+  overflow: auto;
+}
+
+.page-log-dialog::backdrop { background: #0008; }
+.page-log-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .7rem;
+  position: sticky;
+  top: 0;
+  padding: .65rem .85rem;
+  border-bottom: 2px solid #111;
+  background: #ffdb40;
+}
+
+.page-log-dialog h2 { margin: 0; font: 400 1.3rem/1.1 Anton, sans-serif; }
+.page-log-dialog ol { list-style: none; margin: 0; padding: 0; }
+.page-log-dialog li, .page-log-empty { padding: .6rem .85rem; overflow-wrap: anywhere; }
+.page-log-dialog li + li { border-top: 1px solid #d4d4dc; }
+.page-log-dialog time { color: #494556; font-size: .78rem; }
+.page-log-dialog .page-log-error { color: #841832; }
+.page-log-history { display: grid; gap: .55rem; padding: .85rem; }
+.page-log-history h3 { font: 400 1.12rem/1.2 Anton, sans-serif; }
+.page-log-history .dash-card h4 { font: 400 1.05rem/1.2 Anton, sans-serif; }
+.page-log-activity > summary { padding: .65rem .85rem; border-top: 1px solid #d4d4dc; cursor: pointer; }

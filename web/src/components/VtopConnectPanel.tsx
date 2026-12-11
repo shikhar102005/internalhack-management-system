@@ -248,7 +248,6 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
           <span>{notice}</span>
         </div>
       )}
-
       {(!status?.connected || !compact || Boolean(captchaDataUrl)) && (
         <form onSubmit={(e) => void handleConnect(e)} className="dash-form">
           <div className="dash-form-fields">

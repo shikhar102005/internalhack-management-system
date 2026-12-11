@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { apiRequest, type CollaboratorRecord, type LostFoundRecord, type MarketplaceRecord } from '../../lib/api.ts';
+import { apiRequest, type CollaboratorRecord, type LostFoundRecord } from '../../lib/api.ts';
 
 export const utilityApi = '/api/v1/utilities';
-export type RunUtilityAction = (action: () => Promise<string>, finish?: () => void) => void;
+export type RunUtilityAction = (action: () => Promise<string>, finish?: () => void, onError?: (message: string) => void) => void;
 
-export function writeUtility<T>(path: string, method: 'POST' | 'PATCH', body: object) {
+export function writeUtility<T>(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: object) {
   return apiRequest<T>(utilityApi + path, { method, body: JSON.stringify(body) });
 }
 export const categories = [
@@ -12,19 +12,14 @@ export const categories = [
   ['CLOTHING', 'Clothing'], ['DOCUMENTS', 'Documents & IDs'], ['SPORTS', 'Sports & equipment'],
   ['OTHER', 'Other'],
 ] as const;
-export const conditions = [
-  ['NEW', 'New'], ['LIKE_NEW', 'Like new'], ['GOOD', 'Good'], ['FAIR', 'Fair'], ['POOR', 'Poor'],
-] as const;
-export const marketStatuses = [
-  ['AVAILABLE', 'Available'], ['RESERVED', 'Reserved'], ['SOLD', 'Sold'],
-] as const;
 export const directoryCategories = [
   ['CAFE', 'Cafés'], ['SPORTS_COURT', 'Sports courts'], ['LIBRARY', 'Libraries'],
   ['GYM', 'Gyms'], ['ATM', 'ATMs'], ['MEDICAL', 'Medical'],
+  ['ACADEMIC', 'Academic buildings'], ['AUDITORIUM', 'Auditoriums'],
+  ['STUDENT_SERVICES', 'Student services'], ['HOSTEL', 'Hostels'],
 ] as const;
 
 export type Report = LostFoundRecord & { occurredAt?: string; imageUrl?: string | null; pendingMatches?: number };
-export type Listing = MarketplaceRecord & { imageUrl?: string | null };
 export type Project = CollaboratorRecord & { isOpen: boolean; hasApplied?: boolean };
 export type Match = {
   id: string; score: number; status: 'PENDING' | 'CONFIRMED' | 'DISMISSED';
@@ -32,16 +27,11 @@ export type Match = {
 };
 export interface Application { id: string; message: string; user: { id: string; fullName: string } }
 
-const labels = new Map<string, string>([...categories, ...conditions, ...marketStatuses, ...directoryCategories]);
-const moneyFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+const labels = new Map<string, string>([...categories, ...directoryCategories]);
 const campusDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
 
 export function label(value: string) {
   return labels.get(value) ?? value.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-export function price(value: number) {
-  return value === 0 ? 'Free' : moneyFormat.format(value);
 }
 
 export function reportDate(value: string) {

@@ -1,9 +1,8 @@
 import { env } from '../../config/env.js';
 import { Errors } from '../../lib/errors.js';
-import type { TransportPlace } from '../../../shared/transport.js';
+import type { TransportPlace, TransportPoint } from '../../../shared/transport.js';
 
 interface Coordinates { latitude: number; longitude: number }
-export type RoutePoint = TransportPlace | { label: string; lat: number; lng: number };
 
 export interface GoogleRoadRoute {
   distanceMeters: number;
@@ -16,12 +15,14 @@ async function mapsRequest<T>(url: string, mask: string, data: object, fetcher: 
   const key = env.GOOGLE_MAPS_API_KEY;
   if (!key) throw Errors.serviceUnavailable('Google Maps is not configured for live place search and routes.');
 
-  const response = await fetcher(url, {
+  const request = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': mask },
     body: JSON.stringify(data),
-    signal: AbortSignal.timeout(6500),
-  }).catch(() => null);
+  };
+  const send = () => fetcher(url, { ...request, signal: AbortSignal.timeout(6500) }).catch(() => null);
+  let response = await send();
+  if (!response || [502, 503, 504].includes(response.status)) response = await send();
   if (response?.status === 429) throw Errors.tooManyRequests('Google Maps is busy. Try again shortly.');
   if (response?.status === 400) throw Errors.badRequest('Google Maps could not use that location. Search for it again.');
   if (!response?.ok) throw Errors.serviceUnavailable('Google Maps could not respond right now.');
@@ -47,8 +48,8 @@ export async function searchGooglePlaces(input: string, fetcher: typeof fetch = 
   });
 }
 
-export async function computeGoogleRoadRoute(pickup: RoutePoint, drop: RoutePoint, fetcher: typeof fetch = globalThis.fetch): Promise<GoogleRoadRoute> {
-  function waypoint(point: RoutePoint) {
+export async function computeGoogleRoadRoute(pickup: TransportPoint, drop: TransportPoint, fetcher: typeof fetch = globalThis.fetch): Promise<GoogleRoadRoute> {
+  function waypoint(point: TransportPoint) {
     return 'placeId' in point ? { placeId: point.placeId } : {
       location: { latLng: { latitude: point.lat, longitude: point.lng } },
     };

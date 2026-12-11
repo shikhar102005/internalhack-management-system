@@ -14,6 +14,7 @@ import {
 } from '../components/HostelRoomSetupCard.tsx';
 import { MaintenancePhotoPicker } from '../components/MaintenancePhotoPicker.tsx';
 import { DashboardPage, DashboardPages, dashboardError } from '../components/DashboardPage.tsx';
+import { usePageLog } from '../components/PageLog.tsx';
 
 type MaintenanceCategory = 'ELECTRICAL' | 'PLUMBING' | 'CARPENTRY' | 'INTERNET' | 'OTHER';
 
@@ -24,8 +25,7 @@ export function HostelPage() {
   const [maintPhoto, setMaintPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(getStoredSession()));
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const log = usePageLog();
   const [session, setSession] = useSyncedHostelSession();
   const hasHostelLocation = hasSavedHostelLocation(session);
 
@@ -35,7 +35,7 @@ export function HostelPage() {
       const res = await apiRequest<{ requests: HostelRequestRecord[] }>('/api/v1/hostel/requests');
       setHostelRequests(Array.isArray(res.requests) ? res.requests : []);
     } catch {
-      // Non-critical if user has no active requests or backend offline
+      log({ text: 'Could not load hostel requests.', error: true, key: 'hostel-requests' });
     } finally {
       setLoading(false);
     }
@@ -48,14 +48,16 @@ export function HostelPage() {
       .then((res) => {
         if (active) setHostelRequests(Array.isArray(res.requests) ? res.requests : []);
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (active) log({ text: 'Could not load hostel requests.', error: true, key: 'hostel-requests' });
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [log]);
 
   useEffect(() => {
     if (!session || !hostelRequests.some((r) => r.deliveryStatus === 'PENDING')) return;
@@ -68,20 +70,19 @@ export function HostelPage() {
   async function handleCleaningRequest() {
     if (!session || busy) return;
     setBusy(true);
-    setNotice('');
-    setError('');
     try {
-      const res = await apiRequest<{ request: HostelRequestRecord; deliveryStatus: string }>(
+      const res = await apiRequest<{
+        deliveryStatus: string;
+        request?: { roomNumber?: string; room?: string };
+      }>(
         '/api/v1/hostel/cleaning',
         { method: 'POST', body: JSON.stringify({}) }
       );
-      const roomLabel = res.request.roomNumber ?? res.request.room ?? session.user.roomNumber ?? '';
-      setNotice(
-        `Cleaning requested for room ${roomLabel} (WhatsApp queue: ${res.deliveryStatus}).`
-      );
+      const roomLabel = res.request?.roomNumber ?? res.request?.room ?? session.user.roomNumber ?? '';
+      log({ text: `Cleaning requested for room ${roomLabel} (WhatsApp queue: ${res.deliveryStatus}).` });
       await loadHostelRequests();
     } catch (err: unknown) {
-      setError(dashboardError(err, 'Unable to submit cleaning request'));
+      log({ text: dashboardError(err, 'Unable to submit cleaning request.'), error: true });
     } finally {
       setBusy(false);
     }
@@ -91,13 +92,14 @@ export function HostelPage() {
     e.preventDefault();
     if (!session || busy || !maintDescription.trim()) return;
     setBusy(true);
-    setNotice('');
-    setError('');
     try {
       const photoPath = maintPhoto
         ? await uploadHostelMaintenancePhoto(maintPhoto)
         : undefined;
-      const res = await apiRequest<{ request: HostelRequestRecord; deliveryStatus: string }>(
+      const res = await apiRequest<{
+        deliveryStatus: string;
+        request?: { roomNumber?: string; room?: string };
+      }>(
         '/api/v1/hostel/maintenance',
         {
           method: 'POST',
@@ -110,13 +112,11 @@ export function HostelPage() {
       );
       setMaintDescription('');
       setMaintPhoto(null);
-      const roomLabel = res.request.roomNumber ?? res.request.room ?? session.user.roomNumber ?? '';
-      setNotice(
-        `Maintenance ticket queued for room ${roomLabel} (${res.deliveryStatus}).`
-      );
+      const roomLabel = res.request?.roomNumber ?? res.request?.room ?? session.user.roomNumber ?? '';
+      log({ text: `Maintenance ticket queued for room ${roomLabel} (${res.deliveryStatus}).` });
       await loadHostelRequests();
     } catch (err: unknown) {
-      setError(dashboardError(err, 'Unable to submit maintenance request'));
+      log({ text: dashboardError(err, 'Unable to submit maintenance request.'), error: true });
     } finally {
       setBusy(false);
     }
@@ -135,20 +135,11 @@ export function HostelPage() {
         ) : undefined
       }
     >
-      {error && (
-        <div role="alert" className="dash-feedback dash-error">
-          {error}
-        </div>
-      )}
-      {notice && <div className="dash-feedback">{notice}</div>}
-
       <HostelRoomSetupCard
         session={session}
         onSaved={(next) => {
           setSession(next);
-          setNotice(
-            `Saved ${next.user.hostelBlock} · Room ${next.user.roomNumber}. It will be reused for all future requests.`
-          );
+          log({ text: 'Saved hostel room details for future requests.' });
         }}
       />
 

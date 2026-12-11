@@ -45,6 +45,7 @@
   font: 400 2.778cqw/1.2 'Delicious Handrawn', cursive;
 }
 .landing-header nav a:hover, .landing-map > a:first-child:hover, .live-row:hover > span { text-decoration: underline; }
+.landing-account-actions { display: flex; align-items: center; gap: .35rem; }
 .profile-link { width: 4.514cqw; aspect-ratio: 1; border: max(1px, 0.176cqw) solid; }
 .profile-link img { width: 100%; height: 100%; object-fit: cover; }
 

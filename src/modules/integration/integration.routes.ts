@@ -13,6 +13,7 @@ import {
   getLiveVtopSession,
   getVtopAcademicCalendar,
   registerDirectVtopEventForUser,
+  startVtopSessionCleanup,
   syncVtopEventsForUser,
   syncVtopAcademicCalendar,
 } from './vtop-live.service.js';
@@ -31,6 +32,8 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
   const requireAuth = createRequireAuth();
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const vtopOperations = new Set<string>();
+  const stopVtopSessions = startVtopSessionCleanup();
+  app.addHook('onClose', stopVtopSessions);
 
   async function withVtopOperation<T>(userId: string, operation: () => Promise<T>): Promise<T> {
     if (vtopOperations.has(userId)) throw Errors.conflict('A VTOP request is already running. Try again when it finishes.');

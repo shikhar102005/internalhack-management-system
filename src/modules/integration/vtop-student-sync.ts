@@ -57,10 +57,12 @@ export function saveVtopConnection(connection: VtopConnection): string {
 
 export function getVtopFeeds(user: UserProfile): VtopFeeds {
   const connection = user.vtopPortal === 'EVENTS_PORTAL' ? null : readVtopConnection(user.vtopCookiesEncrypted);
-  if (connection?.feeds && connection.cookies.length) return connection.feeds;
+  if (connection?.feeds?.events && connection.feeds.timetable && connection.cookies?.length) return connection.feeds;
+  const needsSignIn = Boolean(connection?.feeds || (!connection && user.vtopCookiesEncrypted && user.vtopPortal !== 'EVENTS_PORTAL'));
+  const state = needsSignIn ? 'needs-sign-in' : 'not-connected';
   return {
-    events: { state: connection?.feeds ? 'needs-sign-in' : 'not-connected', snapshot: connection?.feeds?.events.snapshot ?? null },
-    timetable: { state: connection?.feeds ? 'needs-sign-in' : 'not-connected', snapshot: connection?.feeds?.timetable.snapshot ?? null },
+    events: { state, snapshot: connection?.feeds?.events?.snapshot ?? null },
+    timetable: { state, snapshot: connection?.feeds?.timetable?.snapshot ?? null },
   };
 }
 

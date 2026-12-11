@@ -8,6 +8,7 @@ import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAnon } from '../../lib/supabase.js';
 import {
   assertAllowedCampusEmail,
+  campusRestrictionEnabled,
   createRequireAuth,
   getAllowedCampusDomains,
   profileRegistrationNumber,
@@ -75,7 +76,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         !env.SUPABASE_URL.includes('example.supabase.co');
       return {
         googleEnabled: configured,
-        restrictToVitDomains: env.RESTRICT_TO_VIT_DOMAINS,
+        restrictToVitDomains: campusRestrictionEnabled(),
         allowedDomains: getAllowedCampusDomains(),
       };
     },
@@ -104,7 +105,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       const supabase = getSupabaseAnon();
       const allowedDomains = getAllowedCampusDomains();
       const singleDomain =
-        env.RESTRICT_TO_VIT_DOMAINS && allowedDomains.length === 1 ? allowedDomains[0] : undefined;
+        campusRestrictionEnabled() && allowedDomains.length === 1 ? allowedDomains[0] : undefined;
 
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -124,7 +125,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
       return {
         url: data.url,
-        restrictToVitDomains: env.RESTRICT_TO_VIT_DOMAINS,
+        restrictToVitDomains: campusRestrictionEnabled(),
         allowedDomains,
       };
     },
@@ -279,9 +280,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       const { data, error } = await supabase.auth.refreshSession({
         refresh_token: request.body.refreshToken,
       });
-      if (error || !data.session) {
+      if (error || !data.session || !data.user) {
         throw Errors.unauthorized(error?.message ?? 'Invalid refresh token');
       }
+      assertAllowedCampusEmail(data.user.email);
       return {
         accessToken: data.session.access_token,
         refreshToken: data.session.refresh_token,

@@ -39,10 +39,10 @@ function parseVtopSnapshot(data: unknown): VtopSnapshot {
 
   const events = new Map<string, VtopEvent>();
   for (const row of data.events as unknown[]) {
-    if (!isRecord(row)) throw new Error('Invalid VTOP event');
+    if (!isRecord(row)) continue;
     const id = field(row.id, 160);
     const title = field(row.title);
-    if (!id || !title) throw new Error('Missing VTOP event title or ID');
+    if (!id || !title) continue;
     events.set(id, {
       id, title, organizer: field(row.organizer), venue: field(row.venue),
       eventDate: field(row.eventDate), eventTime: field(row.eventTime), registrationDate: field(row.registrationDate),

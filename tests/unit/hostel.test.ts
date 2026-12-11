@@ -5,12 +5,45 @@ import {
   registerHostelOutboxWorker,
 } from '../../src/modules/hostel/outbox.worker.js';
 import {
+  checkWhatsAppGroupMember,
   createNotificationChannel,
+  normalizeHostelWhatsAppPhone,
   type NotificationChannel,
 } from '../../src/modules/hostel/notification-channel.js';
 import { env, loadEnv } from '../../src/config/env.js';
 
 describe('Hostel requests and notification outbox', () => {
+  it.each([
+    ['09876 543210', '+919876543210'],
+    ['98765 43210', '+919876543210'],
+    ['0091 98765 43210', '+919876543210'],
+    ['919876543210', '+919876543210'],
+    ['+44 7700 900123', '+447700900123'],
+  ])('formats %s as %s for membership checks', (input, expected) => {
+    expect(normalizeHostelWhatsAppPhone(input)).toBe(expected);
+  });
+
+  it('retries a transient membership lookup with the formatted phone and never calls the send endpoint', async () => {
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    env.WHATSAPP_SENDER_URL = 'http://sender.example/';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    const check = vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(Response.json({ inGroup: true }));
+    try {
+      await expect(checkWhatsAppGroupMember({ target: 'maintenance', phone: '09876543210' })).resolves.toEqual({ inGroup: true });
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(check.mock.calls.every(([url, options]) =>
+        url === 'http://sender.example/groups/maintenance/check-member' &&
+        options?.body === JSON.stringify({ phone: '+919876543210' }))).toBe(true);
+    } finally {
+      check.mockRestore();
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+    }
+  });
+
   it('maps cleaning and maintenance requests to their WhatsApp targets', () => {
     expect(
       buildHostelNotification({
@@ -88,6 +121,26 @@ describe('Hostel requests and notification outbox', () => {
       target: 'cleaning',
       text: 'Room cleaning required: 312',
     });
+  });
+
+  it('gives a photo upload more time than a text delivery', async () => {
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    env.WHATSAPP_SENDER_URL = 'http://sender.example/';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const channel = createNotificationChannel(async () => new Response(null, { status: 202 }));
+    try {
+      await channel.send({ target: 'maintenance', text: 'Test maintenance request' });
+      await channel.send({
+        target: 'maintenance', text: 'Test maintenance request', imageUrl: 'https://storage.example/photo.jpg',
+      });
+      expect(timeout.mock.calls.map(([duration]) => duration)).toEqual([10_000, 55_000]);
+    } finally {
+      timeout.mockRestore();
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+    }
   });
 
   it('requires sender settings in production without defaulting either value', () => {

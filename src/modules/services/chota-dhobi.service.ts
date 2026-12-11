@@ -1,14 +1,84 @@
 import * as cheerio from 'cheerio';
+import jsQR from 'jsqr';
+import sharp from 'sharp';
+import type { BrowserContext } from 'playwright-core';
 import type { UserProfile } from '../../generated/prisma/client.js';
-import { Errors } from '../../lib/errors.js';
+import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { decryptVtopSecret, encryptVtopSecret } from '../integration/vtop-crypto.js';
-import type { VtopCookie } from '../integration/vtop-live.service.js';
+import { getWarmBrowser, type VtopCookie } from '../integration/vtop-live.service.js';
 
 const CHOTA_DHOBI_BASE = 'https://vitvellore.reussis.com';
 const CHOTA_DHOBI_LOGIN_URL = `${CHOTA_DHOBI_BASE}/student/login`;
 const CHOTA_DHOBI_AUTH_URL = `${CHOTA_DHOBI_BASE}/student/authenticate`;
+const CHOTA_DHOBI_QR_IMAGE_ENDPOINT = 'https://api.qrserver.com/v1/create-qr-code/';
+const SESSION_EXPIRED = 'LAUNDRY_SESSION_EXPIRED';
+const QR_BYTE_LIMIT = 512 * 1024;
+const decodeQr = jsQR as unknown as typeof jsQR.default;
+let activeQrCaptures = 0;
+
+export async function verifiedLaundryQr(dataUrl: string | null): Promise<string | null> {
+  if (!dataUrl || dataUrl.length > QR_BYTE_LIMIT * 1.4) return null;
+  const payload = /^data:image\/(?:png|jpeg|webp|gif);base64,([\w+/=]+)$/i.exec(dataUrl)?.[1];
+  if (!payload) return null;
+  try {
+    const input = sharp(Buffer.from(payload, 'base64'), { limitInputPixels: 2_000_000 });
+    const metadata = await input.metadata();
+    if (!['png', 'jpeg', 'webp', 'gif'].includes(metadata.format ?? '')) return null;
+    const png = await input.flatten({ background: '#fff' }).resize({
+      width: 640, height: 640, fit: 'inside', withoutEnlargement: true,
+    }).png().toBuffer();
+    const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    if (!decodeQr(new Uint8ClampedArray(data), info.width, info.height)?.data) return null;
+    return 'data:image/png;base64,' + png.toString('base64');
+  } catch {
+    return null;
+  }
+}
+
+async function readBoundedQrImage(response: Response): Promise<Buffer | undefined> {
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks, size);
+    size += value.length;
+    if (size > QR_BYTE_LIMIT) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+}
+
+export async function fetchLaundryProviderQrImage(url: URL): Promise<string | null> {
+  const endpoint = new URL(CHOTA_DHOBI_QR_IMAGE_ENDPOINT);
+  if (url.origin !== endpoint.origin || url.pathname !== endpoint.pathname || url.username || url.password || url.hash) {
+    return null;
+  }
+  const data = url.searchParams.get('data');
+  const size = url.searchParams.get('size');
+  if (!data || data.length > 2048 || !size || !/^\d{2,3}x\d{2,3}$/.test(size) ||
+      [...url.searchParams.keys()].length !== 2) return null;
+  endpoint.searchParams.set('size', size);
+  endpoint.searchParams.set('data', data);
+  const image = await fetch(endpoint, {
+    redirect: 'error',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    signal: AbortSignal.timeout(7_000),
+  });
+  const type = image.headers.get('content-type')?.split(';')[0];
+  if (!image.ok || type !== 'image/png') {
+    await image.body?.cancel();
+    return null;
+  }
+  const bytes = await readBoundedQrImage(image);
+  return bytes ? verifiedLaundryQr('data:image/png;base64,' + bytes.toString('base64')) : null;
+}
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -148,6 +218,10 @@ async function fetchChotaDhobiWithJar(
       body: method === 'GET' || method === 'HEAD' ? undefined : body,
       redirect: 'manual',
       signal,
+    }).catch(() => {
+      throw Errors.serviceUnavailable(method === 'POST'
+        ? 'Chota Dhobi did not confirm the operation. Check your orders before submitting again.'
+        : 'Chota Dhobi is temporarily unreachable. Please try again shortly.');
     });
 
     jar = mergeSetCookies(jar, res.headers.getSetCookie?.() ?? []);
@@ -164,7 +238,7 @@ async function fetchChotaDhobiWithJar(
 
     const contentType = res.headers.get('content-type') ?? 'text/html';
     if (contentType.startsWith('image/')) {
-      const buffer = Buffer.from(await res.arrayBuffer());
+      const buffer = await readBoundedQrImage(res);
       return { status: res.status, url: currentUrl, html: '', cookies: jar, contentType, buffer };
     }
 
@@ -287,7 +361,7 @@ function parseTableRecords(html: string, defaultStatus: string, baseUrl = CHOTA_
           });
         }
 
-        const qrImageDataUrl = qrUrl && qrUrl.startsWith('data:image/') ? qrUrl : null;
+        const qrImageDataUrl = null;
         rows.push({
           id: orderNo ? `order-${orderNo}` : `wash-${rows.length + 1}`,
           slNo,
@@ -395,44 +469,31 @@ async function extractQrFromResponse(
   cookies: VtopCookie[]
 ): Promise<{ qrImageDataUrl: string | null; qrText?: string }> {
   const $ = cheerio.load(html);
-  const imgSrc =
-    $('img[src^="data:image"], img[src*="qr" i], img[alt*="qr" i], .qr img, #qr img, img')
-      .filter((_, el) => {
-        const s = ($(el).attr('src') ?? '') + ($(el).attr('alt') ?? '');
-        return /data:image|qr/i.test(s);
-      })
-      .first()
-      .attr('src')
-      ?.trim();
-
-  if (imgSrc) {
+  const images = $('img[src^="data:image"], img[src*="qr" i], img[alt*="qr" i], .qr img, #qr img').toArray();
+  for (const image of images.slice(0, 4)) {
+    const imgSrc = $(image).attr('src')?.trim();
+    if (!imgSrc) continue;
     if (imgSrc.startsWith('data:image/')) {
-      return { qrImageDataUrl: imgSrc };
+      const qrImageDataUrl = await verifiedLaundryQr(imgSrc);
+      if (qrImageDataUrl) return { qrImageDataUrl };
+      continue;
     }
     try {
-      const absImg = new URL(imgSrc, baseUrl).toString();
-      const imgRes = await fetchChotaDhobiWithJar(absImg, { method: 'GET', cookies });
-      if (imgRes.buffer) {
-        return {
-          qrImageDataUrl: `data:${imgRes.contentType};base64,${imgRes.buffer.toString('base64')}`,
-        };
+      const absImg = new URL(imgSrc, baseUrl);
+      if (!isChotaDhobiPortalUrl(absImg.href)) {
+        // Chota Dhobi's order confirmation embeds its QR image from this service.
+        const qrImageDataUrl = await fetchLaundryProviderQrImage(absImg);
+        if (qrImageDataUrl) return { qrImageDataUrl };
+        continue;
+      }
+      const imgRes = await fetchChotaDhobiWithJar(absImg.href, { method: 'GET', cookies });
+      if (imgRes.status === 200 && imgRes.buffer) {
+        const qrImageDataUrl = await verifiedLaundryQr(`data:${imgRes.contentType};base64,${imgRes.buffer.toString('base64')}`);
+        if (qrImageDataUrl) return { qrImageDataUrl };
       }
     } catch {
-      // Fall through to SVG/text check
+      // Try the next portal image or use the browser view.
     }
-  }
-
-  const svgEl = $('svg').first();
-  if (svgEl.length > 0) {
-    const svgHtml = $.html(svgEl);
-    return {
-      qrImageDataUrl: `data:image/svg+xml;base64,${Buffer.from(svgHtml, 'utf8').toString('base64')}`,
-    };
-  }
-
-  const qrScriptMatch = html.match(/new\s+QRCode\s*\([^,]+,\s*["']([^"']+)["']/i);
-  if (qrScriptMatch?.[1]) {
-    return { qrImageDataUrl: null, qrText: qrScriptMatch[1] };
   }
 
   return { qrImageDataUrl: null };
@@ -621,7 +682,7 @@ const defaultChotaDhobiAdapter: ChotaDhobiAdapter = {
       const errMsg =
         $err('.alert-danger, .text-danger, .error').first().text().replace(/\s+/g, ' ').trim() ||
         'Chota Dhobi rejected your Roll Number or Admission Number.';
-      throw Errors.unauthorized(errMsg);
+      throw Errors.badRequest(errMsg);
     }
 
     return await hydrateAllChotaDhobiSections(
@@ -661,9 +722,11 @@ const defaultChotaDhobiAdapter: ChotaDhobiAdapter = {
 
     if (target) {
       const res = await fetchChotaDhobiWithJar(target, { method: 'GET', cookies }).catch(() => null);
-      if (res?.buffer) {
+      const directImage = res?.status === 200 && res.buffer
+        ? await verifiedLaundryQr(`data:${res.contentType};base64,${res.buffer.toString('base64')}`) : null;
+      if (directImage && res) {
         return {
-          qrImageDataUrl: `data:${res.contentType};base64,${res.buffer.toString('base64')}`,
+          qrImageDataUrl: directImage,
           cookies: res.cookies,
         };
       }
@@ -679,110 +742,57 @@ const defaultChotaDhobiAdapter: ChotaDhobiAdapter = {
       }
     }
 
-    // Playwright fallback: click "View QR" on Chota Dhobi's Created Wash page to capture JS/canvas/modal QR
-    try {
-      const { chromium } = await import('playwright-core');
-      let browser;
-      for (const channel of ['msedge', 'chrome'] as const) {
-        try {
-          browser = await chromium.launch({ headless: true, channel, args: ['--no-sandbox'] });
-          break;
-        } catch {
-          // Try next channel
-        }
-      }
-      if (!browser) browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
-
+    if (orderNo && activeQrCaptures < 2) {
+      activeQrCaptures += 1;
+      let context: BrowserContext | undefined;
       try {
-        const context = await browser.newContext({ userAgent: BROWSER_UA, serviceWorkers: 'block' });
+        const browser = await getWarmBrowser();
+        context = await browser.newContext({ userAgent: BROWSER_UA, serviceWorkers: 'block' });
         await context.route('**/*', (route) =>
           isChotaDhobiPortalUrl(route.request().url()) ? route.continue() : route.abort()
         );
-        if (cookies.length > 0) {
-          await context.addCookies(
-            cookies.map((c) => ({
-              name: c.name,
-              value: c.value,
-              domain: c.domain || 'vitvellore.reussis.com',
-              path: c.path || '/',
-            }))
-          );
-        }
+        await context.addCookies(cookies.map(({ name, value, path }) => ({
+          name, value, domain: 'vitvellore.reussis.com', path: path || '/',
+        })));
         const page = await context.newPage();
-        page.setDefaultTimeout(10_000);
-        const pageToOpen = createdWashUrl || target || `${CHOTA_DHOBI_BASE}/student/dashboard`;
-        await page.goto(pageToOpen, { waitUntil: 'domcontentloaded', timeout: 15_000 });
-
-        if (!page.url().includes('/student/login')) {
-          if (orderNo) {
-            const rowBtn = page
-              .locator('tr').filter({ hasText: orderNo })
-              .locator('button:has-text("View QR"), a:has-text("View QR")')
-              .first();
-            if ((await rowBtn.count()) > 0) {
-              await rowBtn.click().catch(() => undefined);
-              await page.waitForTimeout(500);
-            }
-          } else {
-            const anyBtn = page.locator('button:has-text("View QR"), a:has-text("View QR")').first();
-            if ((await anyBtn.count()) > 0) {
-              await anyBtn.click().catch(() => undefined);
-              await page.waitForTimeout(500);
-            }
-          }
-
-          // Try extracting <canvas>, <img>, or <svg> inside modal or page
-          const qrDataUrl = await page.evaluate(() => {
-            const scope = document.querySelector('.modal.show, .modal.in, .modal[style*="display: block"]') ?? document;
-            const canvas = scope.querySelector('canvas');
-            if (canvas) {
-              try {
-                return canvas.toDataURL('image/png');
-              } catch {
-                // ignore tainted canvas
-              }
-            }
-            const img = Array.from(scope.querySelectorAll('img')).find((el) => {
-              const s = (el.getAttribute('src') ?? '') + (el.getAttribute('alt') ?? '');
-              return el.width >= 40 && (/data:image|qr/i.test(s) || scope !== document);
-            });
-            if (img?.src?.startsWith('data:image/')) return img.src;
-            const svg = scope.querySelector('svg');
-            if (svg && scope !== document) {
-              return `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg.outerHTML)))}`;
-            }
-            return null;
-          });
-
-          if (qrDataUrl) {
-            return { qrImageDataUrl: qrDataUrl, qrText: orderNo, cookies };
-          }
-
-          // Last resort: screenshot the visible modal QR container
-          const modalBody = page.locator('.modal.show .modal-body, .modal.in .modal-body').first();
-          if ((await modalBody.count()) > 0 && (await modalBody.isVisible().catch(() => false))) {
-            const buf = await modalBody.screenshot();
-            return {
-              qrImageDataUrl: `data:image/png;base64,${buf.toString('base64')}`,
-              qrText: orderNo,
-              cookies,
-            };
+        page.setDefaultTimeout(5_000);
+        const pageToOpen = createdWashUrl || target;
+        if (pageToOpen && isChotaDhobiPortalUrl(pageToOpen)) {
+          await page.goto(pageToOpen, { waitUntil: 'domcontentloaded', timeout: 8_000 });
+          const orderCell = page.getByRole('cell', { name: orderNo, exact: true });
+          const action = page.getByRole('row').filter({ has: orderCell })
+            .getByText('View QR', { exact: true }).first();
+          if (await action.count()) await action.click();
+          const candidates = page.locator(
+            '.modal.show canvas:visible, .modal.in canvas:visible, .modal.show img:visible, .modal.in img:visible, ' +
+            '[role="dialog"]:visible canvas:visible, [role="dialog"]:visible img:visible, ' +
+            '[id*="qrcode" i]:visible canvas:visible, [id*="qrcode" i]:visible img:visible, ' +
+            '.modal.show svg:visible, [role="dialog"]:visible svg:visible'
+          );
+          await candidates.first().waitFor({ timeout: 4_000 }).catch(() => undefined);
+          for (const image of (await candidates.all()).slice(0, 6)) {
+            const box = await image.boundingBox();
+            if (!box || box.width < 40 || box.height < 40 || box.width > 900 || box.height > 900) continue;
+            const screenshot = await image.screenshot({ timeout: 1_500 }).catch(() => null);
+            if (!screenshot) continue;
+            const qrImageDataUrl = await verifiedLaundryQr('data:image/png;base64,' + screenshot.toString('base64'));
+            if (qrImageDataUrl) return { qrImageDataUrl, cookies };
           }
         }
+      } catch {
+        // Leave the order available when the provider QR cannot be read.
       } finally {
-        await browser.close().catch(() => undefined);
+        await context?.close().catch(() => undefined);
+        activeQrCaptures -= 1;
       }
-    } catch {
-      // Fall through if Playwright unavailable
     }
-
     return { qrImageDataUrl: null, qrText: orderNo, cookies };
   },
 
   async submitWash({ applicationNumber, cookies, clothesCount, washType, remarks, extraFields }) {
     const dash = await defaultChotaDhobiAdapter.fetchDashboard({ applicationNumber, cookies });
     if (!dash) {
-      throw Errors.unauthorized('Chota Dhobi session expired.');
+      throw new AppError(409, SESSION_EXPIRED, 'Your Chota Dhobi session expired. Please reconnect your laundry account.');
     }
 
     const formPageUrl = dash.dashboard.createWashUrl || `${CHOTA_DHOBI_BASE}/student/dashboard`;
@@ -931,6 +941,14 @@ function decryptCookies(encrypted?: string | null): VtopCookie[] {
   }
 }
 
+function readLaundryPassword(encrypted: string): string {
+  try {
+    return decryptVtopSecret(encrypted);
+  } catch {
+    throw new AppError(409, SESSION_EXPIRED, 'Your saved Chota Dhobi connection expired. Reconnect with your laundry credentials.');
+  }
+}
+
 export async function getChotaDhobiForUser(user: UserProfile, refresh = false) {
   const stored = readStoredChotaDhobi(user);
   if (!stored) {
@@ -962,11 +980,13 @@ export async function getChotaDhobiForUser(user: UserProfile, refresh = false) {
       : null;
 
     if (!live && stored.passwordEncrypted) {
-      const password = decryptVtopSecret(stored.passwordEncrypted);
+      const password = readLaundryPassword(stored.passwordEncrypted);
       live = await activeChotaDhobiAdapter.loginAndFetch({
         applicationNumber: stored.applicationNumber,
         password,
       });
+    } else if (!live) {
+      throw new AppError(409, SESSION_EXPIRED, 'Your Chota Dhobi session expired. Please reconnect your laundry account.');
     }
 
     if (live) {
@@ -1035,34 +1055,41 @@ export async function getChotaDhobiQrForUser(
   }
   const stored = readStoredChotaDhobi(user);
   if (!stored) {
-    throw Errors.unauthorized('Connect your Chota Dhobi account first.');
+    throw Errors.conflict('Connect your Chota Dhobi account first.');
   }
+  const order = [
+    ...(stored.snapshot?.createdWashes ?? []), ...(stored.snapshot?.inProgress ?? []),
+    ...(stored.snapshot?.washHistory ?? []), ...(stored.snapshot?.washes ?? []),
+  ].find((wash) => wash.orderNo && wash.orderNo === input.orderNo);
+  if (!order?.orderNo) throw Errors.notFound('Wash order in your current laundry snapshot');
+  const qrUrl = order.qrUrl && isChotaDhobiPortalUrl(order.qrUrl) ? order.qrUrl : undefined;
 
   let cookies = decryptCookies(stored.cookiesEncrypted);
-  if (!cookies.length && stored.passwordEncrypted) {
+  const hadCookies = cookies.length > 0;
+  if (!hadCookies && stored.passwordEncrypted) {
     const login = await activeChotaDhobiAdapter.loginAndFetch({
       applicationNumber: stored.applicationNumber,
-      password: decryptVtopSecret(stored.passwordEncrypted),
+      password: readLaundryPassword(stored.passwordEncrypted),
     });
     cookies = login.cookies;
   }
 
   let res = await activeChotaDhobiAdapter.fetchQrCode({
     cookies,
-    qrUrl: input.qrUrl,
-    orderNo: input.orderNo,
+    qrUrl,
+    orderNo: order.orderNo,
     createdWashUrl: stored.snapshot?.createdWashUrl ?? undefined,
   });
 
-  if (!res.qrImageDataUrl && stored.passwordEncrypted) {
+  if (hadCookies && !res.qrImageDataUrl && stored.passwordEncrypted) {
     const login = await activeChotaDhobiAdapter.loginAndFetch({
       applicationNumber: stored.applicationNumber,
-      password: decryptVtopSecret(stored.passwordEncrypted),
+      password: readLaundryPassword(stored.passwordEncrypted),
     });
     res = await activeChotaDhobiAdapter.fetchQrCode({
       cookies: login.cookies,
-      qrUrl: input.qrUrl,
-      orderNo: input.orderNo,
+      qrUrl,
+      orderNo: order.orderNo,
       createdWashUrl: login.dashboard.createdWashUrl ?? stored.snapshot?.createdWashUrl ?? undefined,
     });
   }
@@ -1079,14 +1106,14 @@ export async function submitChotaDhobiWashForUser(
 ) {
   const stored = readStoredChotaDhobi(user);
   if (!stored) {
-    throw Errors.unauthorized('Connect your Chota Dhobi account first.');
+    throw Errors.conflict('Connect your Chota Dhobi account first.');
   }
 
   let cookies = decryptCookies(stored.cookiesEncrypted);
   if (!cookies.length && stored.passwordEncrypted) {
     const login = await activeChotaDhobiAdapter.loginAndFetch({
       applicationNumber: stored.applicationNumber,
-      password: decryptVtopSecret(stored.passwordEncrypted),
+      password: readLaundryPassword(stored.passwordEncrypted),
     });
     cookies = login.cookies;
   }
@@ -1099,10 +1126,10 @@ export async function submitChotaDhobiWashForUser(
       ...input,
     });
   } catch (err) {
-    if (stored.passwordEncrypted) {
+    if (err instanceof AppError && err.code === SESSION_EXPIRED && stored.passwordEncrypted) {
       const login = await activeChotaDhobiAdapter.loginAndFetch({
         applicationNumber: stored.applicationNumber,
-        password: decryptVtopSecret(stored.passwordEncrypted),
+        password: readLaundryPassword(stored.passwordEncrypted),
       });
       res = await activeChotaDhobiAdapter.submitWash({
         applicationNumber: stored.applicationNumber,

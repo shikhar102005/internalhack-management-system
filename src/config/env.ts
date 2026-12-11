@@ -33,7 +33,9 @@ const envSchema = z.object({
     .string()
     .default('false')
     .transform((v) => v.toLowerCase() === 'true'),
-  VTOP_CREDENTIALS_SECRET: z.string().min(8).optional(),
+  VTOP_CREDENTIALS_SECRET: z.string().trim().transform(value => value || undefined)
+    .pipe(z.string().min(8).optional()).optional(),
+  APP_REVISION: z.string().regex(/^[a-zA-Z0-9._-]{1,64}$/).optional(),
   GOOGLE_MAPS_API_KEY: z.string().trim().optional(),
 }).superRefine((config, context) => {
   if (config.NODE_ENV !== 'production') return;

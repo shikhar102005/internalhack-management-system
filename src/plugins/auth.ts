@@ -40,9 +40,14 @@ export function profileRegistrationNumber(value: unknown): string | undefined {
  * Parses comma-separated allowed VIT email domains (normalized lowercase without leading '@').
  */
 export function getAllowedCampusDomains(): string[] {
+  if (env.NODE_ENV === 'production') return ['vitstudent.ac.in', 'vit.ac.in'];
   return env.ALLOWED_VIT_EMAIL_DOMAINS.split(',')
     .map((domain) => domain.trim().toLowerCase().replace(/^@+/, ''))
     .filter(Boolean);
+}
+
+export function campusRestrictionEnabled(): boolean {
+  return env.NODE_ENV === 'production' || env.RESTRICT_TO_VIT_DOMAINS;
 }
 
 /**
@@ -64,7 +69,7 @@ export function isAllowedCampusEmail(
  * Enforces optional VIT-only domain restriction when `RESTRICT_TO_VIT_DOMAINS=true`.
  */
 export function assertAllowedCampusEmail(email: string | undefined | null): void {
-  if (!env.RESTRICT_TO_VIT_DOMAINS) {
+  if (!campusRestrictionEnabled()) {
     return;
   }
   const allowedDomains = getAllowedCampusDomains();

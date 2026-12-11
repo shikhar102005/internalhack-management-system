@@ -86,6 +86,9 @@ async function requireHostelMemberLocation(
     try {
       membership = await checkWhatsAppGroupMember({ target, phone });
     } catch (err) {
+      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+        throw Errors.serviceUnavailable('WhatsApp membership verification timed out. Please try again shortly.');
+      }
       throw Errors.serviceUnavailable(
         err instanceof Error ? err.message : 'Unable to verify WhatsApp group membership.'
       );

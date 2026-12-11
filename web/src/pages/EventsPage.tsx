@@ -41,10 +41,12 @@ const dayMonthFormat = new Intl.DateTimeFormat('en-IN', {
 
 function timeRange(start: string, end?: string) {
   const startDate = new Date(start);
+  if (!Number.isFinite(startDate.getTime())) return 'Time to be announced';
   const date = dateFormat.format(startDate);
   const time = clockFormat.format(startDate);
   if (!end) return `${date} · ${time} IST`;
   const endDate = new Date(end);
+  if (!Number.isFinite(endDate.getTime())) return `${date} · ${time} IST`;
   const endTime = clockFormat.format(endDate);
   const endDay = dateFormat.format(endDate);
   return `${date} · ${time} – ${date === endDay ? '' : endDay + ' · '}${endTime} IST`;
@@ -55,7 +57,9 @@ function readableCategory(value: string) {
 }
 
 function EventDate({ date }: { date: string }) {
-  const parts = dayMonthFormat.formatToParts(new Date(date));
+  const parsed = new Date(date);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const parts = dayMonthFormat.formatToParts(parsed);
   return (
     <time className="events-date" dateTime={date}>
       <strong>{parts.find((part) => part.type === 'day')?.value}</strong>
@@ -92,7 +96,7 @@ export function EventsPage() {
     const controller = new AbortController();
     const { signal } = controller;
     function load<T>(path: string, select: (data: Record<string, T[]>) => T[], update: (feed: Feed<T>) => void) {
-      void apiRequest<Record<string, T[]>>(path, { signal, token: account })
+      void apiRequest<Record<string, T[]>>(path, { signal, token: account, renewSession: true })
         .then((data) => {
           if (!signal.aborted) {
             update({ items: select(data) ?? [], loading: false, failed: false, loadedAt: Date.now() });

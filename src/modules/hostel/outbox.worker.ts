@@ -6,6 +6,7 @@ import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAdmin } from '../../lib/supabase.js';
 import {
   createNotificationChannel,
+  getWhatsAppGroupStatus,
   NOTIFICATION_CHANNEL_NAME,
   type NotificationChannel,
 } from './notification-channel.js';
@@ -97,7 +98,7 @@ export async function processPendingOutbox(
       await transaction.notificationOutbox.update({ where: { id }, data });
     });
     return 1;
-  }, { timeout: 25_000 });
+  }, { timeout: 65_000 });
 }
 
 export function registerHostelOutboxWorker(app: FastifyInstance): void {
@@ -110,13 +111,19 @@ export function registerHostelOutboxWorker(app: FastifyInstance): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let wakeWait: (() => void) | undefined;
   let workerPromise: Promise<void> | undefined;
+  let senderReady = false;
+  let senderCheckedAt = 0;
 
   const run = async () => {
     while (!stopping) {
       try {
-        if (await processPendingOutbox()) continue;
-      } catch {
-        app.log.error('Hostel notification outbox poll failed.');
+        if (Date.now() - senderCheckedAt >= 5_000) {
+          senderCheckedAt = Date.now();
+          senderReady = await getWhatsAppGroupStatus().then(status => status.ready === true).catch(() => false);
+        }
+        if (senderReady && !stopping && await processPendingOutbox()) continue;
+      } catch (error) {
+        app.log.error({ code: (error as { code?: string }).code }, 'Hostel notification outbox poll failed.');
       }
       if (stopping) return;
       await new Promise<void>((resolve) => {

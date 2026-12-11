@@ -5,6 +5,7 @@ import {
   PackageSearch, WashingMachine, X, type LucideIcon,
 } from 'lucide-react';
 import { apiRequest, getStoredSession, resolveApiUrl, vtopFeedsEndpoint, type HostelRequestRecord, type NotificationRecord } from '../lib/api.ts';
+import { useDominoTouchHandlers } from '../components/landing/DominoRun.tsx';
 import { VitJigsawPuzzle } from '../components/landing/VitJigsawPuzzle.tsx';
 import { isLandingLog, lostFoundMessageEvent, lostFoundPostedEvent, type RequestPriority } from '../../../shared/notification-events.ts';
 import type { AcademicCalendarResult, AcademicCalendarSnapshot } from '../../../shared/academic-calendar.ts';
@@ -206,6 +207,7 @@ function ConnectedDominoChain({ forceTrigger = false }: { forceTrigger?: boolean
   }, []);
 
   function topple(start: number) {
+    if (fallen.has(start) || pending.current.has(start)) return;
     const count = S_CURVE_NODES.length;
     const immediate = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     for (let step = 0; step < count - start; step++) {
@@ -219,6 +221,8 @@ function ConnectedDominoChain({ forceTrigger = false }: { forceTrigger?: boolean
       pending.current.set(i, timer);
     }
   }
+
+  const getDominoProps = useDominoTouchHandlers(topple, false);
 
   useEffect(() => {
     const el = run.current;
@@ -287,10 +291,7 @@ function ConnectedDominoChain({ forceTrigger = false }: { forceTrigger?: boolean
               } as CSSProperties
             }
             aria-label={`Topple connected domino ${index + 1}`}
-            onPointerEnter={(event) => {
-              if (event.pointerType !== 'touch') topple(index);
-            }}
-            onClick={() => topple(index)}
+            {...getDominoProps(index)}
           >
             <span className="domino-upright" aria-hidden="true" />
             <span className="domino-fallen" aria-hidden="true">

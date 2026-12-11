@@ -36,16 +36,21 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
     let frame = 0, last = 0;
     let x = 0, y = 0, targetX = 0, targetY = 0;
     let strength = 0, targetStrength = 0;
-    let touchId: number | null = null;
+    let touchPointerId: number | null = null;
+    let touchIdentifier: number | null = null;
     let touchStarted = 0, touchRelease = 0;
     let disposed = false;
+
+    function refreshBounds() {
+      bounds = svgEl.getBoundingClientRect();
+    }
 
     function draw(time: number) {
       if (disposed || motion.matches || document.hidden) {
         frame = 0;
         return;
       }
-      if (coarse.matches && time - last < 40) {
+      if (coarse.matches && targetStrength === 0 && strength < 0.002 && time - last < 40) {
         frame = requestAnimationFrame(draw);
         return;
       }
@@ -93,10 +98,9 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
       frame = requestAnimationFrame(draw);
     }
 
-    function move(event: PointerEvent) {
-      if (motion.matches || (event.pointerType === 'touch' && event.pointerId !== touchId)) return;
-      targetX = event.clientX - bounds.left;
-      targetY = event.clientY - bounds.top;
+    function applyPoint(clientX: number, clientY: number) {
+      targetX = clientX - bounds.left;
+      targetY = clientY - bounds.top;
       if (strength < 0.003) {
         x = targetX;
         y = targetY;
@@ -105,25 +109,90 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
       animate();
     }
 
+    function move(event: PointerEvent) {
+      if (motion.matches) return;
+      if (event.pointerType === 'touch') {
+        if (event.pointerId !== touchPointerId) return;
+        refreshBounds();
+        applyPoint(event.clientX, event.clientY);
+        return;
+      }
+      applyPoint(event.clientX, event.clientY);
+    }
+
     function relax() {
       window.clearTimeout(touchRelease);
-      touchId = null;
+      touchPointerId = null;
+      touchIdentifier = null;
       targetStrength = 0;
+    }
+
+    function scheduleTouchRelax() {
+      window.clearTimeout(touchRelease);
+      const remaining = Math.max(0, 120 - (performance.now() - touchStarted));
+      if (remaining === 0) relax();
+      else touchRelease = window.setTimeout(relax, remaining);
+    }
+
+    function isJigsawTarget(target: EventTarget | null) {
+      return target instanceof Element && target.closest('.vit-jigsaw-hit') !== null;
     }
 
     function startTouch(event: PointerEvent) {
       if (event.pointerType !== 'touch' || !event.isPrimary || motion.matches) return;
+      if (isJigsawTarget(event.target)) return;
       window.clearTimeout(touchRelease);
-      touchId = event.pointerId;
+      touchPointerId = event.pointerId;
       touchStarted = performance.now();
-      move(event);
+      refreshBounds();
+      applyPoint(event.clientX, event.clientY);
     }
 
     function endTouch(event: PointerEvent) {
-      if (event.pointerId !== touchId) return;
-      touchId = null;
-      if (event.type === 'pointercancel') relax();
-      else touchRelease = window.setTimeout(relax, Math.max(0, 120 - (performance.now() - touchStarted)));
+      if (event.pointerType !== 'touch' || event.pointerId !== touchPointerId) return;
+      touchPointerId = null;
+      if (event.type === 'pointercancel') {
+        // Mobile browsers fire pointercancel when native scrolling starts even while passive
+        // TouchEvents keep streaming; wait for touchend/touchcancel if a touch is still active.
+        if (touchIdentifier === null) relax();
+        return;
+      }
+      if (touchIdentifier === null) scheduleTouchRelax();
+    }
+
+    function findTouch(list: TouchList, id: number): Touch | null {
+      for (let i = 0; i < list.length; i++) {
+        const item = list.item(i);
+        if (item && item.identifier === id) return item;
+      }
+      return null;
+    }
+
+    function onTouchStart(event: TouchEvent) {
+      if (motion.matches || touchIdentifier !== null || isJigsawTarget(event.target)) return;
+      const touch = event.changedTouches.item(0);
+      if (!touch) return;
+      window.clearTimeout(touchRelease);
+      touchIdentifier = touch.identifier;
+      touchStarted = performance.now();
+      refreshBounds();
+      applyPoint(touch.clientX, touch.clientY);
+    }
+
+    function onTouchMove(event: TouchEvent) {
+      if (motion.matches || touchIdentifier === null) return;
+      const touch = findTouch(event.touches, touchIdentifier) ?? findTouch(event.changedTouches, touchIdentifier);
+      if (!touch) return;
+      refreshBounds();
+      applyPoint(touch.clientX, touch.clientY);
+    }
+
+    function onTouchEnd(event: TouchEvent) {
+      if (touchIdentifier === null || !findTouch(event.changedTouches, touchIdentifier)) return;
+      touchIdentifier = null;
+      if (touchPointerId !== null) return;
+      if (event.type === 'touchcancel') relax();
+      else scheduleTouchRelax();
     }
 
     function leave(event: PointerEvent) {
@@ -131,7 +200,7 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
     }
 
     const resize = () => {
-      bounds = svgEl.getBoundingClientRect();
+      refreshBounds();
       animate();
     };
 
@@ -142,16 +211,21 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
         frame = strength = 0;
         resting.forEach((d, i) => paths[i]?.setAttribute('d', d));
       } else {
-        bounds = svgEl.getBoundingClientRect();
+        refreshBounds();
         animate();
       }
     }
 
     window.addEventListener('resize', resize);
+    window.addEventListener('scroll', refreshBounds, { passive: true, capture: true });
     window.addEventListener('pointermove', move, { passive: true });
     window.addEventListener('pointerdown', startTouch, { passive: true });
     window.addEventListener('pointerup', endTouch);
     window.addEventListener('pointercancel', endTouch);
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
     window.addEventListener('pointerout', leave);
     window.addEventListener('blur', relax);
     document.addEventListener('visibilitychange', syncMotion);
@@ -165,10 +239,15 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
       window.clearTimeout(touchRelease);
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('scroll', refreshBounds, true);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerdown', startTouch);
       window.removeEventListener('pointerup', endTouch);
       window.removeEventListener('pointercancel', endTouch);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
       window.removeEventListener('pointerout', leave);
       window.removeEventListener('blur', relax);
       document.removeEventListener('visibilitychange', syncMotion);

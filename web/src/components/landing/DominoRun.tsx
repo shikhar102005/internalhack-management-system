@@ -1,4 +1,67 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+
+/**
+ * Shared touch/mouse interaction hook for domino chains. Triggers on touch tap
+ * without interfering with scrolling or double-firing via synthetic mouse/click events,
+ * while preserving desktop mouse hover behavior.
+ */
+export function useDominoTouchHandlers(
+  onTopple: (index: number) => void,
+  hoverOnMove = false,
+) {
+  const touchStartRef = useRef<{ index: number; pointerId: number; x: number; y: number } | null>(null);
+  const lastTouchEventRef = useRef<number | null>(null);
+
+  const isRecentTouch = () =>
+    lastTouchEventRef.current !== null && performance.now() - lastTouchEventRef.current < 600;
+
+  return function getDominoProps(index: number) {
+    return {
+      onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+        if (event.pointerType === 'touch') {
+          touchStartRef.current = {
+            index,
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+          };
+        }
+      },
+      onPointerCancel: (event: PointerEvent<HTMLButtonElement>) => {
+        if (touchStartRef.current?.pointerId === event.pointerId) {
+          touchStartRef.current = null;
+        }
+      },
+      onPointerUp: (event: PointerEvent<HTMLButtonElement>) => {
+        if (event.pointerType !== 'touch') return;
+        const start = touchStartRef.current;
+        touchStartRef.current = null;
+        lastTouchEventRef.current = performance.now();
+        if (!start || start.index !== index || start.pointerId !== event.pointerId) return;
+        if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return;
+        onTopple(index);
+      },
+      onPointerEnter: hoverOnMove
+        ? undefined
+        : (event: PointerEvent<HTMLButtonElement>) => {
+            if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
+            if (isRecentTouch()) return;
+            onTopple(index);
+          },
+      onPointerMove: hoverOnMove
+        ? (event: PointerEvent<HTMLButtonElement>) => {
+            if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
+            if (isRecentTouch()) return;
+            onTopple(index);
+          }
+        : undefined,
+      onClick: () => {
+        if (isRecentTouch()) return;
+        onTopple(index);
+      },
+    };
+  };
+}
 
 type Pattern = (
   | { color: 'green' | 'yellow' | 'orange'; layout?: 'line' }
@@ -51,6 +114,7 @@ export function DominoRun({
   const [fallen, setFallen] = useState<ReadonlySet<number>>(new Set());
   const pending = useRef(new Map<number, number>());
   const completedRef = useRef(false);
+  const getDominoProps = useDominoTouchHandlers(topple, color === 'orange');
 
   useEffect(() => {
     const timers = pending.current;
@@ -112,17 +176,7 @@ export function DominoRun({
               } as CSSProperties
             }
             aria-label={`Topple ${color} domino ${index + 1} and the following pieces`}
-            onPointerEnter={(event) => {
-              if (color !== 'orange' && event.pointerType !== 'touch') topple(index);
-            }}
-            onPointerMove={
-              color === 'orange'
-                ? (event) => {
-                    if (event.pointerType !== 'touch') topple(index);
-                  }
-                : undefined
-            }
-            onClick={() => topple(index)}
+            {...getDominoProps(index)}
           >
             {ring ? (
               <span className="ring-tile" aria-hidden="true" />

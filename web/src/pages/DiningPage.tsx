@@ -13,7 +13,6 @@ import {
 import { useDashboardResource } from '../lib/dashboard-resource.ts';
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-const MESS_TYPES = new Set(['VEG', 'NON_VEG', 'SPECIAL', 'PAID']);
 const FIXED_MENU_OPTIONS = [
   { id: 'SPECIAL', label: 'Special Mess' },
   { id: 'VEG', label: 'Veg Mess' },
@@ -30,7 +29,6 @@ export function DiningPage() {
   const [view, setView] = useState<View>('messes');
   const [revision, setRevision] = useState(0);
   const log = usePageLog();
-  const [selectedMess, setSelectedMess] = useState<MessRecord | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<FixedMenuCategory | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(() => new Date().getDay());
   const [menuEntries, setMenuEntries] = useState<MessMenuRecord[]>([]);
@@ -40,21 +38,6 @@ export function DiningPage() {
   const messesResource = useDashboardResource<{ messes: MessRecord[] }>('/api/v1/dining/messes');
   const messes = messesResource.data?.messes ?? [];
   const session = getStoredSession();
-
-  async function loadMessMenu(messId: string, day: number) {
-    setMenuLoading(true);
-    try {
-      const res = await apiRequest<{ menus: MessMenuRecord[] }>(
-        `/api/v1/dining/messes/${messId}/menus?dayOfWeek=${day}`
-      );
-      setMenuEntries(Array.isArray(res?.menus) ? res.menus : []);
-    } catch {
-      setMenuEntries([]);
-      log({ text: 'Could not load the mess menu.', error: true });
-    } finally {
-      setMenuLoading(false);
-    }
-  }
 
   async function loadFixedMenu(category: FixedMenuCategory, day: number) {
     setMenuLoading(true);
@@ -70,24 +53,14 @@ export function DiningPage() {
     }
   }
 
-  function handleOpenPlace(mess: MessRecord) {
-    const today = new Date().getDay();
-    setSelectedCategory(null);
-    setSelectedMess(mess);
-    setSelectedDay(today);
-    void loadMessMenu(mess.id, today);
-  }
-
   function handleOpenFixedMenus(category: FixedMenuCategory = 'SPECIAL') {
     const today = new Date().getDay();
-    setSelectedMess(null);
     setSelectedCategory(category);
     setSelectedDay(today);
     void loadFixedMenu(category, today);
   }
 
   function handleCloseMenuModal() {
-    setSelectedMess(null);
     setSelectedCategory(null);
   }
 
@@ -149,11 +122,6 @@ export function DiningPage() {
                   ))}
                 </div>
                 <div className="dash-row">
-                  {MESS_TYPES.has(mess.type) && (
-                    <button type="button" className="dash-button" onClick={() => handleOpenPlace(mess)}>
-                      View menu
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="dash-button"
@@ -179,7 +147,7 @@ export function DiningPage() {
         )}
       </div>
 
-      {(selectedMess || selectedCategory) && (
+      {selectedCategory && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
           role="dialog"
@@ -209,14 +177,10 @@ export function DiningPage() {
             >
               <div>
                 <h2 id="mess-menu-title" className="text-lg font-bold">
-                  {selectedMess
-                    ? selectedMess.name
-                    : FIXED_MENU_OPTIONS.find((opt) => opt.id === selectedCategory)?.label ?? 'Mess Menu'}
+                  {FIXED_MENU_OPTIONS.find((opt) => opt.id === selectedCategory)?.label ?? 'Mess Menu'}
                 </h2>
                 <p className="dash-meta">
-                  {selectedMess
-                    ? `${selectedMess.block} · ${selectedMess.type}`
-                    : 'Fixed day-wise mess menu'}
+                  Fixed day-wise mess menu
                 </p>
               </div>
               <button
@@ -230,24 +194,22 @@ export function DiningPage() {
               </button>
             </div>
 
-            {selectedCategory && (
-              <div className="dash-row shrink-0" style={{ flexWrap: 'wrap', gap: '6px' }}>
-                {FIXED_MENU_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategory(opt.id);
-                      void loadFixedMenu(opt.id, selectedDay);
-                    }}
-                    className={`dash-button${selectedCategory === opt.id ? ' dash-primary' : ''}`}
-                    style={{ minHeight: '32px', padding: '4px 10px' }}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="dash-row shrink-0" style={{ flexWrap: 'wrap', gap: '6px' }}>
+              {FIXED_MENU_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(opt.id);
+                    void loadFixedMenu(opt.id, selectedDay);
+                  }}
+                  className={`dash-button${selectedCategory === opt.id ? ' dash-primary' : ''}`}
+                  style={{ minHeight: '32px', padding: '4px 10px' }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
             <div className="dash-row shrink-0" style={{ flexWrap: 'wrap', gap: '6px' }}>
               {DAY_LABELS.map((label, idx) => (
@@ -256,11 +218,7 @@ export function DiningPage() {
                   type="button"
                   onClick={() => {
                     setSelectedDay(idx);
-                    if (selectedCategory) {
-                      void loadFixedMenu(selectedCategory, idx);
-                    } else if (selectedMess) {
-                      void loadMessMenu(selectedMess.id, idx);
-                    }
+                    void loadFixedMenu(selectedCategory, idx);
                   }}
                   className={`dash-button${selectedDay === idx ? ' dash-primary' : ''}`}
                   style={{ minHeight: '32px', padding: '4px 10px' }}
@@ -301,16 +259,6 @@ export function DiningPage() {
               >
                 Close
               </button>
-              {selectedMess && (
-                <button
-                  type="button"
-                  onClick={() => handleTakeMeThere(selectedMess)}
-                  className="dash-button dash-primary"
-                >
-                  <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Take Me There</span>
-                </button>
-              )}
             </div>
           </div>
         </div>

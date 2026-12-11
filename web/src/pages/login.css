@@ -49,6 +49,10 @@
   height: 320%; clip-path: polygon(0 0,100% 0,85% 86%,73% 100%,0 53%,0 41%);
 }
 .ring .domino[data-fallen=true] .ring-tile::before { clip-path: polygon(0 0,100% 0,85% 86%,0 41%); }
+@media (max-width: 720px), (hover: none) and (pointer: coarse) {
+  .login-stage .vertical-run .domino::after { content: ''; position: absolute; inset: -46% -12px; }
+  .ring .domino::after { content: ''; position: absolute; inset: -45% -20%; }
+}
 @media (max-width: 720px) {
   .login-stage { width: 100%; min-height: max(100svh, 38rem); }
   .login-back { left: 5%; top: 3%; font-size: 1.6rem; }

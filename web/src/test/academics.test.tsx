@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getStoredSession, saveStoredSession, vtopFeedsEndpoint } from '../lib/api.ts';
@@ -291,9 +291,12 @@ describe('Academics page', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Quick deck' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(api + '/notes/note-1', expect.objectContaining({ method: 'DELETE' })));
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('Shared note deleted.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     expect(await screen.findByRole('heading', { name: 'Peer Word Doc' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Quick deck' })).toBeNull();
-    expect(fetchMock).toHaveBeenCalledWith(api + '/notes/note-1', expect.objectContaining({ method: 'DELETE' }));
   });
 
   it('loads JSON into a draft before replacing the saved timetable', async () => {

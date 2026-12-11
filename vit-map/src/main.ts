@@ -106,7 +106,9 @@ function readBasemapPref(): BasemapMode {
     const legacySat = localStorage.getItem("campusmap.satellite");
     if (legacySat === "0") return "map";
     if (legacySat === "1") return "satellite";
-  } catch {}
+  } catch {
+    // Use the default basemap if storage is unavailable.
+  }
   return "model";
 }
 
@@ -201,7 +203,9 @@ async function main(): Promise<void> {
     basemap = next;
     try {
       localStorage.setItem("campusmap.basemap", next);
-    } catch {}
+    } catch {
+      // The basemap can still be changed for the current session.
+    }
     paintBasemapBtns();
     reloadStyle();
   }
@@ -247,7 +251,9 @@ async function main(): Promise<void> {
     is3d = next;
     try {
       localStorage.setItem("campusmap.3d", next ? "1" : "0");
-    } catch {}
+    } catch {
+      // The 3D setting can still be changed for the current session.
+    }
     apply3d(animate);
     if (routeDest) updateRoute(false);
   }
@@ -715,7 +721,9 @@ async function main(): Promise<void> {
       navigator.permissions?.query({ name: "geolocation" }).then((status) => {
         if (status.state === "granted") startGps(false);
       });
-    } catch {}
+    } catch {
+      // Users can start GPS manually when permission status is unavailable.
+    }
     if (pulsingCat && !pulseRaf) pulseRaf = requestAnimationFrame(pulseFrame);
   });
 

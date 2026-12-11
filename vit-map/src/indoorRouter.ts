@@ -585,7 +585,9 @@ export function getLiftFromPref(): number {
 export function setLiftFromPref(val: number): void {
   try {
     localStorage.setItem(LIFT_PREF_KEY, Number.isFinite(val) ? String(val) : "stairs");
-  } catch {}
+  } catch {
+    // The lift preference still applies for the current session.
+  }
 }
 
 export function getIndoor3dPref(): boolean {
@@ -599,5 +601,7 @@ export function getIndoor3dPref(): boolean {
 export function setIndoor3dPref(val: boolean): void {
   try {
     localStorage.setItem(VIEW_PREF_KEY, val ? "3d" : "2d");
-  } catch {}
+  } catch {
+    // The view preference still applies for the current session.
+  }
 }

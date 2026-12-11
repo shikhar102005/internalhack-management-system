@@ -466,7 +466,9 @@ function readIdList(key: string): string[] {
 function writeIdList(key: string, list: string[]): void {
   try {
     localStorage.setItem(key, JSON.stringify(list));
-  } catch {}
+  } catch {
+    // Search still works when history cannot be persisted.
+  }
 }
 
 export const getRecentIds = () => readIdList(RECENT_KEY);

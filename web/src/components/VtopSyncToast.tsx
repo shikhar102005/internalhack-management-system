@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
+import { Loader2, ShieldAlert, X } from 'lucide-react';
 import { dismissVtopSyncToast, useVtopSyncState } from '../lib/vtop-sync.ts';
 
 export function VtopSyncToast() {
@@ -29,26 +29,20 @@ export function VtopSyncToast() {
     );
   }
 
-  if (!toast) return null;
+  if (!toast || onNotificationsPage) return null;
 
-  const isSuccess = toast.kind === 'success';
-  const showAction = Boolean(toast.actionTo && (!onNotificationsPage || toast.actionTo !== '/dashboard/notifications'));
+  const showAction = Boolean(toast.actionTo && toast.actionLabel);
 
   return (
     <aside
-      role={isSuccess ? 'status' : 'alert'}
-      aria-live={isSuccess ? 'polite' : 'assertive'}
+      role="alert"
       className="fixed bottom-5 right-5 z-50 w-[min(390px,calc(100vw-24px))]"
     >
       <div className="dash-card dash-form" style={{ boxShadow: '5px 5px 0 #111' }}>
         <div className="dash-row dash-between">
           <div className="dash-row">
-            {isSuccess ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            ) : (
-              <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
-            <span className={`dash-chip ${isSuccess ? 'dash-chip-good' : 'dash-chip-warn'}`}>
+            <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="dash-chip dash-chip-warn">
               {toast.title}
             </span>
           </div>

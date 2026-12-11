@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import express from 'express';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -30,20 +30,54 @@ try {
   if (error?.code !== 'ENOENT') throw error;
 }
 
-const client = new Client({
+class SenderClient extends Client {
+  async initWebVersionCache() {
+    // WhatsApp's readiness checks must keep polling if Chromium stops painting.
+    const page = this.pupPage;
+    const waitForFunction = page.waitForFunction.bind(page);
+    page.waitForFunction = (predicate, options, ...args) =>
+      waitForFunction(predicate, { polling: 250, ...options }, ...args);
+    const network = await page.createCDPSession();
+    await network.send('Network.enable');
+    await network.send('Network.setBlockedURLs', {
+      urls: ['*.woff', '*.woff2', 'https://pps.whatsapp.net/*', 'https://*.pps.whatsapp.net/*'],
+    });
+    this.browserDiagnostics = network;
+    return super.initWebVersionCache();
+  }
+}
+
+const client = new SenderClient({
   authStrategy: new LocalAuth({
     dataPath: authDataPath,
   }),
+  authTimeoutMs: 75_000,
   puppeteer: {
+    headless: 'shell',
+    protocolTimeout: 43_000,
     ...(process.env.PUPPETEER_EXECUTABLE_PATH
       ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH }
       : {}),
-    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-gpu',
+      '--renderer-process-limit=1',
+      '--js-flags=--max-old-space-size=416 --max-semi-space-size=4',
+    ],
   },
 });
 let ready = false;
+let authenticated = false;
 let latestQr = '';
 let groupConfigWrite = Promise.resolve();
+let pairingInProgress = false;
+let pairingRequestedAt = 0;
+let pairingExpiry;
+let readinessDeadline;
+let stopping = false;
+let sendInProgress = false;
+const pairingNonce = randomBytes(32).toString('hex');
 const require = createRequire(import.meta.url);
 const QRCode = require('qrcode-terminal/vendor/QRCode');
 const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel');
@@ -119,6 +153,7 @@ client.on('qr', (qr) => {
   console.info('Scan QR at http://localhost:' + port + '/qr');
 });
 client.on('ready', async () => {
+  clearTimeout(readinessDeadline);
   ready = true;
   latestQr = '';
   console.info('WhatsApp sender is ready.');
@@ -136,14 +171,25 @@ client.on('ready', async () => {
     }
   }
 });
-client.on('authenticated', () => console.info('WhatsApp account authenticated.'));
+client.on('authenticated', () => {
+  authenticated = true;
+  clearTimeout(pairingExpiry);
+  clearTimeout(readinessDeadline);
+  client.pupPage?.off('error', handleBrowserCrash).once('error', handleBrowserCrash);
+  readinessDeadline = setTimeout(() => void restartBrowser('WhatsApp initialization timed out'), 120_000);
+  console.info('WhatsApp account authenticated.');
+});
 client.on('auth_failure', () => {
+  clearTimeout(readinessDeadline);
   ready = false;
+  authenticated = false;
   latestQr = '';
   console.error('WhatsApp authentication failed; remove the persisted session and pair again.');
 });
 client.on('disconnected', () => {
+  clearTimeout(readinessDeadline);
   ready = false;
+  authenticated = false;
   latestQr = '';
   console.error('WhatsApp sender disconnected.');
 });
@@ -163,6 +209,7 @@ function validateImageUrl(value) {
     return (
       url.protocol === 'https:' &&
       url.origin === storageBase.origin &&
+      !url.username && !url.password &&
       url.pathname.startsWith('/storage/v1/object/sign/')
     );
   } catch {
@@ -170,13 +217,45 @@ function validateImageUrl(value) {
   }
 }
 
+async function getMaintenanceMedia(imageUrl) {
+  const response = await fetch(imageUrl, { redirect: 'error', signal: AbortSignal.timeout(6_000) });
+  const mime = response.headers.get('content-type')?.split(';', 1)[0];
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[mime];
+  if (!response.ok || !response.body || !extension) {
+    await response.body?.cancel();
+    throw new Error('Invalid maintenance photo response.');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > 5 * 1024 * 1024) throw new Error('Maintenance photo exceeds 5 MB.');
+    chunks.push(chunk);
+  }
+  if (!size) throw new Error('Maintenance photo is empty.');
+  return new MessageMedia(mime, Buffer.concat(chunks, size).toString('base64'), `maintenance.${extension}`);
+}
+
+async function releaseBrowserMemory() {
+  if (!client.browserDiagnostics) return;
+  const [used, limit] = await Promise.all([
+    readFile('/sys/fs/cgroup/memory.current', 'utf8'),
+    readFile('/sys/fs/cgroup/memory.max', 'utf8'),
+  ]).catch(() => ['0', 'max']);
+  if (Number(used) > Number(limit) * 0.8) {
+    await client.browserDiagnostics.send('Memory.simulatePressureNotification', { level: 'critical' });
+  }
+}
+
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
+app.get('/health', (_request, response) => response.json({ status: 'ok' }));
 
-app.get('/qr', (request, response) => {
+function requirePairingAuthorization(request, response, next) {
   response.setHeader('cache-control', 'no-store');
   response.setHeader('x-frame-options', 'DENY');
+  response.setHeader('referrer-policy', 'no-referrer');
   const authorization = request.get('authorization') ?? '';
   const credentials = authorization.startsWith('Basic ')
     ? Buffer.from(authorization.slice(6), 'base64').toString('utf8')
@@ -185,6 +264,10 @@ app.get('/qr', (request, response) => {
     response.setHeader('www-authenticate', 'Basic realm="WhatsApp pairing"');
     return response.status(401).send('Pairing authentication required.');
   }
+  next();
+}
+
+app.get('/qr', requirePairingAuthorization, (_request, response) => {
   response.setHeader('content-type', 'text/html; charset=utf-8');
   if (ready) {
     return response.send(
@@ -201,11 +284,79 @@ app.get('/qr', (request, response) => {
   );
 });
 
+function renderPhonePairing({ code, message } = {}) {
+  const form = `<form method="post">
+    <input type="hidden" name="nonce" value="${pairingNonce}">
+    <label for="pair-phone">WhatsApp number with country code</label>
+    <input type="tel" id="pair-phone" name="phone" autocomplete="tel" placeholder="+91 98765 43210" maxlength="24" required>
+    <button type="submit">Get linking code</button>
+  </form>`;
+  const content = ready
+    ? '<h1>WhatsApp connected</h1><p>The production sender has finished linking.</p>'
+    : code
+      ? `<h1>Enter this code in WhatsApp</h1><p><strong class="code">${code}</strong></p>
+        <p>On your phone, go to <b>Linked Devices → Link a Device → Link with phone number instead</b>. Enter the code within three minutes.</p>
+        <p><a href="">Check connection or request another code</a></p>`
+      : `<h1>Link WhatsApp with your phone number</h1>
+        <p>This links the account you enter to the production hostel notification sender.</p>
+        ${message ? `<p role="alert">${message}</p>` : ''}${form}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>VITSY WhatsApp pairing</title>
+  <style>body{margin:0;background:#101814;color:#f0f7f3;font:1rem/1.5 system-ui,sans-serif}main{max-width:32rem;margin:auto;padding:2rem 1.25rem}form{display:grid;gap:.75rem}input,button{font:inherit;padding:.7rem .85rem;border-radius:.35rem}button{background:#a5ebbd;color:#10261a;font-weight:700;border:0;cursor:pointer}a{color:#a5ebbd}.code{font:700 2rem/1.4 monospace;letter-spacing:.12em}</style></head><body><main>${content}</main></body></html>`;
+}
+
+app.get('/pair', requirePairingAuthorization, (_request, response) => {
+  response.type('html').send(renderPhonePairing());
+});
+
+app.post('/pair', requirePairingAuthorization, express.urlencoded({ limit: '1kb', extended: false }), async (request, response) => {
+  response.type('html');
+  if (request.body?.nonce !== pairingNonce) {
+    return response.status(400).send(renderPhonePairing({ message: 'Reload this page before requesting a code.' }));
+  }
+  if (ready) return response.send(renderPhonePairing());
+  if (authenticated) {
+    return response.status(409).send(renderPhonePairing({ message: 'WhatsApp is finishing the connection. Reload this page in a moment.' }));
+  }
+  const value = typeof request.body.phone === 'string' ? request.body.phone.trim() : '';
+  const phone = value.replace(/[\s()-]/g, '');
+  if (!/^\+?[1-9]\d{7,14}$/.test(phone) || (!phone.startsWith('+') && phone.length === 10)) {
+    return response.status(400).send(renderPhonePairing({ message: 'Enter the full phone number with its country code.' }));
+  }
+  if (!latestQr) {
+    return response.status(503).send(renderPhonePairing({ message: 'The sender is still starting. Try again in a moment.' }));
+  }
+  if (pairingInProgress || Date.now() - pairingRequestedAt < 30_000) {
+    return response.status(429).send(renderPhonePairing({ message: 'Wait 30 seconds before requesting another code.' }));
+  }
+
+  pairingInProgress = true;
+  pairingRequestedAt = Date.now();
+  clearTimeout(pairingExpiry);
+  try {
+    const code = await client.requestPairingCode(phone.replace(/^\+/, ''), false, 600_000);
+    if (typeof code !== 'string' || !/^[A-Z0-9]{8}$/.test(code)) {
+      throw new Error('WhatsApp did not return a linking code.');
+    }
+    pairingExpiry = setTimeout(() => {
+      if (!ready && !authenticated) void client.cancelPairingCode().catch(() => {});
+    }, 180_000);
+    return response.send(renderPhonePairing({ code: `${code.slice(0, 4)}-${code.slice(4)}` }));
+  } catch {
+    return response.status(502).send(renderPhonePairing({ message: 'WhatsApp could not issue a code. Check the number and try again.' }));
+  } finally {
+    pairingInProgress = false;
+  }
+});
+
 app.get('/groups/status', (request, response) => {
   if (!isAuthorized(request.get('x-secret'))) {
     return response.status(401).json({ error: 'Unauthorized' });
   }
-  return response.json({ cleaningConfigured: Boolean(groups.cleaning) });
+  return response.set('cache-control', 'no-store').json({
+    ready,
+    cleaningConfigured: Boolean(groups.cleaning),
+    maintenanceConfigured: Boolean(groups.maintenance),
+  });
 });
 
 app.post('/groups/:target/invite', async (request, response) => {
@@ -251,8 +402,9 @@ app.post('/groups/:target/check-member', async (request, response) => {
   if ((target !== 'cleaning' && target !== 'maintenance') || typeof phone !== 'string') {
     return response.status(400).json({ error: 'Invalid member check payload' });
   }
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 7) {
+  const trimmed = phone.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!/^\+?[\d() .-]+$/.test(trimmed) || !/^\d{8,15}$/.test(digits)) {
     return response.status(400).json({ error: 'Invalid phone number' });
   }
   if (!ready) {
@@ -266,12 +418,13 @@ app.post('/groups/:target/check-member', async (request, response) => {
   try {
     const chat = await client.getChatById(groupId);
     const participants = Array.isArray(chat.participants) ? chat.participants : [];
-    const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
-    const inGroup = participants.some((participant) => {
-      const userDigits = String(participant?.id?.user ?? '').replace(/\D/g, '');
-      if (!userDigits) return false;
-      return userDigits === digits || (last10.length >= 10 && userDigits.endsWith(last10));
-    });
+    const phoneId = `${digits.length === 10 && !trimmed.startsWith('+') ? '91' + digits : digits}@c.us`;
+    const participantIds = new Set(participants.map(participant => participant?.id?._serialized));
+    let inGroup = participantIds.has(phoneId);
+    if (!inGroup && participants.some(participant => participant?.id?.server === 'lid')) {
+      const [contact] = await client.getContactLidAndPhone([phoneId]);
+      inGroup = Boolean(contact?.lid && participantIds.has(contact.lid));
+    }
     return response.status(200).json({ inGroup });
   } catch {
     return response.status(502).json({ error: 'Unable to verify WhatsApp group membership' });
@@ -301,31 +454,82 @@ app.post('/send', async (request, response) => {
     return response.status(503).json({ error: 'WhatsApp sender is not ready' });
   }
 
+  if (sendInProgress) {
+    return response.status(503).json({ error: 'WhatsApp sender is processing another notification' });
+  }
+  sendInProgress = true;
+  let stage = 'whatsapp';
   try {
-    if (imageUrl) {
-      const media = await MessageMedia.fromUrl(imageUrl, { unsafeMime: true });
-      await client.sendMessage(groupId, media, { caption: text });
-    } else {
-      await client.sendMessage(groupId, text);
-    }
+    await releaseBrowserMemory().catch(() => undefined);
+    stage = imageUrl ? 'photo-download' : 'whatsapp';
+    const content = imageUrl ? await getMaintenanceMedia(imageUrl) : text;
+    stage = imageUrl ? 'photo-send' : 'whatsapp';
+    const message = await client.sendMessage(groupId, content, {
+      ...(imageUrl ? { caption: text } : {}),
+      waitUntilMsgSent: Boolean(imageUrl),
+    });
+    if (!message?.id || message.ack < 0) throw new Error('WhatsApp did not accept the message');
     return response.status(202).json({ status: 'sent' });
   } catch {
-    console.error('WhatsApp message delivery failed.');
+    console.error(`WhatsApp message delivery failed during ${stage}.`);
     return response.status(502).json({ error: 'WhatsApp message delivery failed' });
+  } finally {
+    sendInProgress = false;
   }
 });
 
-const server = app.listen(port, '0.0.0.0', () => {
+const server = app.listen(port, () => {
   console.info(`WhatsApp sender listening on port ${port}.`);
 });
 
-async function shutdown() {
+async function shutdown(exitCode) {
+  if (stopping) return;
+  stopping = true;
+  ready = false;
   server.close();
-  await client.destroy();
-  process.exit(0);
+  const deadline = setTimeout(() => process.exit(exitCode), 5_000);
+  try {
+    await client.destroy();
+  } finally {
+    clearTimeout(deadline);
+    process.exit(exitCode);
+  }
 }
 
-process.on('SIGINT', () => void shutdown());
-process.on('SIGTERM', () => void shutdown());
+async function restartBrowser(reason) {
+  if (stopping) return;
+  console.error(`${reason}. Restarting the sender with its saved session.`);
+  await shutdown(1);
+}
 
-void client.initialize();
+function handleBrowserCrash() {
+  void restartBrowser('Chromium page crashed');
+}
+
+async function checkBrowser() {
+  if (!ready || stopping || sendInProgress) return;
+  let timeout;
+  try {
+    await Promise.race([
+      releaseBrowserMemory().catch(() => undefined).then(() => client.getState()),
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Chromium health check timed out')), 8_000);
+      }),
+    ]);
+  } catch {
+    await restartBrowser('Chromium stopped responding');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+setInterval(() => void checkBrowser(), 20_000).unref();
+process.on('SIGINT', () => void shutdown(0));
+process.on('SIGTERM', () => void shutdown(0));
+
+void client.initialize().catch((error) => {
+  const kind = error instanceof Error ? error.name : 'UnknownError';
+  const detail = error === 'auth timeout' || (error instanceof Error && /Navigation timeout|ProtocolError|timeout/i.test(error.message))
+    ? ' (browser timed out)' : '';
+  return restartBrowser(`Chromium initialization failed: ${kind}${detail}`);
+});

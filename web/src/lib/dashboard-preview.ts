@@ -1,15 +1,27 @@
 const storageKey = 'vitsy-dashboard-preview';
+let previewInMemory = false;
 
 export function initializeDashboardPreview() {
   const flag = new URLSearchParams(window.location.search).get('preview');
-  if (flag === '1') sessionStorage.setItem(storageKey, '1');
-  if (flag === '0') sessionStorage.removeItem(storageKey);
+  if (flag === null) return;
+  previewInMemory = flag === '1';
+  try {
+    if (previewInMemory) sessionStorage.setItem(storageKey, '1');
+    else sessionStorage.removeItem(storageKey);
+  } catch {
+    // Some mobile browser contexts disable storage.
+  }
 }
 
 export function isDashboardPreview(search = '') {
   if (typeof window === 'undefined') return false;
   const flag = new URLSearchParams(search).get('preview');
-  return flag !== null ? flag === '1' : sessionStorage.getItem(storageKey) === '1';
+  if (flag !== null) return flag === '1';
+  try {
+    return sessionStorage.getItem(storageKey) === '1';
+  } catch {
+    return previewInMemory;
+  }
 }
 
 const messes = [

@@ -1,10 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Page } from 'playwright-core';
-import { decryptVtopSecret, encryptVtopSecret } from '../../src/modules/integration/vtop-crypto.js';
+import { env } from '../../src/config/env.js';
+import { assertVtopEncryptionReady, decryptVtopSecret, encryptVtopSecret } from '../../src/modules/integration/vtop-crypto.js';
 import { parseVtopEventsHtml } from '../../src/modules/integration/vtop-events-parser.js';
 import { captureVtopTimetable, readVtopEventPage } from '../../src/modules/integration/vtop-portal-pages.mjs';
 
 describe('VTOP Crypto & Events Parser', () => {
+  it('reports unavailable VTOP encryption as an explicit production service failure', () => {
+    const original = { ...env };
+    try {
+      env.NODE_ENV = 'production';
+      env.VTOP_CREDENTIALS_SECRET = undefined;
+      env.SUPABASE_JWT_SECRET = '';
+      expect(assertVtopEncryptionReady).toThrow(expect.objectContaining({ statusCode: 503 }));
+    } finally {
+      Object.assign(env, original);
+    }
+  });
   it('encrypts and decrypts VTOP credentials with AES-256-GCM and rejects tampering', () => {
     const secret = 'my-super-secret-vtop-pass!';
     const encrypted = encryptVtopSecret(secret, 'test-master-secret');

@@ -1,25 +1,51 @@
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Component, lazy, Suspense, type ReactNode } from 'react';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { DashboardLayout } from './components/DashboardLayout.tsx';
 import { PageLogProvider } from './components/PageLog.tsx';
-import { AcademicsPage } from './pages/AcademicsPage.tsx';
-import { DiningPage } from './pages/DiningPage.tsx';
-import { EventsPage } from './pages/EventsPage.tsx';
-import { HostelPage } from './pages/HostelPage.tsx';
-import { LoginPage } from './pages/LoginPage.tsx';
 import { LandingPage } from './pages/LandingPage.tsx';
-import { NavigationPage } from './pages/NavigationPage.tsx';
-import { NotificationsPage } from './pages/NotificationsPage.tsx';
-import { NsAutofillPage, NsSubmissionHistory } from './pages/NsAutofillPage.tsx';
-import { OverviewPage } from './pages/OverviewPage.tsx';
-import { ServicesPage } from './pages/ServicesPage.tsx';
-import { TransportPage } from './pages/TransportPage.tsx';
-import { UtilitiesPage } from './pages/UtilitiesPage.tsx';
+import { RouteLoading } from './components/RouteLoading.tsx';
+
+const AcademicsPage = lazy(() => import('./pages/AcademicsPage.tsx').then(m => ({ default: m.AcademicsPage })));
+const DiningPage = lazy(() => import('./pages/DiningPage.tsx').then(m => ({ default: m.DiningPage })));
+const EventsPage = lazy(() => import('./pages/EventsPage.tsx').then(m => ({ default: m.EventsPage })));
+const HostelPage = lazy(() => import('./pages/HostelPage.tsx').then(m => ({ default: m.HostelPage })));
+const LoginPage = lazy(() => import('./pages/LoginPage.tsx').then(m => ({ default: m.LoginPage })));
+const NavigationPage = lazy(() => import('./pages/NavigationPage.tsx').then(m => ({ default: m.NavigationPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage.tsx').then(m => ({ default: m.NotificationsPage })));
+const NsAutofillPage = lazy(() => import('./pages/NsAutofillPage.tsx').then(m => ({ default: m.NsAutofillPage })));
+const NsSubmissionHistory = lazy(() => import('./pages/NsAutofillPage.tsx').then(m => ({ default: m.NsSubmissionHistory })));
+const OverviewPage = lazy(() => import('./pages/OverviewPage.tsx').then(m => ({ default: m.OverviewPage })));
+const ServicesPage = lazy(() => import('./pages/ServicesPage.tsx').then(m => ({ default: m.ServicesPage })));
+const TransportPage = lazy(() => import('./pages/TransportPage.tsx').then(m => ({ default: m.TransportPage })));
+const UtilitiesPage = lazy(() => import('./pages/UtilitiesPage.tsx').then(m => ({ default: m.UtilitiesPage })));
+
+class RouteErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="p-6" role="alert">
+        <h1>This page could not load</h1>
+        <p>Reload to get the latest version, or return to the home page.</p>
+        <button className="dash-button mr-3" type="button" onClick={() => window.location.reload()}>Reload page</button>
+        <Link className="dash-button" to="/">Home</Link>
+      </main>
+    );
+  }
+}
 
 export function AppRoutes() {
   const { pathname } = useLocation();
   const page = pathname === '/navigation' ? '/dashboard/navigation' : pathname;
   return (
     <PageLogProvider page={page}>
+    <RouteErrorBoundary key={pathname}>
+    <Suspense fallback={<RouteLoading standalone />}>
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
@@ -111,6 +137,8 @@ export function AppRoutes() {
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
+    </RouteErrorBoundary>
     </PageLogProvider>
   );
 }

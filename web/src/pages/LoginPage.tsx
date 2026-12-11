@@ -7,7 +7,7 @@ import {
   apiRequest,
   getStoredSession,
   saveStoredSession,
-  TIMETABLE_REAUTH_KEY,
+  updateTimetableReauthIntent,
   type GoogleOAuthUrlResponse,
 } from '../lib/api.ts';
 import './login.css';
@@ -19,27 +19,43 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const log = usePageLog();
+  const agent = navigator.userAgent;
+  const mobile = /Android|iPhone|iPad|iPod/i.test(agent);
+  const embedded = /WhatsApp|Instagram|FBAN|FBAV|; wv\)/i.test(agent) ||
+    (/iPhone|iPad|iPod/i.test(agent) && /AppleWebKit/i.test(agent) && !/Safari\//i.test(agent));
+  const [copied, setCopied] = useState(false);
 
   async function signIn() {
-    if (busy) return;
+    if (busy || embedded) return;
     setBusy(true);
     setError(null);
     try {
       const callback = window.location.origin + '/dashboard/notifications';
       const { url } = await apiRequest<GoogleOAuthUrlResponse>(
-        '/api/v1/auth/google/url?redirectTo=' + encodeURIComponent(callback)
+        '/api/v1/auth/google/url?redirectTo=' + encodeURIComponent(callback),
+        { token: '', signal: AbortSignal.timeout?.(15_000) }
       );
-      if (reauthTimetable) sessionStorage.setItem(TIMETABLE_REAUTH_KEY, '1');
-      else sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
+      updateTimetableReauthIntent(reauthTimetable);
       window.location.assign(url);
     } catch (err) {
       const message =
-        err instanceof Error && err.message
+        err instanceof Error && err.name === 'TimeoutError'
+          ? 'Google sign-in timed out. Check your connection and try again.'
+          : err instanceof Error && err.message
           ? err.message
           : 'Google sign-in is currently unavailable. Please try again later.';
       log({ text: message, error: true });
       setError(message);
       setBusy(false);
+    }
+  }
+
+  async function copySignInLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.origin + window.location.pathname + window.location.search);
+      setCopied(true);
+    } catch {
+      setError('Use the browser menu to copy this page’s address.');
     }
   }
 
@@ -107,12 +123,24 @@ export function LoginPage() {
                 </button>
               </div>
             </div>
+          ) : embedded ? (
+            <>
+              <button className="google-login" type="button" onClick={() => void copySignInLink()}>
+                {copied ? 'Link copied' : 'Copy sign-in link'}
+              </button>
+              <p className="login-error login-browser-help" role="status">
+                {error ?? 'Open this page in Safari or Chrome to sign in with Google.'}
+              </p>
+            </>
           ) : (
             <>
               <button type="button" onClick={() => void signIn()} disabled={busy} className="google-login">
                 <img src="/login/google.png" alt="" />
                 {busy ? 'Opening Google…' : 'Sign in with Google'}
               </button>
+              {mobile && !error && (
+                <p className="login-error login-browser-help">If Google shows an error, open this page directly in Safari or Chrome.</p>
+              )}
               {error && (
                 <p
                   className="login-error"

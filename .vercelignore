@@ -1,0 +1,10 @@
+.env*
+env.env
+**/node_modules
+**/dist
+VIT-Campus-Hub-Navigation-Source.zip
+eng.traineddata
+graphify-out
+hostel-groups.json
+**/.wwebjs_auth
+**/.wwebjs_cache

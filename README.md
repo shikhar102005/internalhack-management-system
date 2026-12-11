@@ -80,6 +80,8 @@ Check the actual page endpoints with `GET /api/v1/academics/notes` and `GET /api
 
 ### Deploy the hardened backend
 
+Vercel builds the frontend from the repository root using `vercel.json`. Set `VITE_API_BASE_URL` to the public API origin. On Railway, use the root Dockerfile for the API and the Dockerfile in `services/whatsapp-sender` for the private sender. The API image includes Chromium and Linux dependencies for VTOP. Inject a stable `VTOP_CREDENTIALS_SECRET` and use `/health/db` as the readiness probe.
+
 Apply the pending database migrations with `npm run prisma:migrate:deploy` before starting the updated API and hostel worker. The migrations restrict direct Supabase table access and add the retry schedule used by the worker. Use the application database owner or a separately configured server role for Prisma.
 
 Add the exact frontend origins, including any previews used for sign-in, to `CORS_ORIGIN` and allow their callback URLs in Supabase Auth. Use HTTPS for frontend origins in production. A database profile that was pre-provisioned for a staff account must be linked to that account's verified Supabase user ID by an administrator.

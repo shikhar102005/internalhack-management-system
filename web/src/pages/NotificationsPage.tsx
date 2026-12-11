@@ -7,9 +7,11 @@ import { VtopConnectPanel } from '../components/VtopConnectPanel.tsx';
 import { usePageLog } from '../components/PageLog.tsx';
 import {
   apiRequest,
+  ApiRequestError,
   getStoredSession,
+  hasTimetableReauthIntent,
   saveStoredSession,
-  TIMETABLE_REAUTH_KEY,
+  updateTimetableReauthIntent,
   type NotificationRecord,
   type StoredSession,
 } from '../lib/api.ts';
@@ -34,7 +36,7 @@ function readOAuthCallbackParams() {
       queryParams.get('error'),
     accessToken: hashParams.get('access_token'),
     refreshToken: hashParams.get('refresh_token') ?? '',
-    returnToTimetable: sessionStorage.getItem(TIMETABLE_REAUTH_KEY) === '1',
+    returnToTimetable: hasTimetableReauthIntent(),
   };
 }
 
@@ -42,7 +44,7 @@ export function NotificationsPage() {
   const navigate = useNavigate();
   const [session, setSession] = useState<StoredSession | null>(() => getStoredSession());
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
-  const [signInFailed, setSignInFailed] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const [signedInWithGoogle, setSignedInWithGoogle] = useState(false);
   const log = usePageLog();
   const [tab, setTab] = useState<typeof tabs[number]['id']>('alerts');
@@ -75,8 +77,8 @@ export function NotificationsPage() {
       window.history.replaceState(null, '', window.location.pathname);
       queueMicrotask(() => {
         if (!active) return;
-        sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
-        setSignInFailed(true);
+        updateTimetableReauthIntent(false);
+        setSignInError('Google sign-in was cancelled or rejected. Use a VIT account to try again.');
         log({ text: 'Google sign-in was cancelled or rejected.', error: true, key: 'oauth-failed' });
         setExchangingOAuth(false);
       });
@@ -88,6 +90,8 @@ export function NotificationsPage() {
           session: { accessToken: string; refreshToken: string };
         }>('/api/v1/auth/session', {
           method: 'POST',
+          token: '',
+          signal: AbortSignal.timeout?.(20_000),
           body: JSON.stringify({ accessToken, refreshToken }),
         });
       }
@@ -103,17 +107,20 @@ export function NotificationsPage() {
           setSession(next);
           setSignedInWithGoogle(true);
           if (returnToTimetable) {
-            sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
+            updateTimetableReauthIntent(false);
             void navigate('/dashboard/academics?view=timetable', { replace: true });
           }
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (!active) return;
-          sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
+          updateTimetableReauthIntent(false);
           saveStoredSession(null);
           setSession(null);
-          setSignInFailed(true);
-          log({ text: 'VITSY could not complete Google sign-in.', error: true, key: 'oauth-failed' });
+          const message = error instanceof ApiRequestError && error.status === 403
+            ? error.message
+            : 'Google sign-in could not finish. Return to sign in and try again.';
+          setSignInError(message);
+          log({ text: message, error: true, key: 'oauth-failed' });
         })
         .finally(() => {
           if (active) setExchangingOAuth(false);
@@ -182,7 +189,7 @@ export function NotificationsPage() {
     }
   }
 
-  if (!session && !exchangingOAuth && !signInFailed) {
+  if (!session && !exchangingOAuth && !signInError) {
     return <Navigate to="/login" replace />;
   }
 
@@ -191,8 +198,9 @@ export function NotificationsPage() {
       <DashboardPage title="Alerts & Account" icon={Bell} color="pink">
         <div className="dash-panel">
           <div className="dash-card">
-            {signInFailed ? (
+            {signInError ? (
               <div className="space-y-3">
+                <p role="alert">{signInError}</p>
                 <button
                   type="button"
                   onClick={() => navigate('/login', { replace: true })}

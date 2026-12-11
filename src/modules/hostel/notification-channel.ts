@@ -91,23 +91,29 @@ export async function checkWhatsAppGroupMember(params: {
   target: 'cleaning' | 'maintenance';
   phone: string;
 }): Promise<{ inGroup: boolean }> {
-  if (!env.WHATSAPP_SENDER_URL || !env.WHATSAPP_SENDER_SECRET) {
+  const { WHATSAPP_SENDER_URL: senderUrl, WHATSAPP_SENDER_SECRET: senderSecret } = env;
+  if (!senderUrl || !senderSecret) {
     throw new Error('WhatsApp sender is not configured.');
   }
 
-  const response = await fetch(
-    `${env.WHATSAPP_SENDER_URL.replace(/\/+$/, '')}/groups/${params.target}/check-member`,
-    {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(SENDER_TIMEOUT_MS),
-      headers: {
-        'content-type': 'application/json',
-        'x-secret': env.WHATSAPP_SENDER_SECRET,
-      },
-      body: JSON.stringify({ phone: params.phone }),
-    }
-  );
+  const phone = normalizeHostelWhatsAppPhone(params.phone);
+  const endpoint = `${senderUrl.replace(/\/+$/, '')}/groups/${params.target}/check-member`;
+  const check = () => fetch(endpoint, {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(SENDER_TIMEOUT_MS / 2),
+    headers: {
+      'content-type': 'application/json',
+      'x-secret': senderSecret,
+    },
+    body: JSON.stringify({ phone }),
+  });
+  let response = await check().catch(() => null);
+  if (!response || [502, 503, 504].includes(response.status)) {
+    await response?.body?.cancel().catch(() => undefined);
+    response = await check().catch(() => null);
+  }
+  if (!response) throw new Error('The WhatsApp sender could not be reached. Please try again shortly.');
   if (!response.ok) {
     let message = `WhatsApp sender returned HTTP ${response.status}.`;
     try {
@@ -118,5 +124,21 @@ export async function checkWhatsAppGroupMember(params: {
     }
     throw new Error(message);
   }
-  return response.json() as Promise<{ inGroup: boolean }>;
+  const body = await response.json() as { inGroup?: unknown } | null;
+  if (typeof body?.inGroup !== 'boolean') {
+    throw new Error('The WhatsApp sender could not verify group membership. Please try again shortly.');
+  }
+  return { inGroup: body.inGroup };
+}
+
+export function normalizeHostelWhatsAppPhone(phone: string): string {
+  const input = phone.trim();
+  if (!/^\+?[\d() .-]+$/.test(input)) return input;
+  const digits = input.replace(/\D/g, '');
+  if (input.startsWith('+')) return '+' + digits;
+  if (digits.startsWith('00')) return '+' + digits.slice(2);
+  if (/^0[6-9]\d{9}$/.test(digits)) return '+91' + digits.slice(1);
+  if (/^[6-9]\d{9}$/.test(digits)) return '+91' + digits;
+  if (/^91[6-9]\d{9}$/.test(digits)) return '+' + digits;
+  return input;
 }

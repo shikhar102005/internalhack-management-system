@@ -45,6 +45,8 @@
 - Kept Events feeds usable when a stored row is malformed and allowed expired campus sessions to refresh. Added Laundry reconnect handling for expired saved sessions and prevented duplicate wash submissions after an ambiguous portal response.
 - Updated the WhatsApp sender to a pinned upstream revision that supports the new logged-out WhatsApp Web login page. Verified that the private phone-pairing form is reachable with both destinations still configured.
 - Laundry now fetches QR candidates using the student’s portal session and saved wash order, and returns only a decoded QR image. Mobile users get the ongoing grid wave unless reduced motion is enabled.
+- Traced a real laundry order to its authenticated Chota Dhobi confirmation page, where the provider embeds an image from QRServer. The API now retrieves that exact endpoint without forwarding portal session data.
+- Reproduced both hostel group membership failures for a saved Indian mobile number with a domestic trunk prefix. The API normalizes saved numbers before checking membership and retries only the read-only lookup after a transient sender failure.
 
 ---
 *Last updated: 2026-12-11*

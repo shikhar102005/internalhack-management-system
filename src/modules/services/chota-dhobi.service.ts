@@ -12,6 +12,7 @@ import { getWarmBrowser, type VtopCookie } from '../integration/vtop-live.servic
 const CHOTA_DHOBI_BASE = 'https://vitvellore.reussis.com';
 const CHOTA_DHOBI_LOGIN_URL = `${CHOTA_DHOBI_BASE}/student/login`;
 const CHOTA_DHOBI_AUTH_URL = `${CHOTA_DHOBI_BASE}/student/authenticate`;
+const CHOTA_DHOBI_QR_IMAGE_ENDPOINT = 'https://api.qrserver.com/v1/create-qr-code/';
 const SESSION_EXPIRED = 'LAUNDRY_SESSION_EXPIRED';
 const QR_BYTE_LIMIT = 512 * 1024;
 const decodeQr = jsQR as unknown as typeof jsQR.default;
@@ -34,6 +35,49 @@ export async function verifiedLaundryQr(dataUrl: string | null): Promise<string 
   } catch {
     return null;
   }
+}
+
+async function readBoundedQrImage(response: Response): Promise<Buffer | undefined> {
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks, size);
+    size += value.length;
+    if (size > QR_BYTE_LIMIT) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+}
+
+export async function fetchLaundryProviderQrImage(url: URL): Promise<string | null> {
+  const endpoint = new URL(CHOTA_DHOBI_QR_IMAGE_ENDPOINT);
+  if (url.origin !== endpoint.origin || url.pathname !== endpoint.pathname || url.username || url.password || url.hash) {
+    return null;
+  }
+  const data = url.searchParams.get('data');
+  const size = url.searchParams.get('size');
+  if (!data || data.length > 2048 || !size || !/^\d{2,3}x\d{2,3}$/.test(size) ||
+      [...url.searchParams.keys()].length !== 2) return null;
+  endpoint.searchParams.set('size', size);
+  endpoint.searchParams.set('data', data);
+  const image = await fetch(endpoint, {
+    redirect: 'error',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    signal: AbortSignal.timeout(7_000),
+  });
+  const type = image.headers.get('content-type')?.split(';')[0];
+  if (!image.ok || type !== 'image/png') {
+    await image.body?.cancel();
+    return null;
+  }
+  const bytes = await readBoundedQrImage(image);
+  return bytes ? verifiedLaundryQr('data:image/png;base64,' + bytes.toString('base64')) : null;
 }
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -194,21 +238,7 @@ async function fetchChotaDhobiWithJar(
 
     const contentType = res.headers.get('content-type') ?? 'text/html';
     if (contentType.startsWith('image/')) {
-      const reader = res.body?.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      if (!reader) return { status: res.status, url: currentUrl, html: '', cookies: jar, contentType };
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > QR_BYTE_LIMIT) {
-          await reader.cancel();
-          return { status: res.status, url: currentUrl, html: '', cookies: jar, contentType };
-        }
-        chunks.push(value);
-      }
-      const buffer = Buffer.concat(chunks, size);
+      const buffer = await readBoundedQrImage(res);
       return { status: res.status, url: currentUrl, html: '', cookies: jar, contentType, buffer };
     }
 
@@ -449,8 +479,14 @@ async function extractQrFromResponse(
       continue;
     }
     try {
-      const absImg = new URL(imgSrc, baseUrl).toString();
-      const imgRes = await fetchChotaDhobiWithJar(absImg, { method: 'GET', cookies });
+      const absImg = new URL(imgSrc, baseUrl);
+      if (!isChotaDhobiPortalUrl(absImg.href)) {
+        // Chota Dhobi's order confirmation embeds its QR image from this service.
+        const qrImageDataUrl = await fetchLaundryProviderQrImage(absImg);
+        if (qrImageDataUrl) return { qrImageDataUrl };
+        continue;
+      }
+      const imgRes = await fetchChotaDhobiWithJar(absImg.href, { method: 'GET', cookies });
       if (imgRes.status === 200 && imgRes.buffer) {
         const qrImageDataUrl = await verifiedLaundryQr(`data:${imgRes.contentType};base64,${imgRes.buffer.toString('base64')}`);
         if (qrImageDataUrl) return { qrImageDataUrl };

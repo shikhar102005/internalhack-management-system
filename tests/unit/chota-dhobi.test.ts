@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   connectChotaDhobiForUser,
+  fetchLaundryProviderQrImage,
   getChotaDhobiForUser,
   getChotaDhobiQrForUser,
   parseChotaDhobiDashboardHtml,
@@ -36,6 +37,23 @@ describe('Chota Dhobi Integration Service', () => {
     await expect(getChotaDhobiQrForUser({} as never, {
       qrUrl: 'https://example.com/qr',
     })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('fetches the provider QR without sending the student’s portal credentials', async () => {
+    const fetchImage = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 502 }));
+    try {
+      const image = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=synthetic';
+      await expect(fetchLaundryProviderQrImage(new URL(image))).resolves.toBeNull();
+      expect(fetchImage).toHaveBeenCalledWith(new URL(image), expect.objectContaining({
+        redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer',
+      }));
+      expect(fetchImage.mock.calls[0]?.[1]?.headers).toBeUndefined();
+      await expect(fetchLaundryProviderQrImage(new URL(image.replace('api.qrserver.com', 'other.example')))).resolves.toBeNull();
+      await expect(fetchLaundryProviderQrImage(new URL(image.replace('create-qr-code', 'unexpected-path')))).resolves.toBeNull();
+      expect(fetchImage).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchImage.mockRestore();
+    }
   });
 
   it('refuses order numbers outside the connected student’s current wash orders', async () => {

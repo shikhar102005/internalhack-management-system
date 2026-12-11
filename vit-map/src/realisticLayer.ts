@@ -49,23 +49,37 @@ gl_Position = projectionMatrix * mvPosition;
 
 function patchRiseShader(
   mat: THREE.Material,
-  uniforms: { uRise: { value: number }; uFrom: { value: THREE.Vector2 } },
+  uniforms: { uRise: { value: number }; uFrom: { value: THREE.Vector2 }; uDim?: { value: number } },
 ): void {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${RISE_COMMON_GLSL}`)
       .replace("#include <project_vertex>", RISE_PROJECT_GLSL);
+    if (uniforms.uDim) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform float uDim;")
+        .replace("#include <dithering_fragment>", "#include <dithering_fragment>\ngl_FragColor.rgb *= uDim;");
+    }
   };
   const type = mat.type;
-  mat.customProgramCacheKey = () => `campus-rise-${type}`;
+  mat.customProgramCacheKey = () => `campus-rise-${type}-${uniforms.uDim ? "dim" : "depth"}`;
 }
 
-function createRiseController(origin: [number, number], animate: boolean) {
+function createRiseController(
+  origin: [number, number],
+  animate: boolean,
+  dimUniform: { value: number },
+) {
   const totalS = RISE_DIST / RISE_SPEED + RISE_DUR;
   const uniforms = {
     uRise: { value: animate ? 0 : totalS },
     uFrom: { value: new THREE.Vector2(origin[0], origin[1]) },
+    uDim: dimUniform,
+  };
+  const depthUniforms = {
+    uRise: uniforms.uRise,
+    uFrom: uniforms.uFrom,
   };
   return {
     uniforms,
@@ -74,7 +88,7 @@ function createRiseController(origin: [number, number], animate: boolean) {
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       mats.forEach((m) => patchRiseShader(m, uniforms));
       const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-      patchRiseShader(depthMat, uniforms);
+      patchRiseShader(depthMat, depthUniforms);
       mesh.customDepthMaterial = depthMat;
     },
   };
@@ -95,39 +109,39 @@ interface RealTheme {
 
 const REAL_THEMES: Record<BasemapMode, RealTheme> = {
   model: {
-    sky: "#dfe9f5",
-    ground: "#b3ab92",
-    hemi: 1.8,
-    key: "#fff1dc",
-    keyK: 2.6,
+    sky: "#8bb8ff",
+    ground: "#0c1830",
+    hemi: 1.55,
+    key: "#e8f1ff",
+    keyK: 2.15,
     azimuthDeg: 292,
-    elevationDeg: 40,
-    shadow: "#1f2b24",
-    shadowOpacity: 0.42,
+    elevationDeg: 44,
+    shadow: "#02050c",
+    shadowOpacity: 0.45,
     crowns: DAY_TREE_CROWNS,
   },
   satellite: {
-    sky: "#e4ecf5",
-    ground: "#8f8a78",
+    sky: "#cfe2fa",
+    ground: "#182844",
     hemi: 1.5,
     key: "#fff4e2",
-    keyK: 3,
+    keyK: 2.6,
     azimuthDeg: 125,
     elevationDeg: 50,
-    shadow: "#0d120e",
-    shadowOpacity: 0.5,
+    shadow: "#02050c",
+    shadowOpacity: 0.48,
     crowns: DAY_TREE_CROWNS,
   },
   map: {
-    sky: "#8a9bc0",
-    ground: "#4a3d2e",
-    hemi: 1.9,
-    key: "#c9d6ff",
-    keyK: 1.1,
+    sky: "#73a2ed",
+    ground: "#091326",
+    hemi: 1.5,
+    key: "#dbeafe",
+    keyK: 1.65,
     azimuthDeg: 300,
-    elevationDeg: 52,
-    shadow: "#000000",
-    shadowOpacity: 0.4,
+    elevationDeg: 50,
+    shadow: "#02050c",
+    shadowOpacity: 0.42,
     crowns: NIGHT_TREE_CROWNS,
   },
 };
@@ -219,7 +233,7 @@ function buildSolidsMesh(
   return mesh;
 }
 
-const TRUNK_MAT_COLOR = new THREE.Color("#6b5240");
+const TRUNK_MAT_COLOR = new THREE.Color("#1c2d4a");
 
 function buildTreeInstancedMeshes(
   trees: CampusModelBundle["trees"],
@@ -325,6 +339,18 @@ function getOrBuildMeshes(bundle: CampusModelBundle, origin: [number, number], c
   return entry;
 }
 
+let activeDimUniform: { value: number } | null = null;
+let activeShadowMat: THREE.ShadowMaterial | null = null;
+let activeShadowOpacity = 0.42;
+let campusDimmed = false;
+
+export function setRealisticCampusDimmed(map: MapLibreMap, dimmed: boolean): void {
+  campusDimmed = dimmed;
+  if (activeDimUniform) activeDimUniform.value = dimmed ? 0.08 : 1.0;
+  if (activeShadowMat) activeShadowMat.opacity = dimmed ? 0.04 : activeShadowOpacity;
+  map.triggerRepaint();
+}
+
 function createRealisticLayer(
   bundle: CampusModelBundle,
   origin: [number, number],
@@ -346,6 +372,7 @@ function createRealisticLayer(
   let localProj: LocalProjector;
   let rise: ReturnType<typeof createRiseController> | null = null;
   let t0 = 0;
+  const dimUniform = { value: campusDimmed ? 0.08 : 1.0 };
 
   const scene = new THREE.Scene();
   const camera = new THREE.Camera();
@@ -414,18 +441,22 @@ function createRealisticLayer(
 
       const mapCenter = map.getCenter();
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      rise = createRiseController(localProj(mapCenter.lng, mapCenter.lat), animate && !reduced);
+      rise = createRiseController(localProj(mapCenter.lng, mapCenter.lat), animate && !reduced, dimUniform);
+      activeDimUniform = dimUniform;
       t0 = performance.now();
       for (const mesh of built.meshes) rise.patch(mesh);
       scene.add(...built.meshes);
 
+      const shadowMat = new THREE.ShadowMaterial({
+        color: theme.shadow,
+        opacity: campusDimmed ? 0.04 : theme.shadowOpacity,
+        depthWrite: false,
+      });
+      activeShadowMat = shadowMat;
+      activeShadowOpacity = theme.shadowOpacity;
       const shadowPlane = new THREE.Mesh(
         new THREE.PlaneGeometry(6000, 6000),
-        new THREE.ShadowMaterial({
-          color: theme.shadow,
-          opacity: theme.shadowOpacity,
-          depthWrite: false,
-        }),
+        shadowMat,
       );
       shadowPlane.position.z = 0.05;
       shadowPlane.receiveShadow = true;
@@ -441,6 +472,8 @@ function createRealisticLayer(
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     },
     onRemove() {
+      if (activeDimUniform === dimUniform) activeDimUniform = null;
+      activeShadowMat = null;
       scene.clear();
       renderer?.dispose();
       renderer = null;
@@ -484,7 +517,7 @@ function setExtrusionFallbackVisibility(map: MapLibreMap, showCampus: boolean, s
     }
   }
   if (map.getLayer("prp3d")) {
-    map.setPaintProperty("prp3d", "fill-extrusion-opacity", showCampus ? 1 : 0);
+    map.setPaintProperty("prp3d", "fill-extrusion-opacity", showCampus ? (campusDimmed ? 0.1 : 1) : 0);
   }
 }
 

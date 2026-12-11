@@ -30,6 +30,7 @@ import {
 } from "./panel";
 import { closePanel } from "./panel";
 import { startTrainAnimation, syncRealistic3dLayer } from "./realisticLayer";
+import { applyRouteHighlight, clearRouteHighlight } from "./routeHighlights";
 import { formatDistance, formatEta, GraphRouter, haversineMetres } from "./routing";
 import { recordRecentId, SearchIndex } from "./search";
 import { attachSheetDrag, haptic } from "./sheet";
@@ -184,9 +185,9 @@ async function main(): Promise<void> {
       if (seq !== styleSeq) return;
       syncPois();
       syncYou();
+      sync3dLayer();
       if (routeDest) updateRoute(false);
       if (pulsingCat && !pulseRaf) pulseRaf = requestAnimationFrame(pulseFrame);
-      sync3dLayer();
     });
   }
 
@@ -248,6 +249,7 @@ async function main(): Promise<void> {
       localStorage.setItem("campusmap.3d", next ? "1" : "0");
     } catch {}
     apply3d(animate);
+    if (routeDest) updateRoute(false);
   }
 
   apply3d(false);
@@ -334,7 +336,7 @@ async function main(): Promise<void> {
   chipsContainer.innerHTML = layerCategories
     .map(
       ([k, meta]) =>
-        `<button class="chip" data-cat="${k}" aria-pressed="false" style="color:${catColor(k)}" title="${meta.label} · ${campus.meta.counts[k]}"><span class="dot"></span>${meta.label}<span class="n">${campus.meta.counts[k]}</span></button>`,
+        `<button class="chip" data-cat="${k}" aria-pressed="false" style="--c:${catColor(k)}" title="${meta.label} · ${campus.meta.counts[k]}"><span class="dot"></span>${meta.label}<span class="n">${campus.meta.counts[k]}</span></button>`,
     )
     .join("");
 
@@ -430,6 +432,7 @@ async function main(): Promise<void> {
     routeMeta = null;
     routeBadge.hidden = true;
     (map.getSource("route") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: [] });
+    clearRouteHighlight(map);
   }
 
   function syncYou(): void {
@@ -442,9 +445,10 @@ async function main(): Promise<void> {
   }
 
   function fitPadding() {
+    const panelHidden = document.getElementById("panel")?.hidden ?? true;
     return window.matchMedia("(max-width: 760px)").matches
-      ? { top: 72, bottom: 168, left: 28, right: 28 }
-      : { top: 80, bottom: 110, left: 60, right: 380 };
+      ? { top: 88, bottom: 176, left: 42, right: 42 }
+      : { top: 100, bottom: 132, left: 112, right: panelHidden ? 112 : 396 };
   }
 
   function cameraOffset(): [number, number] {
@@ -465,6 +469,7 @@ async function main(): Promise<void> {
     const src = map.getSource("route") as GeoJSONSource | undefined;
     if (!res) {
       routeMeta = null;
+      clearRouteHighlight(map);
       routeBadge.hidden = false;
       routeBadge.innerHTML = `<span>No path found on the mapped network</span>
         <button class="x" data-clear aria-label="Clear route">&times;</button>`;
@@ -481,6 +486,7 @@ async function main(): Promise<void> {
       type: "FeatureCollection",
       features: [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } }],
     });
+    const highlightPts = applyRouteHighlight(map, geo, campus, origin, routeDest, is3d);
 
     const notes = [res.steps ? "steps" : "", res.unpaved ? "unpaved shortcut" : "", res.indoor ? "indoor corridor" : ""]
       .filter(Boolean)
@@ -507,7 +513,10 @@ async function main(): Promise<void> {
       ${roomDestTarget ? '<button class="indoor-go" data-indoor-go title="Skip ahead to the indoor directions">Indoor →</button>' : ""}
       <button class="x" data-clear aria-label="Clear route">&times;</button>`;
 
-    if (fitView) map.fitBounds(boundsOfCoords(coords), { padding: fitPadding(), maxZoom: 17.5 });
+    if (fitView) {
+      const frameCoords: Array<[number, number]> = [...coords, ...highlightPts];
+      map.fitBounds(boundsOfCoords(frameCoords), { padding: fitPadding(), maxZoom: 17.5 });
+    }
   }
 
   routeBadge.addEventListener("click", (e) => {
@@ -563,7 +572,7 @@ async function main(): Promise<void> {
     }
 
     syncYou();
-    if (routeDest) updateRoute(false);
+    if (routeDest) updateRoute(!routeMeta);
     showGpsNote(
       inCampusBounds(fix.lat, fix.lon, campusBounds)
         ? null
@@ -585,7 +594,7 @@ async function main(): Promise<void> {
     if (!navigator.geolocation) {
       locating = false;
       showGpsNote("This browser cannot share a location.");
-      if (routeDest) updateRoute(false);
+      if (routeDest) updateRoute(!routeMeta);
       paintLocateBtn();
       return;
     }
@@ -617,7 +626,7 @@ async function main(): Promise<void> {
               ? "No GPS fix yet — try near a window, then tap the crosshair again."
               : "Could not get a GPS fix. Tap the crosshair to try again.",
         );
-        if (routeDest) updateRoute(false);
+        if (routeDest) updateRoute(!routeMeta);
       },
     });
   }
@@ -626,6 +635,10 @@ async function main(): Promise<void> {
     routeDest = { lat, lon, label };
     roomDestTarget = roomTarget;
     arrivedAtBuilding = false;
+    closePanel();
+    focusedPoiId = null;
+    clearPingMarker();
+    syncPois();
     if (userLocation) {
       updateRoute(true);
     } else {

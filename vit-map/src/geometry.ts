@@ -177,29 +177,29 @@ interface BldgPaletteSet {
 }
 
 const NIGHT_BLDG_PALETTE: BldgPaletteSet = {
-  academic: { wall: "#f1efe9", glass: "#7d93c2", roof: "#c3cbd6" },
-  hostel: { wall: "#f4e7d4", glass: "#8c9bb3", roof: "#d98b5f" },
-  food: { wall: "#f2e0c6", glass: "#a08e78", roof: "#e0a458" },
-  sports: { wall: "#e7ece4", glass: "#7fa08a", roof: "#9fc28f" },
-  plain: { wall: "#ece6dc", glass: "#9aa3b0", roof: "#c8bfb2" },
-  site: { wall: "#cfcac1", glass: "#b3ada3", roof: "#bdb7ad" },
+  academic: { wall: "#3c5f9e", glass: "#243d6b", roof: "#7eb0ff" },
+  hostel: { wall: "#36568f", glass: "#213863", roof: "#6fa0f0" },
+  food: { wall: "#3b5d96", glass: "#253e6b", roof: "#78a9f7" },
+  sports: { wall: "#35588a", glass: "#20395e", roof: "#6aa2e8" },
+  plain: { wall: "#324f82", glass: "#1e3259", roof: "#638fd6" },
+  site: { wall: "#25395e", glass: "#182745", roof: "#436396" },
 };
 
 const DAY_BLDG_PALETTE: BldgPaletteSet = {
-  academic: { wall: "#fbfbf9", glass: "#7f93a8", roof: "#dcdcd8" },
-  hostel: { wall: "#f8f7f3", glass: "#8696a6", roof: "#d6d4cf" },
-  food: { wall: "#f8f5ee", glass: "#93a0ab", roof: "#d9a088" },
-  sports: { wall: "#f5f6f2", glass: "#8a9ea4", roof: "#d2d6cf" },
-  plain: { wall: "#f6f5f1", glass: "#8f9ba7", roof: "#d8d6d0" },
-  site: { wall: "#d9d6cf", glass: "#bdb9b1", roof: "#cfccc5" },
+  academic: { wall: "#436ab0", glass: "#264173", roof: "#8bb8ff" },
+  hostel: { wall: "#3b5e9e", glass: "#223a68", roof: "#7aa8f5" },
+  food: { wall: "#4065a6", glass: "#274273", roof: "#84b2fa" },
+  sports: { wall: "#3a5f94", glass: "#223c63", roof: "#76abf0" },
+  plain: { wall: "#385891", glass: "#203761", roof: "#6f9be3" },
+  site: { wall: "#293f69", glass: "#1a2b4a", roof: "#4a6ca3" },
 };
 
-export const NIGHT_TREE_CROWNS = ["#2f6a36", "#3a7a3c", "#467f3a", "#2c5f3a"];
-export const DAY_TREE_CROWNS = ["#7d9b67", "#8aa873", "#6f8f5d", "#93ae7c"];
-const TRUNK_COLOR = "#6b4f36";
-const WALL_COLOR = "#cfc6b6";
+export const NIGHT_TREE_CROWNS = ["#132b45", "#173452", "#1a3c5e", "#11253b"];
+export const DAY_TREE_CROWNS = ["#173352", "#1b3d61", "#142c47", "#204770"];
+const TRUNK_COLOR = "#1a2842";
+const WALL_COLOR = "#2b426b";
 
-function extractPolys(geom: GeoJSON.Geometry): Array<{ ring: number[][]; holes: number[][][] }> {
+export function extractPolys(geom: GeoJSON.Geometry): Array<{ ring: number[][]; holes: number[][][] }> {
   const toEntry = (coords: number[][][]) => ({ ring: coords[0], holes: coords.slice(1) });
   if (geom.type === "Polygon") return [toEntry(geom.coordinates)];
   if (geom.type === "MultiPolygon") return geom.coordinates.map(toEntry);
@@ -229,7 +229,7 @@ const MAJOR_ACADEMIC_RE =
   /\b(SJT|Silver Jubilee|Technology Tower|TT|SMV|Visvesvaraya|GDN|Naidu|MGB|Mahatma Gandhi|CDMM)\b/i;
 const HOSTEL_RE = /\b[A-Z] Block\b|Hostel/i;
 
-function inferFloors(name: string, levels: number, insidePois: Poi[], area: number): number {
+export function inferFloors(name: string, levels: number, insidePois: Poi[], area: number): number {
   if (levels > 0) return levels;
   const cats = new Set(insidePois.map((p) => p.cat));
   const combined = [name, ...insidePois.map((p) => p.name)].join(" ");
@@ -455,25 +455,25 @@ function buildCampusModel(
 const PRP_FLOOR_H = 3.6;
 const PRP_SLAB_H = 1.15;
 const PRP_DEFAULT_FLOORS = 8;
-const PRP_SLAB_COLOR = "#f3f4f0";
-const PRP_GLASS_COLOR = "#6f86b9";
-const PRP_COLUMN_COLOR = "#3c56b4";
-const PRP_LAWN_COLOR = "#9acd5c";
-const PRP_CURB_COLOR = "#4c8a3e";
-const PRP_TREE_COLOR = "#2f6a36";
-const PRP_COURTYARD_PAVING = "#d9d4ca";
-const PRP_SHED_ROOF = "#e0582c";
-const PRP_PILLAR_COLOR = "#e6e2da";
+const PRP_SLAB_COLOR = "#4e76bd";
+const PRP_GLASS_COLOR = "#203864";
+const PRP_COLUMN_COLOR = "#345799";
+const PRP_LAWN_COLOR = "#162d4d";
+const PRP_CURB_COLOR = "#254675";
+const PRP_TREE_COLOR = "#1b3a5c";
+const PRP_COURTYARD_PAVING = "#0e1a33";
+const PRP_SHED_ROOF = "#4c79c4";
+const PRP_PILLAR_COLOR = "#5d88d4";
 
 const PRP_COLORS: Record<string, string> = {
-  A: "#2f9de4",
-  B: "#e9672f",
-  C: "#d6e33c",
-  F: "#d6e33c",
-  D: "#5a62d6",
-  E: "#8cc77a",
-  X: "#3f63c6",
-  N: "#b9b4aa",
+  A: "#72a6ff",
+  B: "#6496eb",
+  C: "#7ab0ff",
+  F: "#7ab0ff",
+  D: "#5b8ce0",
+  E: "#6da0f5",
+  X: "#87b7ff",
+  N: "#557ec7",
 };
 
 const PRP_ORIGIN: [number, number] = [79.16632, 12.9718];

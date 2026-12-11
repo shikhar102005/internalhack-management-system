@@ -5,23 +5,12 @@ import { ApiRequestError, apiRequest, vtopFeedsEndpoint } from '../../lib/api.ts
 import { usePageLog } from '../../components/PageLog.tsx';
 import { messageFrom } from './data.ts';
 import { defaultTimetableDay, TimetableDayPicker, timetableDays } from './TimetableDayPicker.tsx';
-import { timetableClock, vtopDaySessions, type VtopDaySlot } from './vtop-day.ts';
+import { timetableClock, validVtopSlot, vtopDaySessions, type VtopDaySlot } from './vtop-day.ts';
 
 const endpoint = '/__vitsy/vtop-timetable';
-const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const keyPattern = /^[a-f0-9]{64}$/;
 
-function validSlot(value: unknown): value is VtopDaySlot {
-  if (!value || typeof value !== 'object') return false;
-  const slot = value as Partial<VtopDaySlot>;
-  return typeof slot.courseCode === 'string' && typeof slot.courseTitle === 'string' &&
-    typeof slot.dayOfWeek === 'number' && Number.isInteger(slot.dayOfWeek) && slot.dayOfWeek >= 1 && slot.dayOfWeek <= 7 &&
-    typeof slot.startTime === 'string' && time.test(slot.startTime) &&
-    typeof slot.endTime === 'string' && time.test(slot.endTime) && slot.endTime > slot.startTime &&
-    [slot.slotCode, slot.roomCode, slot.classType].every((value) => value === undefined || typeof value === 'string');
-}
-
-interface LocalTimetableFeed {
+export interface LocalTimetableFeed {
   state: 'ready' | 'needs-sign-in' | 'unavailable' | 'not-connected' | 'connecting' | 'session-expired' | 'access-denied' | 'request-failed';
   snapshot: {
     source: 'VTOP';
@@ -139,7 +128,7 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
 
   const snapshot = feed?.snapshot;
   const valid = snapshot?.source === 'VTOP' && typeof snapshot.semester === 'string' &&
-    Number.isFinite(Date.parse(snapshot.capturedAt)) && Array.isArray(snapshot.slots) && snapshot.slots.every(validSlot);
+    Number.isFinite(Date.parse(snapshot.capturedAt)) && Array.isArray(snapshot.slots) && snapshot.slots.every(validVtopSlot);
   const capturedAt = valid ? snapshot.capturedAt : undefined;
   const state = feed?.state;
   useEffect(() => {

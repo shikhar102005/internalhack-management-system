@@ -5,6 +5,8 @@ import type {
   PlatformModule,
 } from '../../generated/prisma/client.js';
 import { getPrisma } from '../../lib/prisma.js';
+import { landingLogEventTypes, portalRegistrationLogPrefix } from '../../../shared/notification-events.js';
+import { sortLandingNotifications } from './landing-notifications.js';
 import {
   classifyNotification,
   DEFAULT_MODULE_PRIORITY,
@@ -159,20 +161,30 @@ export async function getRankedNotifications(
     module?: PlatformModule;
     unreadOnly?: boolean;
     limit?: number;
+    view?: 'landing';
   } = {}
-): Promise<Notification[]> {
+) {
   const prisma = getPrisma();
+  const landing = filters.view === 'landing';
   const rows = await prisma.notification.findMany({
     where: {
       userId,
       ...(filters.surface && filters.surface !== 'ALL' ? { surface: filters.surface } : {}),
       ...(filters.module ? { module: filters.module } : {}),
       ...(filters.unreadOnly ? { isRead: false } : {}),
+      ...(landing ? { NOT: [
+        { eventType: { in: [...landingLogEventTypes] } },
+        { eventType: 'EVENT_REGISTERED', title: { startsWith: portalRegistrationLogPrefix } },
+      ] } : {}),
     },
-    orderBy: [{ tier: 'asc' }, { userPrioritySnapshot: 'asc' }, { createdAt: 'desc' }],
-    take: filters.limit ?? 50,
+    orderBy: [{ tier: 'asc' }, { userPrioritySnapshot: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
+    take: landing ? undefined : filters.limit ?? 50,
   });
 
+  if (landing) {
+    const sorted = await sortLandingNotifications(rows, userId);
+    return filters.limit === undefined ? sorted : sorted.slice(0, filters.limit);
+  }
   return sortRankedNotifications(rows);
 }
 

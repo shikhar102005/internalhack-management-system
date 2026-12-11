@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createRequireAuth } from '../../plugins/auth.js';
+import { lostFoundPostedEvent } from '../../../shared/notification-events.js';
 import {
   getRankedNotifications,
   getUserNotificationPreferences,
@@ -42,15 +43,18 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
           .enum(['true', 'false'])
           .optional()
           .transform((v) => v === 'true'),
-        limit: z.coerce.number().int().min(1).max(100).default(50),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+        view: z.literal('landing').optional(),
       }),
     },
-    handler: async (request) => {
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
       const notifications = await getRankedNotifications(request.currentUser!.id, {
         surface: request.query.surface,
         module: request.query.module,
         unreadOnly: request.query.unreadOnly,
         limit: request.query.limit,
+        view: request.query.view,
       });
       return { notifications };
     },
@@ -157,6 +161,10 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
   // Server-Sent Events (SSE) live push stream complementing Supabase Realtime
   app.get('/api/v1/notifications/stream', { preHandler: [requireAuth] }, async (request, reply) => {
     const userId = request.currentUser!.id;
+    reply.hijack();
+    for (const [name, value] of Object.entries(reply.getHeaders())) {
+      if (value !== undefined) reply.raw.setHeader(name, value);
+    }
     reply.raw.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
@@ -168,6 +176,9 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
     const onNotification = (notification: unknown) => {
       reply.raw.write(`event: notification\ndata: ${JSON.stringify(notification)}\n\n`);
     };
+    const onLostFoundPosted = () => {
+      reply.raw.write(`event: ${lostFoundPostedEvent}\ndata: {}\n\n`);
+    };
 
     const heartbeat = setInterval(() => {
       reply.raw.write(': keepalive\n\n');
@@ -175,10 +186,12 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
 
     const channel = `user:${userId}`;
     notificationBus.on(channel, onNotification);
+    notificationBus.on(lostFoundPostedEvent, onLostFoundPosted);
 
-    request.raw.on('close', () => {
+    reply.raw.on('close', () => {
       clearInterval(heartbeat);
       notificationBus.off(channel, onNotification);
+      notificationBus.off(lostFoundPostedEvent, onLostFoundPosted);
     });
 
     return reply;

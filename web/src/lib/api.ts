@@ -1,4 +1,5 @@
 import { dashboardPreviewResponse } from './dashboard-preview.ts';
+import type { RequestPriority } from '../../../shared/notification-events.ts';
 
 const AUTH_STORAGE_KEY = 'vit_campus_session';
 export const TIMETABLE_REAUTH_KEY = 'vitsy-return-to-timetable';
@@ -513,7 +514,8 @@ export interface NotificationRecord {
   surface: string;
   isFlagged: boolean;
   isRead: boolean;
-  payload?: { matchId?: string; itemId?: string } | null;
+  payload?: { matchId?: string; itemId?: string; lostItemId?: string; foundItemId?: string; eventId?: string } | null;
+  requestPriority?: RequestPriority;
   createdAt: string;
 }
 

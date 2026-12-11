@@ -25,6 +25,11 @@ interface FormProps {
   run: (action: () => Promise<unknown>, confirmation: string) => void;
 }
 
+export function distinctCourseTitle(course: { code: string; title?: string | null }) {
+  const title = course.title?.trim() ?? '';
+  return title && title.toUpperCase() !== course.code.trim().toUpperCase() ? title : '';
+}
+
 function VtopCourseQuickPick({
   vtopCourses,
   onSelect,
@@ -64,8 +69,9 @@ export function ShareNoteForm({ busy, courses = [], vtopCourses = [], run }: For
     const match = [...vtopCourses, ...courses].find(
       (entry) => entry.code.toUpperCase() === next.trim().toUpperCase()
     );
-    if (match && !courseTitle.trim()) {
-      setCourseTitle(match.title);
+    const distinct = match ? distinctCourseTitle(match) : '';
+    if (distinct && !courseTitle.trim()) {
+      setCourseTitle(distinct);
     }
   }
 
@@ -136,11 +142,12 @@ export function ShareNoteForm({ busy, courses = [], vtopCourses = [], run }: For
             maxLength={30}
           />
         </label>
-        <label>Course title (optional)
+        <label>Course name (optional)
           <input
             name="courseTitle"
             value={courseTitle}
             onChange={(event) => setCourseTitle(event.target.value)}
+            placeholder="e.g., Principles of Sociology"
             minLength={2}
             maxLength={160}
           />
@@ -149,7 +156,8 @@ export function ShareNoteForm({ busy, courses = [], vtopCourses = [], run }: For
           vtopCourses={vtopCourses}
           onSelect={(course) => {
             setCourseCode(course.code);
-            setCourseTitle(course.title);
+            const distinct = distinctCourseTitle(course);
+            if (distinct) setCourseTitle(distinct);
           }}
         />
         <label>Module or topic (optional) <input name="moduleTag" maxLength={40} /></label>
@@ -171,6 +179,74 @@ export function ShareNoteForm({ busy, courses = [], vtopCourses = [], run }: For
       </div>
       {error && <p className="academic-error" role="alert">{error}</p>}
       <button type="submit" className="academic-button" disabled={busy}>{busy ? 'Sharing…' : 'Share notes'}</button>
+    </form>
+  );
+}
+
+export function EditNoteForm({
+  note,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  note: {
+    id: string;
+    title: string;
+    facultyName: string;
+    moduleTag: string | null;
+    course: { code: string; title: string };
+  };
+  busy: boolean;
+  onSave: (payload: {
+    title: string;
+    facultyName: string;
+    courseCode: string;
+    courseTitle?: string;
+    moduleTag: string | null;
+  }) => void;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState(note.title);
+  const [facultyName, setFacultyName] = useState(note.facultyName);
+  const [courseCode, setCourseCode] = useState(note.course.code);
+  const [courseTitle, setCourseTitle] = useState(() => distinctCourseTitle(note.course));
+  const [moduleTag, setModuleTag] = useState(note.moduleTag ?? '');
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onSave({
+      title: title.trim(),
+      facultyName: facultyName.trim(),
+      courseCode: courseCode.trim().toUpperCase(),
+      courseTitle: courseTitle.trim() || undefined,
+      moduleTag: moduleTag.trim() || null,
+    });
+  }
+
+  return (
+    <form className="academic-form" onSubmit={handleSubmit} aria-label={`Edit ${note.title}`}>
+      <div className="academic-fields">
+        <label>Note title <input value={title} onChange={(e) => setTitle(e.target.value)} required minLength={3} maxLength={160} /></label>
+        <label>Faculty name <input value={facultyName} onChange={(e) => setFacultyName(e.target.value)} required minLength={2} maxLength={120} /></label>
+        <label>Course code <input value={courseCode} onChange={(e) => setCourseCode(e.target.value)} required minLength={3} maxLength={30} /></label>
+        <label>
+          Course name
+          <input
+            value={courseTitle}
+            onChange={(e) => setCourseTitle(e.target.value)}
+            placeholder="e.g., Principles of Sociology"
+            minLength={2}
+            maxLength={160}
+          />
+        </label>
+        <label className="academic-wide">Module or topic (optional)
+          <input value={moduleTag} onChange={(e) => setModuleTag(e.target.value)} maxLength={40} />
+        </label>
+      </div>
+      <div className="academic-row">
+        <button type="submit" className="academic-button" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+        <button type="button" className="academic-button academic-secondary" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
     </form>
   );
 }

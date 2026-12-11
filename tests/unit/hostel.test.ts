@@ -265,6 +265,40 @@ describe('Hostel requests and notification outbox', () => {
     expect(update).toHaveBeenCalledWith('job', { status: 'FAILED', attempts: 1, lastError: 'WhatsApp delivery could not be verified.' });
   });
 
+  it('never dispatches a deferred request until the sender verifies group membership', async () => {
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    env.WHATSAPP_SENDER_URL = 'https://sender.example';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    const check = vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new TypeError('disconnected'))
+      .mockRejectedValueOnce(new TypeError('disconnected'))
+      .mockResolvedValueOnce(Response.json({ inGroup: false }))
+      .mockResolvedValueOnce(Response.json({ inGroup: true }));
+    const channel: NotificationChannel = {
+      send: vi.fn().mockResolvedValue({ messageId: 'outbound-1', status: 'awaiting_confirmation' }),
+      checkDelivery: vi.fn(),
+    };
+    const record = {
+      id: 'deferred', channel: 'whatsappGroup', phone: '09876543210', attempts: 0,
+      payload: { target: 'cleaning', text: 'Room cleaning required', verifyMembership: true },
+    };
+    const update = vi.fn();
+    try {
+      await deliverOutboxRecord(record, channel, update);
+      expect(update).toHaveBeenLastCalledWith('deferred', expect.objectContaining({ status: 'PENDING' }));
+      await deliverOutboxRecord(record, channel, update);
+      expect(update).toHaveBeenLastCalledWith('deferred', expect.objectContaining({ status: 'FAILED' }));
+      expect(channel.send).not.toHaveBeenCalled();
+      await deliverOutboxRecord(record, channel, update);
+      expect(channel.send).toHaveBeenCalledExactlyOnceWith({ target: 'cleaning', text: 'Room cleaning required', imageUrl: undefined });
+    } finally {
+      check.mockRestore();
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+    }
+  });
+
   it('skips starting the outbox worker when WhatsApp sender env vars are unset', () => {
     const previousUrl = env.WHATSAPP_SENDER_URL;
     const previousSecret = env.WHATSAPP_SENDER_SECRET;

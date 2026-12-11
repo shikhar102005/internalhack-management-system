@@ -37,6 +37,18 @@ class SenderClient extends Client {
     const waitForFunction = page.waitForFunction.bind(page);
     page.waitForFunction = (predicate, options, ...args) =>
       waitForFunction(predicate, { polling: 250, ...options }, ...args);
+    const expose = page.exposeFunction.bind(page);
+    page.exposeFunction = async (name, handler) => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          return await expose(name, handler);
+        } catch (error) {
+          if (attempt >= 2 || !/target closed|session closed/i.test(error.message ?? '')) throw error;
+          await new Promise(resolve => setTimeout(resolve, 250));
+          if (await page.evaluate(key => typeof window[key] === 'function', name).catch(() => false)) return;
+        }
+      }
+    };
     const network = await page.createCDPSession();
     await network.send('Network.enable');
     await network.send('Network.setBlockedURLs', {
@@ -51,6 +63,8 @@ const client = new SenderClient({
   authStrategy: new LocalAuth({
     dataPath: authDataPath,
   }),
+  // Load the current WhatsApp Web app. The linked device is persisted separately by LocalAuth.
+  webVersionCache: { type: 'none' },
   authTimeoutMs: 75_000,
   puppeteer: {
     headless: 'shell',
@@ -77,6 +91,7 @@ let pairingExpiry;
 let readinessDeadline;
 let stopping = false;
 let sendInProgress = false;
+let readinessProbeRunning = false;
 const pairingNonce = randomBytes(32).toString('hex');
 const require = createRequire(import.meta.url);
 const QRCode = require('qrcode-terminal/vendor/QRCode');
@@ -152,11 +167,17 @@ client.on('qr', (qr) => {
   latestQr = qr;
   console.info('Scan QR at http://localhost:' + port + '/qr');
 });
-client.on('ready', async () => {
+function markSenderReady() {
+  if (ready || stopping) return false;
   clearTimeout(readinessDeadline);
   ready = true;
   latestQr = '';
   console.info('WhatsApp sender is ready.');
+  return true;
+}
+
+client.on('ready', async () => {
+  markSenderReady();
   if (defaultInviteUrl && (!groups.cleaning || !groups.maintenance)) {
     try {
       const inviteCode = extractInviteCode(defaultInviteUrl);
@@ -176,7 +197,7 @@ client.on('authenticated', () => {
   clearTimeout(pairingExpiry);
   clearTimeout(readinessDeadline);
   client.pupPage?.off('error', handleBrowserCrash).once('error', handleBrowserCrash);
-  readinessDeadline = setTimeout(() => void restartBrowser('WhatsApp initialization timed out'), 120_000);
+  readinessDeadline = setTimeout(() => void restartBrowser('WhatsApp initialization timed out'), 240_000);
   console.info('WhatsApp account authenticated.');
 });
 client.on('auth_failure', () => {
@@ -539,7 +560,23 @@ function handleBrowserCrash() {
 }
 
 async function checkBrowser() {
-  if (!ready || stopping || sendInProgress) return;
+  if (stopping || sendInProgress) return;
+  if (!ready) {
+    if (!authenticated || !client.info?.wid || readinessProbeRunning) return;
+    const destination = groups.cleaning || groups.maintenance;
+    if (!destination) return;
+    readinessProbeRunning = true;
+    try {
+      if (await client.getState() === 'CONNECTED' && (await client.getChatById(destination))?.isGroup && authenticated) {
+        markSenderReady();
+      }
+    } catch {
+      // The browser may still be loading the authenticated chat state.
+    } finally {
+      readinessProbeRunning = false;
+    }
+    return;
+  }
   let timeout;
   try {
     await Promise.race([

@@ -14,6 +14,7 @@ import {
   configureWhatsAppGroup,
   createNotificationChannel,
   DELIVERY_UNCONFIRMED,
+  WhatsAppMembershipUnavailable,
 } from './notification-channel.js';
 import { hostelTestPage } from './hostel-test-page.js';
 
@@ -72,7 +73,7 @@ function hostelRequestResponse<T extends { room: string }>(request: T) {
 async function requireHostelMemberLocation(
   user: { hostelBlock?: string | null; roomNumber?: string | null; phone?: string | null },
   target: 'cleaning' | 'maintenance'
-): Promise<{ hostelBlock: string; roomNumber: string }> {
+): Promise<{ hostelBlock: string; roomNumber: string; awaitingMembership: boolean }> {
   const hostelBlock = user.hostelBlock?.trim();
   const roomNumber = user.roomNumber?.trim();
   const phone = user.phone?.trim();
@@ -87,9 +88,7 @@ async function requireHostelMemberLocation(
     try {
       membership = await checkWhatsAppGroupMember({ target, phone });
     } catch (err) {
-      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        throw Errors.serviceUnavailable('WhatsApp membership verification timed out. Please try again shortly.');
-      }
+      if (err instanceof WhatsAppMembershipUnavailable) return { hostelBlock, roomNumber, awaitingMembership: true };
       throw Errors.serviceUnavailable(
         err instanceof Error ? err.message : 'Unable to verify WhatsApp group membership.'
       );
@@ -101,7 +100,7 @@ async function requireHostelMemberLocation(
     }
   }
 
-  return { hostelBlock, roomNumber };
+  return { hostelBlock, roomNumber, awaitingMembership: false };
 }
 
 export async function registerHostelRoutes(app: FastifyInstance): Promise<void> {
@@ -126,7 +125,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
     },
     handler: async (request, reply) => {
       const user = request.currentUser!;
-      const { hostelBlock, roomNumber } = await requireHostelMemberLocation(user, 'cleaning');
+      const { hostelBlock, roomNumber, awaitingMembership } = await requireHostelMemberLocation(user, 'cleaning');
 
       const notification = buildHostelNotification({
         type: 'CLEANING',
@@ -138,9 +137,10 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
         userId: user.id,
         roomNumber,
         notification,
+        awaitingMembership,
       });
       reply.code(201);
-      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const };
+      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const, awaitingMembership };
     },
   });
 
@@ -156,7 +156,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
     },
     handler: async (request, reply) => {
       const user = request.currentUser!;
-      const { hostelBlock, roomNumber } = await requireHostelMemberLocation(user, 'maintenance');
+      const { hostelBlock, roomNumber, awaitingMembership } = await requireHostelMemberLocation(user, 'maintenance');
 
       if (request.body.photoPath) await verifyPhotoUpload(user.id, request.body.photoPath);
       const notification = buildHostelNotification({
@@ -174,9 +174,10 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
         description: request.body.description,
         photoPath: request.body.photoPath,
         notification,
+        awaitingMembership,
       });
       reply.code(201);
-      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const };
+      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const, awaitingMembership };
     },
   });
 

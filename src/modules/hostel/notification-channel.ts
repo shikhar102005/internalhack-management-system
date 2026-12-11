@@ -23,6 +23,10 @@ export class UnconfirmedWhatsAppDelivery extends Error {
   }
 }
 
+export class WhatsAppMembershipUnavailable extends Error {
+  constructor() { super('WhatsApp membership verification is temporarily unavailable.'); }
+}
+
 export function createNotificationChannel(
   fetcher: typeof fetch = fetch
 ): NotificationChannel {
@@ -146,7 +150,10 @@ export async function checkWhatsAppGroupMember(params: {
     await response?.body?.cancel().catch(() => undefined);
     response = await check().catch(() => null);
   }
-  if (!response) throw new Error('The WhatsApp sender could not be reached. Please try again shortly.');
+  if (!response || [502, 503, 504].includes(response.status)) {
+    await response?.body?.cancel().catch(() => undefined);
+    throw new WhatsAppMembershipUnavailable();
+  }
   if (!response.ok) {
     let message = `WhatsApp sender returned HTTP ${response.status}.`;
     try {
@@ -157,9 +164,9 @@ export async function checkWhatsAppGroupMember(params: {
     }
     throw new Error(message);
   }
-  const body = await response.json() as { inGroup?: unknown } | null;
+  const body = await response.json().catch(() => null) as { inGroup?: unknown } | null;
   if (typeof body?.inGroup !== 'boolean') {
-    throw new Error('The WhatsApp sender could not verify group membership. Please try again shortly.');
+    throw new WhatsAppMembershipUnavailable();
   }
   return { inGroup: body.inGroup };
 }

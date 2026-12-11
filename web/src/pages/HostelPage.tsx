@@ -29,6 +29,7 @@ export function HostelPage() {
   const [maintDescription, setMaintDescription] = useState('');
   const [maintPhoto, setMaintPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [submissionNotice, setSubmissionNotice] = useState('');
   const [loading, setLoading] = useState(Boolean(getStoredSession()));
   const log = usePageLog();
   const [session, setSession] = useSyncedHostelSession();
@@ -75,9 +76,11 @@ export function HostelPage() {
   async function handleCleaningRequest() {
     if (!session || busy) return;
     setBusy(true);
+    setSubmissionNotice('');
     try {
       const res = await apiRequest<{
         deliveryStatus: string;
+        awaitingMembership?: boolean;
         request?: HostelRequestRecord;
       }>(
         '/api/v1/hostel/cleaning',
@@ -85,6 +88,7 @@ export function HostelPage() {
       );
       const roomLabel = res.request?.roomNumber ?? res.request?.room ?? session.user.roomNumber ?? '';
       if (res.request) notifyHostelRequestQueued(res.request);
+      if (res.awaitingMembership) setSubmissionNotice('Cleaning request saved. WhatsApp verification will resume when the sender reconnects.');
       log({ text: `Cleaning requested for room ${roomLabel} (WhatsApp queue: ${res.deliveryStatus}).` });
       await loadHostelRequests();
     } catch (err: unknown) {
@@ -100,12 +104,14 @@ export function HostelPage() {
     e.preventDefault();
     if (!session || busy || !maintDescription.trim()) return;
     setBusy(true);
+    setSubmissionNotice('');
     try {
       const photoPath = maintPhoto
         ? await uploadHostelMaintenancePhoto(maintPhoto)
         : undefined;
       const res = await apiRequest<{
         deliveryStatus: string;
+        awaitingMembership?: boolean;
         request?: HostelRequestRecord;
       }>(
         '/api/v1/hostel/maintenance',
@@ -122,6 +128,7 @@ export function HostelPage() {
       setMaintPhoto(null);
       const roomLabel = res.request?.roomNumber ?? res.request?.room ?? session.user.roomNumber ?? '';
       if (res.request) notifyHostelRequestQueued(res.request);
+      if (res.awaitingMembership) setSubmissionNotice('Maintenance ticket saved. WhatsApp verification will resume when the sender reconnects.');
       log({ text: `Maintenance ticket queued for room ${roomLabel} (${res.deliveryStatus}).` });
       await loadHostelRequests();
     } catch (err: unknown) {
@@ -154,6 +161,7 @@ export function HostelPage() {
         }}
       />
 
+      {submissionNotice && <p role="status" className="dash-card dash-meta">{submissionNotice}</p>}
       <div className="dash-panel">
         <div className="dash-cards">
           <section className="dash-card">

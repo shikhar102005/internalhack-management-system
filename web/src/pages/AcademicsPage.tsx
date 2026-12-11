@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Pencil, Search, Trash2 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
 import { usePageLog } from '../components/PageLog.tsx';
 import { apiRequest, getStoredSession, vtopFeedsEndpoint } from '../lib/api.ts';
-import { ShareNoteForm } from './academics/AcademicForms.tsx';
+import { distinctCourseTitle, EditNoteForm, ShareNoteForm } from './academics/AcademicForms.tsx';
 import { AcademicTimetable } from './academics/AcademicTimetable.tsx';
 import { VtopAcademicCalendar } from './academics/VtopAcademicCalendar.tsx';
 import { AttachVtopTimetable, usePrivateTimetable, VtopTimetable } from './academics/VtopTimetable.tsx';
@@ -43,6 +43,7 @@ export function AcademicsPage() {
   const [faculty, setFaculty] = useState('');
   const [openForm, setOpenForm] = useState(false);
   const [pending, setPending] = useState<string>();
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const log = usePageLog();
   const [revision, setRevision] = useState(0);
@@ -92,6 +93,7 @@ export function AcademicsPage() {
     setCourse('');
     setFaculty('');
     setOpenForm(false);
+    setEditingNoteId(null);
     setConfirmDeleteId(null);
   }
 
@@ -106,6 +108,9 @@ export function AcademicsPage() {
         setCourse('');
         setFaculty('');
         setRecentCutoff(Date.now() - 10 * 60 * 1000);
+      }
+      if (key.startsWith('edit:')) {
+        setEditingNoteId(null);
       }
       if (key.startsWith('delete:')) {
         setConfirmDeleteId(null);
@@ -244,13 +249,16 @@ export function AcademicsPage() {
                       const href = safeNoteLink(note.fileUrl);
                       const upvoted = Boolean(session && note.upvoted);
                       const isNew = Boolean(note.createdAt && new Date(note.createdAt).getTime() >= recentCutoff);
+                      const courseTitle = distinctCourseTitle(note.course);
+                      const courseLabel = courseTitle ? `${note.course.code} · ${courseTitle}` : note.course.code;
+                      const isOwner = Boolean(session && note.uploader.id === session.user.id);
                       return (
                         <article className="academic-card" key={note.id}>
                           <div className="academic-card-header">
                             <div className="academic-card-icon"><BookOpen aria-hidden="true" /></div>
                             <div>
                               <span className="academic-course">
-                                {note.course.code} · {note.course.title}
+                                {courseLabel}
                                 {isNew && <span className="academic-chip-button is-active" style={{ marginLeft: '0.45rem' }}>New</span>}
                               </span>
                               <h2>{note.title}</h2>
@@ -266,13 +274,30 @@ export function AcademicsPage() {
                               </a>
                             ) : <span>Attachment unavailable</span>}
                             <div className="academic-row">
-                              {session && note.uploader.id === session.user.id && confirmDeleteId !== note.id && (
+                              {isOwner && editingNoteId !== note.id && (
+                                <button
+                                  className="academic-button academic-secondary"
+                                  type="button"
+                                  aria-label={`Edit ${note.title}`}
+                                  disabled={Boolean(pending)}
+                                  onClick={() => {
+                                    setConfirmDeleteId(null);
+                                    setEditingNoteId(note.id);
+                                  }}
+                                >
+                                  <Pencil aria-hidden="true" /> Edit
+                                </button>
+                              )}
+                              {isOwner && confirmDeleteId !== note.id && (
                                 <button
                                   className="academic-button academic-secondary"
                                   type="button"
                                   aria-label={`Delete ${note.title}`}
                                   disabled={Boolean(pending)}
-                                  onClick={() => setConfirmDeleteId(note.id)}
+                                  onClick={() => {
+                                    setEditingNoteId(null);
+                                    setConfirmDeleteId(note.id);
+                                  }}
                                 >
                                   <Trash2 aria-hidden="true" /> Delete
                                 </button>
@@ -289,7 +314,19 @@ export function AcademicsPage() {
                               ) : <span className="academic-muted">{note.upvoteCount} {note.upvoteCount === 1 ? 'upvote' : 'upvotes'}</span>}
                             </div>
                           </footer>
-                          {session && note.uploader.id === session.user.id && confirmDeleteId === note.id && (
+                          {isOwner && editingNoteId === note.id && (
+                            <EditNoteForm
+                              note={note}
+                              busy={pending === `edit:${note.id}`}
+                              onCancel={() => setEditingNoteId(null)}
+                              onSave={(payload) => void runAction(`edit:${note.id}`, () =>
+                                apiRequest(`${academicsApi}/notes/${note.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify(payload),
+                                }), 'Shared note updated.')}
+                            />
+                          )}
+                          {isOwner && confirmDeleteId === note.id && (
                             <div className="academic-row academic-spread" role="group" aria-label={`Confirm delete ${note.title}`}>
                               <span className="academic-muted">Delete this note for everyone?</span>
                               <div className="academic-row">

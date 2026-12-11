@@ -102,6 +102,7 @@ const mockPrisma = {
     create: vi.fn(),
     findMany: vi.fn(),
     findUnique: vi.fn(),
+    update: vi.fn(),
     delete: vi.fn(),
   },
   campusFacility: {
@@ -593,6 +594,54 @@ describe('Fastify App Integration & Contracts', () => {
   it('rejects unauthenticated access to protected endpoints with 401', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/notifications' });
     expect(res.statusCode).toBe(401);
+  });
+
+  it('uses the signed-in student for landing notifications even when a user ID is supplied', async () => {
+    const url = '/api/v1/notifications?view=landing&userId=someone-else';
+    expect((await app.inject({ url })).statusCode).toBe(401);
+    mockPrisma.notification.findMany.mockResolvedValueOnce([]);
+    const result = await app.inject({ url, headers: { authorization: `Bearer ${studentToken}` } });
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toEqual({ notifications: [] });
+    expect(result.headers['cache-control']).toBe('private, no-store');
+    expect(mockPrisma.notification.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: TEST_USER_ID }),
+    }));
+  });
+
+  it('streams private alerts for the student and a public refresh signal for Lost & Found', async () => {
+    const { notificationBus } = await import('../../src/modules/notifications/notification.service.js');
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const response = await fetch(address + '/api/v1/notifications/stream', {
+      headers: { authorization: `Bearer ${studentToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    expect(response.headers.get('content-type')).toBe('text/event-stream');
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      expect((await reader.read()).value).toContain('event: connected');
+      notificationBus.emit('user:other', { id: 'other-alert' });
+      notificationBus.emit(`user:${TEST_USER_ID}`, { id: 'own-alert' });
+      const event = (await reader.read()).value;
+      expect(event).toContain('event: notification');
+      expect(event).toContain('own-alert');
+      expect(event).not.toContain('other-alert');
+      notificationBus.emit('lost-found-posted');
+      expect((await reader.read()).value).toContain('event: lost-found-posted\ndata: {}');
+    } finally {
+      await reader.cancel();
+    }
+  });
+
+  it('scopes the landing list of registered events to the authenticated student', async () => {
+    const url = '/api/v1/events?upcomingOnly=false&registeredOnly=true';
+    expect((await app.inject({ url })).statusCode).toBe(401);
+    mockPrisma.campusEvent.findMany.mockResolvedValueOnce([]);
+    const result = await app.inject({ url, headers: { authorization: `Bearer ${studentToken}` } });
+    expect(result.statusCode).toBe(200);
+    expect(mockPrisma.campusEvent.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ registrations: { some: { userId: TEST_USER_ID, status: 'REGISTERED' } } }),
+    }));
   });
 
   it('enforces RBAC role restriction on POST /api/v1/events (403 for STUDENT)', async () => {
@@ -1434,6 +1483,45 @@ describe('Fastify App Integration & Contracts', () => {
       })
     );
     expect(listRes.json().notes[0]?.title).toBe('Module 4 Transactions');
+
+    // Uploader can add or update the course name (e.g., Principles of Sociology) on an existing note.
+    mockPrisma.sharedNote.findUnique.mockResolvedValue({
+      id: '44444444-4444-4444-8444-444444444444',
+      uploaderId: TEST_USER_ID,
+      fileUrl: 'https://example.com/bcse302l-mod4.pdf',
+      course: { id: COURSE_ID, code: 'BHUM106L', title: 'BHUM106L' },
+    });
+    mockPrisma.course.upsert.mockResolvedValue({
+      id: COURSE_ID,
+      code: 'BHUM106L',
+      title: 'Principles of Sociology',
+    });
+    mockPrisma.sharedNote.update.mockResolvedValue({
+      id: '44444444-4444-4444-8444-444444444444',
+      uploaderId: TEST_USER_ID,
+      courseId: COURSE_ID,
+      facultyName: 'Abhijeet DasGupta',
+      title: 'Institution',
+      moduleTag: null,
+      fileUrl: 'https://example.com/bcse302l-mod4.pdf',
+      upvoteCount: 0,
+      createdAt,
+      course: { id: COURSE_ID, code: 'BHUM106L', title: 'Principles of Sociology' },
+      uploader: { id: TEST_USER_ID, fullName: 'Aarav Sharma' },
+      votes: [],
+    });
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/academics/notes/44444444-4444-4444-8444-444444444444',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: { courseCode: 'BHUM106L', courseTitle: 'Principles of Sociology' },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(mockPrisma.course.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { code: 'BHUM106L' },
+      update: { title: 'Principles of Sociology' },
+    }));
+    expect(patchRes.json().note.course.title).toBe('Principles of Sociology');
 
     // Only the uploader can delete their note.
     mockPrisma.sharedNote.findUnique.mockResolvedValue({

@@ -193,7 +193,7 @@ function renderNearby(poi: Poi): string {
     .map(({ poi: p, metres }) => {
       const cat = cb.campus.categories[p.cat];
       return `<button type="button" class="near" data-poi="${esc(p.id)}">
-      <span class="near-dot" style="background:${esc(cat?.color ?? "#8d7f70")}"></span>
+      <span class="near-dot" style="background:${esc(cat?.color ?? "#64748b")}"></span>
       <span class="near-main"><b>${esc(p.name)}</b><span>${esc(cat?.label ?? p.cat)}</span></span>
       <span class="near-m">${esc(formatDistance(metres))}</span>
     </button>`;
@@ -214,8 +214,8 @@ function renderHoursInline(hours?: string): string | undefined {
     st === null
       ? ""
       : st.open
-        ? ` <span style="color:#7ee787">· open${st.until ? ` till ${st.until}` : ""}</span>`
-        : ` <span style="color:#ff7b72">· closed${st.next ? ` · opens ${st.next}` : ""}</span>`;
+        ? ` <span style="color:#15803d">· open${st.until ? ` till ${st.until}` : ""}</span>`
+        : ` <span style="color:#dc2626">· closed${st.next ? ` · opens ${st.next}` : ""}</span>`;
   return `${esc(hours)}${badge}`;
 }
 
@@ -427,7 +427,7 @@ export function showPersonPanel(person: FacultyPerson, poi?: Poi, roomTarget?: I
       [
         "On map",
         poi
-          ? `${esc(poi.name)}${person.atVia === "dept" ? ' <span style="color:#6b7482">(department building)</span>' : ""}`
+          ? `${esc(poi.name)}${person.atVia === "dept" ? ' <span style="color:#475569">(department building)</span>' : ""}`
           : undefined,
       ],
       ["Email", person.email ? `<a href="mailto:${esc(person.email)}">${esc(person.email)}</a>` : undefined],
@@ -554,7 +554,7 @@ export function showAboutPanel(campus: CampusData): void {
 
 let activePing: maplibregl.Marker | null = null;
 
-export function showPingMarker(map: MapLibreMap, lat: number, lon: number, color = "#3d7aed"): void {
+export function showPingMarker(map: MapLibreMap, lat: number, lon: number, color = "#4ca1fe"): void {
   clearPingMarker();
   const el = document.createElement("div");
   el.className = "ping-marker";

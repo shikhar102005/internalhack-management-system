@@ -265,7 +265,7 @@
 
 .dash-content:focus { outline: none; }
 .dash-map-main { flex: 1; min-height: 0; overflow: clip; }
-.dash-map-main > div > div:first-child { background: #111; border-color: #4b4b4b; }
+.dash-map-main > div > div:first-child { background: #08080a; border-color: #272730; }
 .dash-map-main > div > div:first-child > div:last-child a { background: var(--dash-blue); color: var(--dash-ink); border-radius: 0; }
 
 .dash-page {

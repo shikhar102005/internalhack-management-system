@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Bell, Flag, ShieldCheck } from 'lucide-react';
+import { isPortalLog } from '../../../shared/notification-events.ts';
 import { DashboardPage, DashboardPages, DashboardTabs } from '../components/DashboardPage.tsx';
 import { VtopConnectPanel } from '../components/VtopConnectPanel.tsx';
 import { usePageLog } from '../components/PageLog.tsx';
@@ -14,13 +15,6 @@ import {
 } from '../lib/api.ts';
 
 const tabs = [{ id: 'alerts', label: 'Alerts' }, { id: 'account', label: 'Account' }] as const;
-const logEventTypes = new Set(['VTOP_SYNCED', 'VTOP_SYNC_COMPLETE', 'NS_AUTOFILL_SUCCESS', 'NS_AUTOFILL_UNCONFIRMED', 'NS_AUTOFILL_FAILED']);
-
-function isPortalLog(alert: NotificationRecord) {
-  return logEventTypes.has(alert.eventType) ||
-    (alert.eventType === 'EVENT_REGISTERED' && alert.title.startsWith('Registered on VTOP:'));
-}
-
 function lostFoundAlertLink(alert: NotificationRecord) {
   if (alert.eventType !== 'LOST_FOUND_MATCH' && alert.eventType !== 'LOST_FOUND_CONTACT') return null;
   const params = new URLSearchParams();

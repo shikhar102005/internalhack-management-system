@@ -82,10 +82,21 @@
   border: var(--outline); background: white; color: black; text-decoration: none;
 }
 .recent-update-item:hover { background: #edf6ff; }
+.recent-update-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.recent-update-clear {
+  align-self: stretch; background: #fff; color: #111;
+  border: var(--outline); border-left: 0; padding: .35rem;
+}
+.recent-update-clear:hover { background: #fff3bd; }
+.recent-update-clear svg { width: 1rem; height: 1rem; }
 .recent-update-item > svg:first-child { width: 1.85cqw; height: 1.85cqw; flex: none; }
 .recent-update-copy { min-width: 0; flex: 1; display: grid; gap: .2cqw; }
 .recent-update-copy strong { font: 400 2cqw/1.15 'Delicious Handrawn', cursive; }
 .recent-update-copy small { font: 400 1.45cqw/1.2 'Delicious Handrawn', cursive; color: #244d76; }
+.recent-update-priority {
+  flex: none; padding: .2em .45em; border: 1px solid currentColor;
+  background: #fff3bd; font: 600 clamp(.65rem, 1.1cqw, .9rem)/1.25 Overpass, sans-serif;
+}
 .recent-update-arrow { width: 1.5cqw; height: 1.5cqw; flex: none; }
 .late-details input {
   width: 100%; min-width: 0; height: 3.82cqw; border: var(--outline); border-radius: 0;

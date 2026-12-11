@@ -40,72 +40,53 @@ interface ThemePalette {
 }
 
 const NIGHT_THEME: ThemePalette = {
-  bg: "#14110e",
-  campus: "#1c1914",
-  green: "#1a2620",
-  wood: "#1a2620",
-  scrub: "#1a2620",
-  water: "#1a3a4a",
-  building: "#2a241e",
-  buildingEdge: "#3d342b",
-  named: "#322b24",
-  road: "#5a4d40",
-  roadCase: "#14110e",
-  path: "#4a4036",
-  steps: "#6a5a48",
-  wall: "#3a322a",
-  boundary: "#5a4d40",
-  rim: "#3d7aed",
-  label: "#f3ece3",
-  labelHalo: "#14110e",
-  dotStroke: "#14110e",
-  routeHalo: "#14110e",
-  route: "#e25d33",
-  focus: "#3d7aed",
-  glow: "#e8b86d",
-  glowCore: "#fff1d0",
-  glowK: 1,
-  mask: "#000000",
-  shadow: "#000000",
-  shadowOpacity: 0.32,
-  railBed: "#3a332c",
-  railTie: "#6e5c49",
-  railSteel: "#b4bbc4",
+  bg: "#050811",
+  campus: "#09101f",
+  green: "#0c1829",
+  wood: "#0d1a2e",
+  scrub: "#0c1728",
+  water: "#0d2847",
+  building: "#243b6b",
+  buildingEdge: "#5e8be0",
+  named: "#2e4b86",
+  road: "#9ec5fe",
+  roadCase: "#070c18",
+  path: "#7fb0f8",
+  steps: "#b4d2ff",
+  wall: "#334d80",
+  boundary: "#264073",
+  rim: "#3b82f6",
+  label: "#f1f5ff",
+  labelHalo: "#050914",
+  dotStroke: "#050914",
+  routeHalo: "#0284c7",
+  route: "#38bdf8",
+  focus: "#4ca1fe",
+  glow: "#7dd3fc",
+  glowCore: "#e0f2fe",
+  glowK: 0.45,
+  mask: "#03050b",
+  shadow: "#02040a",
+  shadowOpacity: 0.42,
+  railBed: "#162238",
+  railTie: "#2c4166",
+  railSteel: "#7ea8e8",
   trueWidth: false,
 };
 
 const MODEL_THEME: ThemePalette = {
-  bg: "#d9dad5",
-  campus: "#d2d6cb",
-  green: "#b2c49a",
-  wood: "#a3b98a",
-  scrub: "#bcc8a2",
-  water: "#6f9ba4",
-  building: "#e8e5de",
-  buildingEdge: "#c9c4ba",
-  named: "#e8e5de",
-  road: "#8f9396",
-  roadCase: "#e2e0da",
-  path: "#c98d7c",
-  steps: "#b57a69",
-  wall: "#bdb7ac",
-  boundary: "#a9a59c",
-  rim: "#ffffff",
-  label: "#2b2924",
-  labelHalo: "#f7f6f1",
-  dotStroke: "#ffffff",
-  routeHalo: "#ffffff",
-  route: "#e25d33",
-  focus: "#3d7aed",
-  glow: "#e8b86d",
-  glowCore: "#fff1d0",
-  glowK: 0.25,
-  mask: "#eceae4",
-  shadow: "#3b4134",
-  shadowOpacity: 0.2,
-  railBed: "#a49d92",
-  railTie: "#7d6b58",
-  railSteel: "#6c7178",
+  ...NIGHT_THEME,
+  road: "#b8d4fe",
+  roadCase: "#081020",
+  path: "#8bb8f8",
+  steps: "#bfd9ff",
+  building: "#274175",
+  buildingEdge: "#6898eb",
+  named: "#335494",
+  rim: "#4ca1fe",
+  mask: "#040710",
+  shadow: "#02040a",
+  shadowOpacity: 0.46,
   trueWidth: true,
 };
 
@@ -117,19 +98,19 @@ function getTheme(mode: BasemapMode): ThemePalette {
 
 function getLight(mode: BasemapMode): LightSpecification {
   if (mode === "model") {
-    return { anchor: "map", position: [1.5, 215, 38], color: "#ffffff", intensity: 0.38 };
+    return { anchor: "map", position: [1.5, 225, 42], color: "#dceaff", intensity: 0.42 };
   }
-  return { anchor: "map", position: [1.4, 300, 50], color: "#ffffff", intensity: 0.32 };
+  return { anchor: "map", position: [1.4, 300, 50], color: "#cfe2ff", intensity: 0.35 };
 }
 
 const MODEL_SKY: SkySpecification = {
-  "sky-color": "#b9cde0",
-  "sky-horizon-blend": 0.6,
-  "horizon-color": "#e9edee",
-  "horizon-fog-blend": 0.7,
-  "fog-color": "#e4e6e3",
-  "fog-ground-blend": 0.55,
-  "atmosphere-blend": 0,
+  "sky-color": "#060b18",
+  "sky-horizon-blend": 0.55,
+  "horizon-color": "#0d1933",
+  "horizon-fog-blend": 0.65,
+  "fog-color": "#050914",
+  "fog-ground-blend": 0.5,
+  "atmosphere-blend": 0.25,
 };
 
 function trueWidthExpr(metres: number, minPx = 0.6): unknown {
@@ -146,7 +127,7 @@ function categoryMatchColor(campus: CampusData): unknown {
 }
 
 export function outsideMaskOpacity(is3d: boolean, mode: BasemapMode = "map"): number {
-  return mode === "model" ? (is3d ? 0.55 : 0.75) : is3d ? 0.5 : 1;
+  return mode === "model" ? (is3d ? 0.65 : 0.88) : is3d ? 0.62 : 0.94;
 }
 
 function extrusionLayers(
@@ -574,14 +555,14 @@ export function buildMapStyle(
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": l.routeHalo, "line-width": 9, "line-opacity": 0.9 },
+        paint: { "line-color": l.routeHalo, "line-width": 11, "line-opacity": 0.45, "line-blur": 2.5 },
       },
       {
         id: "route-line",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": l.route, "line-width": 4 },
+        paint: { "line-color": l.route, "line-width": 4.5 },
       },
       {
         id: "lamp-glow-far",

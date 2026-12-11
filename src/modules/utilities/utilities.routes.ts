@@ -51,17 +51,18 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         mine: z.enum(['true', 'false']).optional(),
         match: z.uuid().optional(),
         report: z.uuid().optional(),
+        post: z.uuid().optional(),
       }),
     },
     handler: async (request, reply) => {
-      const { kind, status, category, q, mine, match, report } = request.query;
+      const { kind, status, category, q, mine, match, report, post } = request.query;
       const userId = request.currentUser?.id;
       const onlyMine = mine === 'true' || Boolean(match || report);
       if (onlyMine && !userId) throw Errors.unauthorized();
       reply.header('Cache-Control', 'private, no-store');
       const items = await getPrisma().lostFoundItem.findMany({
         where: {
-          id: report,
+          id: report ?? post,
           reporterId: onlyMine ? userId : undefined,
           kind,
           status,

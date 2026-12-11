@@ -119,19 +119,18 @@ function stepIcon(step: IndoorStep, connectorKind?: "lift" | "stairs"): string {
 }
 
 function buildIndoorStyle(base: string): StyleSpecification {
-  const cs = getComputedStyle(document.documentElement);
-  const cssVar = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
-  const accent = cssVar("--accent", "#3d7aed");
-  const gold = cssVar("--gold", "#d9772c");
-  const bg = cssVar("--bg", "#1a1714");
-  const fg = cssVar("--fg", "#f3ece3");
+  const accent = "#4ca1fe";
+  const yellow = "#ffdb40";
+  const bg = "#050914";
+  const fg = "#f1f5ff";
 
   return {
     version: 8,
     glyphs: `${base}font/{fontstack}/{range}.pbf`,
-    light: { anchor: "viewport", color: "#fff4e6", intensity: 0.4, position: [1.15, 210, 30] },
+    light: { anchor: "viewport", color: "#dbeafe", intensity: 0.4, position: [1.15, 210, 30] },
     sources: {
       rooms: { type: "geojson", data: EMPTY_FC },
+      "room-markers": { type: "geojson", data: EMPTY_FC },
       walls: { type: "geojson", data: EMPTY_FC },
       route: { type: "geojson", data: EMPTY_FC },
       alt: { type: "geojson", data: EMPTY_FC },
@@ -152,16 +151,26 @@ function buildIndoorStyle(base: string): StyleSpecification {
             "match",
             ["get", "kind"],
             "wc",
-            "#22303a",
+            "#0b1a30",
             "lab",
-            "#1f3029",
+            "#09192e",
             "class",
-            "#2c251d",
+            "#081529",
             "service",
-            "#262321",
-            cssVar("--bg-1", "#241f1a"),
+            "#0a1526",
+            "#071122",
           ],
-          "fill-outline-color": cssVar("--line", "#3d342b"),
+          "fill-outline-color": "#3b82f6",
+        },
+      },
+      {
+        id: "room-outline",
+        type: "line",
+        source: "rooms",
+        paint: {
+          "line-color": "#4ca1fe",
+          "line-width": 1.1,
+          "line-opacity": 0.72,
         },
       },
       {
@@ -169,14 +178,14 @@ function buildIndoorStyle(base: string): StyleSpecification {
         type: "fill",
         source: "blocks",
         filter: ["==", ["get", "k"], "area"],
-        paint: { "fill-color": ["get", "color"], "fill-opacity": 0.13 },
+        paint: { "fill-color": ["get", "color"], "fill-opacity": 0.14 },
       },
       {
         id: "target-fill",
         type: "fill",
         source: "target",
         filter: ["==", ["get", "k"], "area"],
-        paint: { "fill-color": gold, "fill-opacity": ["case", ["get", "here"], 0.55, 0.16] },
+        paint: { "fill-color": yellow, "fill-opacity": ["case", ["get", "here"], 0.45, 0.16] },
       },
       {
         id: "target-line",
@@ -184,7 +193,7 @@ function buildIndoorStyle(base: string): StyleSpecification {
         source: "target",
         filter: ["all", ["==", ["get", "k"], "area"], ["get", "here"]],
         layout: { "line-join": "round" },
-        paint: { "line-color": gold, "line-width": 2.5 },
+        paint: { "line-color": yellow, "line-width": 2.5 },
       },
       {
         id: "target-ghost-line",
@@ -192,21 +201,21 @@ function buildIndoorStyle(base: string): StyleSpecification {
         source: "target",
         filter: ["all", ["==", ["get", "k"], "area"], ["!", ["get", "here"]]],
         layout: { "line-join": "round" },
-        paint: { "line-color": gold, "line-width": 2, "line-dasharray": [2, 1.5] },
+        paint: { "line-color": yellow, "line-width": 2, "line-dasharray": [2, 1.5] },
       },
       {
         id: "alt-line",
         type: "line",
         source: "alt",
         layout: { "line-join": "round", "line-cap": "round" },
-        paint: { "line-color": accent, "line-width": 4, "line-opacity": 0.5, "line-dasharray": [0.1, 2] },
+        paint: { "line-color": "#7dd3fc", "line-width": 3.5, "line-opacity": 0.45, "line-dasharray": [0.1, 2] },
       },
       {
         id: "route-case",
         type: "line",
         source: "route",
         layout: { "line-join": "round", "line-cap": "round" },
-        paint: { "line-color": bg, "line-width": 10, "line-opacity": 0.9 },
+        paint: { "line-color": "#06142e", "line-width": 10, "line-opacity": 0.88 },
       },
       {
         id: "route-done",
@@ -214,7 +223,7 @@ function buildIndoorStyle(base: string): StyleSpecification {
         source: "route",
         filter: ["==", ["get", "done"], true],
         layout: { "line-join": "round", "line-cap": "round" },
-        paint: { "line-color": accent, "line-width": 4.5, "line-opacity": 0.32 },
+        paint: { "line-color": "#7dd3fc", "line-width": 4.5, "line-opacity": 0.32 },
       },
       {
         id: "route-line",
@@ -222,17 +231,17 @@ function buildIndoorStyle(base: string): StyleSpecification {
         source: "route",
         filter: ["!=", ["get", "done"], true],
         layout: { "line-join": "round", "line-cap": "round" },
-        paint: { "line-color": accent, "line-width": 5.5 },
+        paint: { "line-color": "#7dd3fc", "line-width": 5.5 },
       },
       {
         id: "walls",
         type: "fill-extrusion",
         source: "walls",
         paint: {
-          "fill-extrusion-color": cssVar("--fg-3", "#8d7f70"),
+          "fill-extrusion-color": "#3b6eb8",
           "fill-extrusion-height": ["*", INDOOR_WALL_SCALE, ["get", "h"]],
           "fill-extrusion-base": 0,
-          "fill-extrusion-opacity": 0.88,
+          "fill-extrusion-opacity": 0.78,
         },
       },
       {
@@ -241,9 +250,22 @@ function buildIndoorStyle(base: string): StyleSpecification {
         source: "marks",
         paint: {
           "circle-radius": ["match", ["get", "kind"], "transit", 7, 8],
-          "circle-color": ["match", ["get", "kind"], "start", "#3fb950", "end", cssVar("--danger", "#e36a5d"), fg],
+          "circle-color": ["match", ["get", "kind"], "start", "#38bdf8", "end", "#fb7185", fg],
           "circle-stroke-color": ["match", ["get", "kind"], "transit", accent, bg],
           "circle-stroke-width": 3,
+          "circle-pitch-alignment": "map",
+        },
+      },
+      {
+        id: "room-markers",
+        type: "circle",
+        source: "room-markers",
+        paint: {
+          "circle-radius": 3.4,
+          "circle-color": yellow,
+          "circle-stroke-color": "#050914",
+          "circle-stroke-width": 1.2,
+          "circle-opacity": 0.9,
           "circle-pitch-alignment": "map",
         },
       },
@@ -253,7 +275,7 @@ function buildIndoorStyle(base: string): StyleSpecification {
         source: "fixtures",
         paint: {
           "circle-radius": 5,
-          "circle-color": ["match", ["get", "kind"], "entry", "#3fb950", "lift", accent, gold],
+          "circle-color": ["match", ["get", "kind"], "entry", "#38bdf8", "lift", "#60a5fa", yellow],
           "circle-stroke-color": bg,
           "circle-stroke-width": 2,
           "circle-pitch-alignment": "map",
@@ -263,7 +285,6 @@ function buildIndoorStyle(base: string): StyleSpecification {
         id: "fixture-label",
         type: "symbol",
         source: "fixtures",
-        minzoom: 15.5,
         layout: {
           "text-field": ["get", "label"],
           "text-font": [FONT_STACK],
@@ -273,9 +294,9 @@ function buildIndoorStyle(base: string): StyleSpecification {
           "text-optional": true,
         },
         paint: {
-          "text-color": cssVar("--fg-2", "#c4b6a6"),
+          "text-color": "#bfdbfe",
           "text-halo-color": bg,
-          "text-halo-width": 1.2,
+          "text-halo-width": 1.4,
         },
       },
       {
@@ -285,11 +306,11 @@ function buildIndoorStyle(base: string): StyleSpecification {
         layout: {
           "text-field": ["get", "id"],
           "text-font": [FONT_STACK],
-          "text-size": ["interpolate", ["linear"], ["zoom"], 15, 9, 18, 13],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 6, 9, 15, 10, 18, 13],
           "text-allow-overlap": false,
           "text-pitch-alignment": "viewport",
         },
-        paint: { "text-color": fg, "text-halo-color": bg, "text-halo-width": 1.4 },
+        paint: { "text-color": fg, "text-halo-color": bg, "text-halo-width": 1.5 },
       },
       {
         id: "block-label",
@@ -307,7 +328,7 @@ function buildIndoorStyle(base: string): StyleSpecification {
           "text-pitch-alignment": "viewport",
         },
         paint: {
-          "text-color": ["case", ["get", "dest"], ["get", "color"], cssVar("--fg-3", "#8d7f70")],
+          "text-color": ["case", ["get", "dest"], ["get", "color"], "#93c5fd"],
           "text-halo-color": bg,
           "text-halo-width": 1.6,
         },
@@ -326,13 +347,13 @@ function buildIndoorStyle(base: string): StyleSpecification {
           "text-ignore-placement": false,
           "text-pitch-alignment": "viewport",
         },
-        paint: { "text-color": gold, "text-halo-color": bg, "text-halo-width": 2 },
+        paint: { "text-color": yellow, "text-halo-color": bg, "text-halo-width": 2 },
       },
       {
         id: "you-halo",
         type: "circle",
         source: "you",
-        paint: { "circle-radius": 22, "circle-color": accent, "circle-opacity": 0.18, "circle-pitch-alignment": "map" },
+        paint: { "circle-radius": 22, "circle-color": accent, "circle-opacity": 0.22, "circle-pitch-alignment": "map" },
       },
       {
         id: "you",
@@ -389,7 +410,7 @@ export class IndoorViewer {
   private map: MapLibreMap | null = null;
   private styleReady = false;
   private nav: IndoorNav | null = null;
-  private level = 0;
+  private level: number | null = null;
   private from?: IndoorPlace;
   private to?: IndoorPlace;
   private picking: "from" | "to" = "to";
@@ -476,7 +497,7 @@ export class IndoorViewer {
     this.via = undefined;
     this.route = null;
     this.mode = "browse";
-    this.level = this.to?.level ?? this.from?.level ?? building.floors[0].level;
+    this.level = this.to ? this.to.level : this.is3d ? null : building.floors[0].level;
     this.renderShell();
 
     try {
@@ -495,9 +516,14 @@ export class IndoorViewer {
     if (opts.start && this.route) this.startNav();
   }
 
-  private fitBuilding(): void {
+  private fitBuilding(animate = false): void {
     if (!this.map || !this.nav) return;
-    this.map.fitBounds(buildingBounds(this.nav.building), { padding: this.padding(), duration: 0 });
+    this.map.fitBounds(buildingBounds(this.nav.building), {
+      padding: this.padding(),
+      pitch: this.is3d ? OVERVIEW_PITCH : 0,
+      bearing: this.is3d ? OVERVIEW_BEARING : 0,
+      duration: animate ? 520 : 0,
+    });
   }
 
   private observeChrome(): void {
@@ -507,7 +533,7 @@ export class IndoorViewer {
     if (!head || !panel) return;
     const sync = () => {
       const top = head.hidden ? 0 : head.getBoundingClientRect().bottom;
-      const bottom = window.innerHeight - panel.getBoundingClientRect().top;
+      const bottom = panel.hidden ? 0 : window.innerHeight - panel.getBoundingClientRect().top;
       this.root.style.setProperty("--in-top", `${Math.round(top)}px`);
       this.root.style.setProperty("--in-bottom", `${Math.round(bottom)}px`);
       this.root.classList.toggle("in-cramped", window.innerHeight - top - bottom < CRAMPED_MIN_H);
@@ -575,7 +601,7 @@ export class IndoorViewer {
       map.once("load", () => {
         this.styleReady = true;
         map.off("error", onErr);
-        const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#3d7aed";
+        const accent = "#4ca1fe";
         map.addImage(ARROW_ICON, createYouArrowImage(accent), { pixelRatio: 2 });
         this.apply3d();
         resolve();
@@ -598,18 +624,31 @@ export class IndoorViewer {
     if (!head || !panel || head.hidden || head.offsetHeight === 0) return base;
     const h = window.innerHeight;
     const top = head.getBoundingClientRect().bottom + PAD_EXTRA;
-    const bottom = h - panel.getBoundingClientRect().top + PAD_EXTRA;
+    const bottom = panel.hidden ? 28 : h - panel.getBoundingClientRect().top + PAD_EXTRA;
     return h - top - bottom < h / 3 ? base : { ...base, top: Math.round(top), bottom: Math.round(bottom) };
   }
 
-  private floor(lvl = this.level) {
+  private floor(lvl: number | null = this.level) {
+    if (lvl === null) return undefined;
     return this.nav?.building.floors.find((f) => f.level === lvl);
   }
 
   private paintFloor(): void {
     const map = this.map;
-    const fl = this.floor();
-    if (!map || !fl || !this.styleReady) return;
+    if (!map || !this.styleReady) return;
+    if (this.level === null) {
+      (map.getSource("rooms") as GeoJSONSource).setData(EMPTY_FC);
+      (map.getSource("room-markers") as GeoJSONSource).setData(EMPTY_FC);
+      (map.getSource("walls") as GeoJSONSource).setData(EMPTY_FC);
+      (map.getSource("fixtures") as GeoJSONSource).setData(EMPTY_FC);
+      this.paintTarget();
+      this.scene3d?.setActive(null);
+      this.paintRoute();
+      return;
+    }
+
+    const fl = this.floor(this.level);
+    if (!fl) return;
 
     (map.getSource("rooms") as GeoJSONSource).setData(
       fc(
@@ -620,6 +659,12 @@ export class IndoorViewer {
         })),
       ),
     );
+    const markerFeats: GeoJSON.Feature[] = [];
+    for (const r of fl.rooms) {
+      const c = polyCentroid(r.poly);
+      if (c) markerFeats.push(ptFeat(c, { id: r.id }));
+    }
+    (map.getSource("room-markers") as GeoJSONSource).setData(fc(markerFeats));
     (map.getSource("walls") as GeoJSONSource).setData(
       fc(
         fl.walls.map((w) => ({
@@ -655,10 +700,21 @@ export class IndoorViewer {
   private paintTarget(): void {
     const map = this.map;
     const nav = this.nav;
-    const fl = this.floor();
-    if (!map || !nav || !fl || !this.styleReady) return;
+    if (!map || !nav || !this.styleReady) return;
 
     const target = this.targetRoom();
+    const fl = this.floor();
+    if (!fl) {
+      (map.getSource("target") as GeoJSONSource).setData(EMPTY_FC);
+      (map.getSource("blocks") as GeoJSONSource).setData(EMPTY_FC);
+      const key = target ? `${target.id}@${target.level}` : "";
+      if (this.scene3d && key !== this.sceneTargetKey) {
+        this.sceneTargetKey = key;
+        this.scene3d.setTarget(target ? { poly: target.poly, level: target.level } : null);
+      }
+      return;
+    }
+
     const feats: GeoJSON.Feature[] = [];
     if (target) {
       const here = target.level === this.level;
@@ -668,7 +724,7 @@ export class IndoorViewer {
         geometry: { type: "MultiPolygon", coordinates: target.poly },
       });
       const c = polyCentroid(target.poly);
-      const label = here ? target.id : `${target.id}\n${floorDiffText(this.level, target.level)}`;
+      const label = here ? target.id : `${target.id}\n${floorDiffText(this.level!, target.level)}`;
       if (c) feats.push(ptFeat(c, { k: "label", label }));
     }
     (map.getSource("target") as GeoJSONSource).setData(fc(feats));
@@ -721,7 +777,7 @@ export class IndoorViewer {
     this.paintProgress(false);
 
     const marks: GeoJSON.Feature[] = [];
-    if (r && !this.scene3d) {
+    if (r && !this.scene3d && this.level !== null) {
       const first = r.legs[0];
       const last = r.legs[r.legs.length - 1];
       if (first.level === this.level) marks.push(ptFeat(first.coords[0], { kind: "start" }));
@@ -730,7 +786,7 @@ export class IndoorViewer {
         if (first.level === this.level) marks.push(ptFeat(first.coords[first.coords.length - 1], { kind: "transit" }));
         if (last.level === this.level) marks.push(ptFeat(last.coords[0], { kind: "transit" }));
       }
-    } else if (!r && this.from?.level === this.level) {
+    } else if (!r && this.level !== null && this.from?.level === this.level) {
       const g = this.nav?.graphs.get(this.level);
       const d = g?.doorsOf.get(this.from.id)?.[0];
       if (g && d !== undefined) marks.push(ptFeat(g.pts[d], { kind: "start" }));
@@ -809,7 +865,24 @@ export class IndoorViewer {
     this.pos = null;
   }
 
-  private setLevel(lvl: number): void {
+  private setLevel(lvl: number | null, fitAll = false): void {
+    if (lvl === null) {
+      if (!this.is3d) {
+        this.is3d = true;
+        setIndoor3dPref(true);
+        this.apply3d();
+      }
+      this.level = null;
+      this.paintFloor();
+      this.paintHeader();
+      this.paintRail();
+      if (fitAll) this.fitBuilding(true);
+      for (const btn of this.root.querySelectorAll<HTMLElement>(".in-journey [data-level]")) {
+        btn.classList.remove("on");
+        btn.setAttribute("aria-pressed", "false");
+      }
+      return;
+    }
     if (!this.floor(lvl)) return;
     this.level = lvl;
     this.paintFloor();
@@ -823,7 +896,7 @@ export class IndoorViewer {
   }
 
   private onMapTap(pt: [number, number]): void {
-    if (!this.nav || this.mode === "nav") return;
+    if (!this.nav || this.mode === "nav" || this.level === null) return;
     const hit = this.nav.roomAt(this.level, pt);
     if (hit) this.choose(hit);
   }
@@ -923,17 +996,18 @@ export class IndoorViewer {
       map.setLayoutProperty(id, "visibility", this.is3d ? "none" : "visible");
     }
     if (this.is3d && !this.scene3d) {
-      const cs = getComputedStyle(document.documentElement);
-      const cssVar = (n: string, f: string) => cs.getPropertyValue(n).trim() || f;
       const c = buildingBounds(nav.building).getCenter();
       this.scene3d = new Indoor3dScene(nav.building, [c.lng, c.lat], {
-        wallSide: "#a3927e",
-        wallTop: "#efe4d4",
-        ghost: "#c4b6a6",
-        route: cssVar("--accent", "#3d7aed"),
-        start: "#3fb950",
-        end: cssVar("--danger", "#e36a5d"),
-        target: cssVar("--gold", "#d9772c"),
+        wallSide: "#2b56a3",
+        wallTop: "#8bc0ff",
+        wallEdge: "#b8dcff",
+        slabSingle: "#081226",
+        slabStacked: "#132952",
+        roomBorder: "#4ca1fe",
+        route: "#7dd3fc",
+        start: "#38bdf8",
+        end: "#fb7185",
+        target: "#f8d04a",
       });
       this.sceneTargetKey = "";
       map.addLayer(this.scene3d.layer, "marks");
@@ -949,11 +1023,15 @@ export class IndoorViewer {
       map.touchZoomRotate.enableRotation();
       map.touchPitch.enable();
     } else {
+      if (this.level === null) {
+        this.level = this.to?.level ?? nav.building.floors[0].level;
+      }
       map.dragRotate.disable();
       map.touchZoomRotate.disableRotation();
       map.touchPitch.disable();
     }
-    this.paintRoute();
+    this.paintFloor();
+    this.paintHeader();
     this.paintRail();
   }
 
@@ -1071,12 +1149,14 @@ export class IndoorViewer {
       ? r.connector
         ? `${floorHeading(nav.labelOf(r.from.level))} → ${floorHeading(nav.labelOf(r.to.level))} · via ${r.connector.label}`
         : `Same floor · ${floorHeading(nav.labelOf(r.from.level))}`
-      : `${b.floors.length} floors · tap a room`;
+      : this.level === null
+        ? `${b.floors.length} floors · choose a floor to explore, or search for a room`
+        : `${b.floors.length} floors · tap a room or search`;
 
     head.innerHTML = `
       <div class="in-title">
         <button type="button" class="in-icon" data-act="close" aria-label="Back to campus map">←</button>
-        <div><div class="in-kicker">${esc(b.short)} · indoor · ${esc(floorHeading(nav.labelOf(this.level)))}</div><h2>${esc(b.name)}</h2></div>
+        <div><div class="in-kicker">${esc(b.short)} · indoor · ${this.level === null ? "All floors" : esc(floorHeading(nav.labelOf(this.level)))}</div><h2>${esc(b.name)}</h2></div>
         <button type="button" class="in-icon" data-act="prefs" aria-label="Lift preference" aria-expanded="false">⇅</button>
       </div>
       <div id="in-prefs" hidden>
@@ -1123,6 +1203,9 @@ export class IndoorViewer {
         title="${this.is3d ? "Switch to flat plan" : "Switch to 3D"}">${this.is3d ? "3D" : "2D"}</button>
       ${this.is3d ? '<button type="button" id="in-compass" data-act="north" aria-label="Face north" title="Face north"><span>N</span></button>' : ""}
       <div class="in-floors">` +
+      (this.is3d
+        ? `<button type="button" data-act="all-floors" class="in-all${this.level === null ? " on" : ""}" aria-pressed="${this.level === null}" aria-label="All floors stacked">ALL</button>`
+        : "") +
       [...nav.building.floors]
         .reverse()
         .map(
@@ -1144,6 +1227,12 @@ export class IndoorViewer {
     const panel = this.root.querySelector<HTMLElement>("#in-panel");
     if (!panel) return;
     const r = this.route;
+    if (!r && !this.to) {
+      panel.hidden = true;
+      panel.innerHTML = "";
+      return;
+    }
+    panel.hidden = false;
     if (!r) {
       const same =
         this.to && this.from && this.to.id === this.from.id && this.to.level === this.from.level;
@@ -1220,6 +1309,7 @@ export class IndoorViewer {
     const step = this.steps[this.stepAt];
     const nav = this.nav;
     if (!panel || !step || !nav || !this.route) return;
+    panel.hidden = false;
     const rem = this.steps.length - 1 - this.stepAt;
     const pct = Math.round(((this.stepAt + 1) / this.steps.length) * 100);
 
@@ -1271,6 +1361,9 @@ export class IndoorViewer {
     }
 
     switch (el.dataset.act) {
+      case "all-floors":
+        this.setLevel(null, true);
+        break;
       case "floor":
         this.setLevel(Number(el.dataset.level));
         break;

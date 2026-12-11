@@ -227,10 +227,10 @@ function renderQuery(raw: string): void {
 
 function renderRow(hit: SearchHit, idx: number): string {
   const color = hit.cat
-    ? (ctrl.campus.categories[hit.cat]?.color ?? "#6b7482")
+    ? (ctrl.campus.categories[hit.cat]?.color ?? "#64748b")
     : hit.kind === "person"
-      ? "#8ab4f8"
-      : "#6b7482";
+      ? "#2563eb"
+      : "#64748b";
   let meta = "";
   const status = evaluateHours(hit.hours);
   if (status?.open) {
@@ -328,7 +328,7 @@ function renderEmptyDiagnostic(q: string): string {
 
   return `<div class="empty">
     <b>No match for “${esc(q)}”</b>
-    ${reason ? `<div style="color:#9aa4b2;font-size:12px;line-height:1.55;max-width:38ch;margin:0 auto 12px">${esc(reason)}</div>` : ""}
+    ${reason ? `<div style="color:#475569;font-size:12px;line-height:1.55;max-width:38ch;margin:0 auto 12px">${esc(reason)}</div>` : ""}
     ${ctrl.index
       .examples()
       .map((ex) => `<code data-try="${esc(ex)}">${esc(ex)}</code>`)

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createRequireAuth } from '../../plugins/auth.js';
+import { lostFoundPostedEvent } from '../../../shared/notification-events.js';
 import {
   getRankedNotifications,
   getUserNotificationPreferences,
@@ -42,15 +43,18 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
           .enum(['true', 'false'])
           .optional()
           .transform((v) => v === 'true'),
-        limit: z.coerce.number().int().min(1).max(100).default(50),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+        view: z.literal('landing').optional(),
       }),
     },
-    handler: async (request) => {
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
       const notifications = await getRankedNotifications(request.currentUser!.id, {
         surface: request.query.surface,
         module: request.query.module,
         unreadOnly: request.query.unreadOnly,
         limit: request.query.limit,
+        view: request.query.view,
       });
       return { notifications };
     },

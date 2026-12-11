@@ -4,6 +4,8 @@ import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { computeLostFoundMatchScore } from './matcher.js';
 import { publishUtilityAlerts, saveContactAlert, saveUtilityAlert } from './utility-alerts.js';
+import { notificationBus } from '../notifications/notification.service.js';
+import { lostFoundPostedEvent } from '../../../shared/notification-events.js';
 
 const MATCH_SCORE_THRESHOLD = 0.45;
 const transactionOptions = { isolationLevel: 'ReadCommitted', timeout: 15_000 } as const;
@@ -83,6 +85,7 @@ export async function createLostFoundReport(params: {
   }, transactionOptions);
 
   publishUtilityAlerts(alerts);
+  notificationBus.emit(lostFoundPostedEvent);
   return { item, matches };
 }
 

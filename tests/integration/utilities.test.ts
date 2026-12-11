@@ -117,6 +117,15 @@ describe('Student Utilities API', () => {
     }));
   });
 
+  it('opens a public Lost & Found post from a landing notification', async () => {
+    prisma.lostFoundItem.findMany.mockResolvedValue([]);
+    const result = await app.inject({ url: `${api}/lost-found?post=${id}`, headers });
+    expect(result.statusCode).toBe(200);
+    expect(prisma.lostFoundItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id, reporterId: undefined }),
+    }));
+  });
+
   it('only lets the reporter remove a resolved report and removes its upload', async () => {
     const url = `${api}/lost-found/${id}`;
     const photoReport = { id, reporterId: 'student', status: 'RESOLVED', imageUrl: photoPath };

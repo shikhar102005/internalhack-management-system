@@ -6,6 +6,8 @@ import type {
   Prisma,
 } from '../../generated/prisma/client.js';
 import { getPrisma } from '../../lib/prisma.js';
+import { landingLogEventTypes, portalRegistrationLogPrefix } from '../../../shared/notification-events.js';
+import { sortLandingNotifications } from './landing-notifications.js';
 import {
   classifyNotification,
   DEFAULT_MODULE_PRIORITY,
@@ -159,8 +161,9 @@ export async function getRankedNotifications(
     module?: PlatformModule;
     unreadOnly?: boolean;
     limit?: number;
+    view?: 'landing';
   } = {}
-): Promise<Notification[]> {
+) {
   const prisma = getPrisma();
   return prisma.notification.findMany({
     where: {
@@ -168,6 +171,10 @@ export async function getRankedNotifications(
       ...(filters.surface && filters.surface !== 'ALL' ? { surface: filters.surface } : {}),
       ...(filters.module ? { module: filters.module } : {}),
       ...(filters.unreadOnly ? { isRead: false } : {}),
+      ...(landing ? { NOT: [
+        { eventType: { in: [...landingLogEventTypes] } },
+        { eventType: 'EVENT_REGISTERED', title: { startsWith: portalRegistrationLogPrefix } },
+      ] } : {}),
     },
     orderBy: [
       { tier: 'asc' },

@@ -661,7 +661,7 @@ export async function registerDiningRoutes(app: FastifyInstance): Promise<void> 
     method: 'POST',
     url: '/api/v1/dining/mess-credits/usage/scan-bill',
     preHandler: [requireAuth],
-    config: { bodyLimit: 8 * 1024 * 1024 },
+    bodyLimit: 8 * 1024 * 1024,
     schema: {
       tags: ['Dining'],
       summary: 'Scan a paid mess bill photo with OCR to extract items eaten, credits used, and date',

@@ -77,7 +77,7 @@ export function HostelPage() {
     try {
       const res = await apiRequest<{
         deliveryStatus: string;
-        request?: { roomNumber?: string; room?: string };
+        request?: HostelRequestRecord;
       }>(
         '/api/v1/hostel/cleaning',
         { method: 'POST', body: JSON.stringify({}) }
@@ -105,7 +105,7 @@ export function HostelPage() {
         : undefined;
       const res = await apiRequest<{
         deliveryStatus: string;
-        request?: { roomNumber?: string; room?: string };
+        request?: HostelRequestRecord;
       }>(
         '/api/v1/hostel/maintenance',
         {

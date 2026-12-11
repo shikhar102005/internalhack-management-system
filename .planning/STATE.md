@@ -43,6 +43,8 @@
 - Styled the route-loading state and kept dashboard controls visible while a module loads. The grid reacts to mobile taps and returns to rest. Reduced-motion mode keeps it static.
 - Added browser handoff guidance for Google sign-in in embedded browsers. Verified the public Google account chooser and campus login policy. A real student sign-in remains an account-owner check.
 - Kept Events feeds usable when a stored row is malformed and allowed expired campus sessions to refresh. Added Laundry reconnect handling for expired saved sessions and prevented duplicate wash submissions after an ambiguous portal response.
+- Updated the WhatsApp sender to a pinned upstream revision that supports the new logged-out WhatsApp Web login page. Verified that the private phone-pairing form is reachable with both destinations still configured.
+- Laundry now fetches QR candidates using the student’s portal session and saved wash order, and returns only a decoded QR image. Mobile users get the ongoing grid wave unless reduced motion is enabled.
 
 ---
 *Last updated: 2026-12-11*

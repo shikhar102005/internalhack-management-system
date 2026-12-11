@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -88,6 +88,7 @@ export function ServicesPage() {
   const [washType, setWashType] = useState('Normal Wash');
   const [remarks, setRemarks] = useState('');
   const [extraFields, setExtraFields] = useState<Record<string, string>>({});
+  const qrRequest = useRef<AbortController | null>(null);
 
   const [activeQr, setActiveQr] = useState<{
     orderNo?: string;
@@ -95,9 +96,10 @@ export function ServicesPage() {
     status?: string;
     date?: string;
     qrImageDataUrl?: string | null;
-    qrText?: string | null;
     loading?: boolean;
   } | null>(null);
+
+  useEffect(() => () => qrRequest.current?.abort(), []);
 
   useEffect(() => {
     if (!getStoredSession()) return;
@@ -117,16 +119,9 @@ export function ServicesPage() {
   }, [session?.user.id]);
 
   async function handleViewQr(wash: ChotaDhobiWashRecord) {
-    if (wash.qrImageDataUrl) {
-      setActiveQr({
-        orderNo: wash.orderNo,
-        clothesCount: wash.clothesCount,
-        status: wash.status,
-        date: wash.date,
-        qrImageDataUrl: wash.qrImageDataUrl,
-      });
-      return;
-    }
+    qrRequest.current?.abort();
+    const controller = new AbortController();
+    qrRequest.current = controller;
     setActiveQr({
       orderNo: wash.orderNo,
       clothesCount: wash.clothesCount,
@@ -135,26 +130,27 @@ export function ServicesPage() {
       loading: true,
     });
     try {
-      const res = await apiRequest<{ orderNo: string | null; qrImageDataUrl: string | null; qrText: string | null }>(
+      const res = await apiRequest<{ orderNo: string | null; qrImageDataUrl: string | null }>(
         '/api/v1/services/chota-dhobi/qr',
         {
           method: 'POST',
+          signal: controller.signal,
           body: JSON.stringify({
-            qrUrl: wash.qrUrl ?? undefined,
             orderNo: wash.orderNo ?? undefined,
           }),
         }
       );
+      if (controller.signal.aborted) return;
       setActiveQr({
         orderNo: res.orderNo ?? wash.orderNo,
         clothesCount: wash.clothesCount,
         status: wash.status,
         date: wash.date,
         qrImageDataUrl: res.qrImageDataUrl,
-        qrText: res.qrText,
         loading: false,
       });
     } catch (err: unknown) {
+      if (controller.signal.aborted) return;
       setActiveQr(null);
       if (err instanceof ApiRequestError && err.status === 409) setReconnect(true);
       setFeedback({ text: dashboardError(err, 'Could not load QR code for this order.'), error: true });
@@ -236,17 +232,7 @@ export function ServicesPage() {
         setRemarks('');
         setDhobiSection('created');
         if (res.createdOrder) {
-          if (res.createdOrder.qrImageDataUrl) {
-            setActiveQr({
-              orderNo: res.createdOrder.orderNo,
-              clothesCount: res.createdOrder.clothesCount,
-              status: res.createdOrder.status,
-              date: res.createdOrder.date,
-              qrImageDataUrl: res.createdOrder.qrImageDataUrl,
-            });
-          } else {
-            void handleViewQr(res.createdOrder);
-          }
+          void handleViewQr(res.createdOrder);
         }
       }
     } catch (err: unknown) {
@@ -312,9 +298,7 @@ export function ServicesPage() {
             </thead>
             <tbody>
               {items.map((wash, idx) => {
-                const canViewQr = Boolean(
-                  wash.qrUrl || wash.qrImageDataUrl || /order_created|created/i.test(wash.status)
-                );
+                const canViewQr = Boolean(wash.orderNo && (wash.qrUrl || /order_created|created/i.test(wash.status)));
                 return (
                   <tr key={wash.id} className="border-b border-[#111]/20">
                     <td className="px-3 py-2.5 font-mono-tabular">{wash.slNo ?? idx + 1}</td>
@@ -383,7 +367,7 @@ export function ServicesPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setActiveQr(null)}
+                onClick={() => { qrRequest.current?.abort(); setActiveQr(null); }}
                 className="dash-button"
                 aria-label="Close QR code"
                 style={{ minHeight: '32px', padding: '4px 10px' }}
@@ -394,7 +378,7 @@ export function ServicesPage() {
             </div>
             <div className="dash-row" style={{ flexWrap: 'wrap', gap: '16px' }}>
               {activeQr.loading ? (
-                <p className="dash-meta">Loading QR code from Chota Dhobi…</p>
+                <p className="dash-meta" role="status">Loading QR code from Chota Dhobi…</p>
               ) : activeQr.qrImageDataUrl ? (
                 <img
                   src={activeQr.qrImageDataUrl}
@@ -402,17 +386,17 @@ export function ServicesPage() {
                   className="h-44 w-44 border-2 border-[#111] bg-white p-2 object-contain"
                 />
               ) : (
-                <div className="dash-card">
-                  <p className="font-mono-tabular text-sm font-bold">
-                    {activeQr.qrText || activeQr.orderNo || 'Order Created'}
-                  </p>
-                  <p className="dash-meta">Show this order number at the Chota Dhobi counter.</p>
+                <div className="dash-form" role="status">
+                  <p className="dash-meta">A scannable QR is unavailable for this order.</p>
+                  <a className="dash-button" href="https://vitvellore.reussis.com/student/login" target="_blank" rel="noreferrer">
+                    Open Chota Dhobi
+                  </a>
                 </div>
               )}
               <div className="dash-form">
                 {activeQr.clothesCount && <p><strong>Clothes:</strong> {activeQr.clothesCount}</p>}
                 {activeQr.date && <p><strong>Date:</strong> {activeQr.date}</p>}
-                <p className="dash-meta">Scan this QR at your hostel Chota Dhobi drop-off desk.</p>
+                {activeQr.qrImageDataUrl && <p className="dash-meta">Scan this QR at your hostel Chota Dhobi drop-off desk.</p>}
               </div>
             </div>
           </section>

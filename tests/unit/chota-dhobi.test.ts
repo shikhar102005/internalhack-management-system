@@ -6,6 +6,7 @@ import {
   parseChotaDhobiDashboardHtml,
   setChotaDhobiAdapterForTest,
   submitChotaDhobiWashForUser,
+  verifiedLaundryQr,
 } from '../../src/modules/services/chota-dhobi.service.js';
 import { encryptVtopSecret } from '../../src/modules/integration/vtop-crypto.js';
 import { Errors } from '../../src/lib/errors.js';
@@ -35,6 +36,24 @@ describe('Chota Dhobi Integration Service', () => {
     await expect(getChotaDhobiQrForUser({} as never, {
       qrUrl: 'https://example.com/qr',
     })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('refuses order numbers outside the connected student’s current wash orders', async () => {
+    const user = { autofillData: { chotaDhobi: {
+      applicationNumber: '25BBS0123',
+      snapshot: { createdWashes: [{ orderNo: '111111' }] },
+    } } };
+    await expect(getChotaDhobiQrForUser(user as never, { orderNo: '222222' })).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+
+  it('rejects placeholder SVGs and raster images without a scannable QR', async () => {
+    const { default: sharp } = await import('sharp');
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><path d="M10 20h60M10 40h60M10 60h60" stroke="black" stroke-width="8"/></svg>');
+    const png = await sharp(svg).flatten({ background: '#fff' }).png().toBuffer();
+    await expect(verifiedLaundryQr('data:image/svg+xml;base64,' + svg.toString('base64'))).resolves.toBeNull();
+    await expect(verifiedLaundryQr('data:image/png;base64,' + png.toString('base64'))).resolves.toBeNull();
   });
 
   it('asks the student to reconnect when a saved laundry password cannot be recovered', async () => {

@@ -45,7 +45,7 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
         frame = 0;
         return;
       }
-      if (coarse.matches && time - last < 32) {
+      if (coarse.matches && time - last < 40) {
         frame = requestAnimationFrame(draw);
         return;
       }
@@ -55,11 +55,6 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
       x += (targetX - x) * follow;
       y += (targetY - y) * follow;
       strength += (targetStrength - strength) * (1 - Math.exp(-dt / 125));
-      if (coarse.matches && targetStrength === 0 && strength < 0.015) {
-        resting.forEach((d, i) => paths[i]?.setAttribute('d', d));
-        frame = strength = 0;
-        return;
-      }
       const sx = Math.max(0.01, bounds.width / 1440);
       const sy = Math.max(0.01, bounds.height / 900);
       const t = time * 0.0014;
@@ -67,8 +62,8 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
 
       rowsAndColumns.forEach((line, index) => {
         const points = line.map(point => {
-          const waveX = coarse.matches ? 0 : Math.sin(t + point[0] * 0.0045 + point[1] * 0.003) * 14;
-          const waveY = coarse.matches ? 0 : Math.cos(t * 0.85 + point[1] * 0.005 - point[0] * 0.0025) * 12;
+          const waveX = Math.sin(t + point[0] * 0.0045 + point[1] * 0.003) * 14;
+          const waveY = Math.cos(t * 0.85 + point[1] * 0.005 - point[0] * 0.0025) * 12;
           const wx = point[0] + waveX;
           const wy = point[1] + waveY;
 
@@ -93,7 +88,7 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
     }
 
     function animate() {
-      if (frame || motion.matches || document.hidden || disposed || (coarse.matches && !targetStrength)) return;
+      if (frame || motion.matches || document.hidden || disposed) return;
       last = performance.now();
       frame = requestAnimationFrame(draw);
     }

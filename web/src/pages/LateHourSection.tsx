@@ -1,11 +1,18 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight, BedDouble, Bell, BookOpen, Bus, CalendarDays, Clock, Compass,
-  LayoutDashboard, Package, PackageSearch, Utensils, WashingMachine, type LucideIcon,
+  LayoutDashboard, Package, PackageSearch, Utensils, WashingMachine, X, type LucideIcon,
 } from 'lucide-react';
-import { apiRequest, getStoredSession, type HostelRequestRecord } from '../lib/api.ts';
+import { apiRequest, getStoredSession, resolveApiUrl, vtopFeedsEndpoint, type HostelRequestRecord, type NotificationRecord } from '../lib/api.ts';
 import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
+import { isLandingLog, lostFoundPostedEvent, type RequestPriority } from '../../../shared/notification-events.ts';
+import type { AcademicCalendarResult, AcademicCalendarSnapshot } from '../../../shared/academic-calendar.ts';
+import { usePrivateTimetable, type LocalTimetableFeed } from './academics/VtopTimetable.tsx';
+import { validVtopSlot, type VtopDaySlot } from './academics/vtop-day.ts';
+import type { Timetable } from './academics/data.ts';
+import { parseVtopFeed } from './events/vtop-feed.ts';
+import { classActivity, registeredEventActivity, retainScheduleNotices, sortLandingActivity, type CampusRegistration, type RecentUpdateItem } from './landing-activity.ts';
 import './late-hour.css';
 
 const icons: Record<string, LucideIcon> = {
@@ -14,28 +21,110 @@ const icons: Record<string, LucideIcon> = {
   hostel: BedDouble, 'ns-autofill': Clock, notifications: Bell,
 };
 
-interface RecentUpdateItem {
-  id: string;
-  title: string;
-  detail: string;
-  to: string;
-  kind: 'lost-found' | 'laundry' | 'hostel';
+const updateIcons: Record<RecentUpdateItem['kind'], LucideIcon> = {
+  'lost-found': PackageSearch, laundry: WashingMachine, hostel: BedDouble, notification: Bell,
+  class: BookOpen, event: CalendarDays, saturday: CalendarDays,
+};
+
+function ownRequest(id: string, createdAt?: string): RequestPriority {
+  const time = Date.parse(createdAt ?? '');
+  return { id, createdAt: Number.isFinite(time) ? new Date(time).toISOString() : null };
 }
 
-interface LostFoundMineResponse {
+function laundryDate(value?: string) {
+  const parts = value?.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (parts) return `${parts[3]}-${parts[2]}-${parts[1]}T00:00:00+05:30`;
+  return value?.match(/^\d{4}-\d{2}-\d{2}(?:$|T)/) ? value : undefined;
+}
+
+async function watchLandingAlerts(token: string, signal: AbortSignal, onAlert: () => void) {
+  const response = await fetch(resolveApiUrl('/api/v1/notifications/stream'), {
+    headers: { Authorization: 'Bearer ' + token, Accept: 'text/event-stream' },
+    cache: 'no-store', signal,
+  });
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) return;
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? '';
+      if (frames.some((frame) => frame.startsWith('event: notification') || frame.startsWith('event: ' + lostFoundPostedEvent))) onAlert();
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+interface RecentReportsResponse {
   items?: Array<{
     id: string;
     kind: 'LOST' | 'FOUND';
     status: string;
     title: string;
+    createdAt?: string;
+    reporter?: { id: string };
+    locationNote?: string;
+    pendingMatches?: number;
     _count?: { lostMatches?: number; foundMatches?: number };
   }>;
 }
 
+function dismissalKey(accountId: string) {
+  return 'vitsy-landing-dismissed:' + accountId;
+}
+
+function readDismissed(accountId: string | undefined): Set<string> {
+  if (!accountId) return new Set();
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(dismissalKey(accountId)) ?? '[]');
+    return new Set(Array.isArray(data) ? data.filter((value): value is string => typeof value === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function scheduleNotices(accountId: string, notices: RecentUpdateItem[], now: number, read: Set<string>) {
+  const key = 'vitsy-landing-schedule:' + accountId;
+  let previous: RecentUpdateItem[] = [];
+  try {
+    const cached: unknown = JSON.parse(sessionStorage.getItem(key) ?? '[]');
+    if (Array.isArray(cached)) previous = cached.filter((item) => item &&
+      (item.kind === 'event' || item.kind === 'saturday') && typeof item.id === 'string' &&
+      typeof item.title === 'string' && typeof item.detail === 'string' && typeof item.to === 'string' &&
+      (item.to === '/dashboard/events' || item.to.startsWith('/dashboard/events?') || item.to === '/dashboard/academics?view=calendar'));
+  } catch { /* Schedule notices can still be shown from their source. */ }
+  const result = retainScheduleNotices(previous, notices, now, read);
+  try {
+    sessionStorage.setItem(key, JSON.stringify(result));
+  } catch { /* Storage can be disabled by the browser. */ }
+  return result;
+}
+
+function manualSlots({ occupiedSlots }: Timetable) {
+  const time = (minutes: number) => [Math.floor(minutes / 60), minutes % 60].map((value) => String(value).padStart(2, '0')).join(':');
+  return occupiedSlots.map(({ course, dayOfWeek, startMinute, endMinute, slotCode, roomCode }) => ({
+    courseCode: course.code, courseTitle: course.title, dayOfWeek, slotCode,
+    startTime: time(startMinute), endTime: time(endMinute), roomCode: roomCode ?? undefined,
+  })).filter(validVtopSlot);
+}
+
+interface LaundryUpdate {
+  id?: string;
+  orderNo?: string;
+  date?: string;
+  status?: string;
+  clothesCount?: string;
+}
+
 interface ChotaDhobiUpdateResponse {
   connected?: boolean;
-  inProgressWashes?: Array<{ orderNo?: string; status?: string; clothesCount?: string }>;
-  createdWashes?: Array<{ orderNo?: string; status?: string; clothesCount?: string }>;
+  inProgressWashes?: LaundryUpdate[];
+  createdWashes?: LaundryUpdate[];
 }
 
 interface ChainNode {
@@ -229,10 +318,17 @@ export function LateHourSection({
   chainFromGreen?: boolean;
 }) {
   const [reviewPanel, setReviewPanel] = useState<'modules' | 'request'>('modules');
-  const [token, setToken] = useState(() => getStoredSession()?.accessToken);
+  const [session, setSession] = useState(getStoredSession);
+  const token = session?.accessToken;
+  const accountId = session?.user.id;
+  const { accessKey } = usePrivateTimetable(accountId ?? 'guest');
+  const [dismissed, setDismissed] = useState(() => readDismissed(accountId));
+  const [now, setNow] = useState(Date.now);
   const [updatesState, setUpdatesState] = useState<{
     token: string;
     items: RecentUpdateItem[];
+    slots: VtopDaySlot[];
+    calendar?: AcademicCalendarSnapshot;
   }>();
   const section = useRef<HTMLElement>(null);
 
@@ -242,7 +338,11 @@ export function LateHourSection({
   }, [review]);
 
   useEffect(() => {
-    const syncAuth = () => setToken(getStoredSession()?.accessToken);
+    const syncAuth = () => {
+      const next = getStoredSession();
+      setSession(next);
+      setDismissed(readDismissed(next?.user.id));
+    };
     window.addEventListener('vit-auth-changed', syncAuth);
     window.addEventListener('storage', syncAuth);
     return () => {
@@ -253,36 +353,112 @@ export function LateHourSection({
 
   useEffect(() => {
     if (!token) return;
-    let active = true;
-    const controller = new AbortController();
+    let request: AbortController | undefined;
+    const stream = new AbortController();
+    let pendingRefresh: number | undefined;
 
     async function fetchUpdates() {
+      if (document.visibilityState === 'hidden') return;
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
       const collected: RecentUpdateItem[] = [];
-      const [lostResult, dhobiResult, hostelResult] = await Promise.allSettled([
-        apiRequest<LostFoundMineResponse>('/api/v1/utilities/lost-found?mine=true', {
+      const [alertResult, lostResult, dhobiResult, hostelResult, vtop, calendar, events, privateTimetable] = await Promise.allSettled([
+        apiRequest<{ notifications: NotificationRecord[] }>('/api/v1/notifications?view=landing', { token, signal, renewSession: true }),
+        apiRequest<RecentReportsResponse>('/api/v1/utilities/lost-found', {
           token,
-          signal: controller.signal,
+          signal,
         }),
         apiRequest<ChotaDhobiUpdateResponse>('/api/v1/services/chota-dhobi', {
           token,
-          signal: controller.signal,
+          signal,
         }),
         apiRequest<{ requests?: HostelRequestRecord[] }>('/api/v1/hostel/requests', {
           token,
-          signal: controller.signal,
+          signal,
         }),
+        apiRequest<{ timetable?: LocalTimetableFeed; events?: unknown }>(vtopFeedsEndpoint, { token, signal }),
+        apiRequest<AcademicCalendarResult>('/api/v1/integration/vtop/calendar', { token, signal }),
+        apiRequest<{ events?: CampusRegistration[] }>('/api/v1/events?upcomingOnly=false&registeredOnly=true', { token, signal }),
+        accessKey ? apiRequest<LocalTimetableFeed>('/__vitsy/vtop-timetable', { token: accessKey, signal }) : null,
       ]);
+
+      if (signal.aborted) return;
+      const vtopFeeds = vtop.status === 'fulfilled' ? vtop.value : undefined;
+      const privateSlots = privateTimetable.status === 'fulfilled' ? privateTimetable.value?.snapshot?.slots : undefined;
+      let slots = (privateSlots ?? vtopFeeds?.timetable?.snapshot?.slots ?? []).filter(validVtopSlot);
+      if (!slots.length) {
+        const local = await apiRequest<Timetable>('/api/v1/academics/timetable/free-slots', { token, signal }).catch(() => null);
+        if (Array.isArray(local?.occupiedSlots)) slots = manualSlots(local);
+      }
+      const cachedCalendar = calendar.status === 'fulfilled' && calendar.value.state === 'ready' ? calendar.value.calendar : undefined;
+      let registeredVtop: ReturnType<typeof parseVtopFeed>['snapshot'] = null;
+      if (vtopFeeds?.events) {
+        try { registeredVtop = parseVtopFeed(vtopFeeds.events).snapshot; } catch { /* Other sources can still load. */ }
+      }
+      const eventItems = registeredEventActivity(events.status === 'fulfilled' ? events.value.events ?? [] : [], registeredVtop?.events ?? []);
+      const registeredEvents = new Map(eventItems.map((item) => [item.id, item]));
+      const readEvents = new Set<string>();
+
+      const matchedReports = new Set<string>();
+      if (alertResult.status === 'fulfilled') {
+        for (const alert of alertResult.value.notifications ?? []) {
+          if (isLandingLog(alert)) continue;
+          if (alert.eventType === 'EVENT_REGISTERED' && alert.payload?.eventId) {
+            const eventKey = 'event-' + alert.payload.eventId;
+            if (alert.isRead) readEvents.add(eventKey);
+            const event = registeredEvents.get(eventKey);
+            if (event) {
+              if (alert.isRead) registeredEvents.delete(eventKey);
+              else event.notificationId = alert.id;
+              continue;
+            }
+          }
+          const isMatch = alert.eventType === 'LOST_FOUND_MATCH';
+          if (isMatch) {
+            for (const reportId of [alert.payload?.lostItemId, alert.payload?.foundItemId, alert.requestPriority?.id]) {
+              if (reportId) matchedReports.add(reportId);
+            }
+          }
+          if (alert.isRead) continue;
+          const matchId = alert.payload?.matchId;
+          collected.push({
+            id: 'alert-' + alert.id,
+            kind: isMatch ? 'lost-found' : 'notification',
+            title: alert.title,
+            detail: alert.body,
+            to: isMatch && matchId ? '/dashboard/utilities?match=' + encodeURIComponent(matchId) : '/dashboard/notifications',
+            requestPriority: alert.requestPriority,
+            createdAt: alert.createdAt,
+            notificationId: alert.id,
+          });
+        }
+      }
 
       if (lostResult.status === 'fulfilled') {
         for (const item of lostResult.value.items ?? []) {
-          const matchCount = item._count?.lostMatches ?? 0;
-          if (item.kind === 'LOST' && (item.status === 'MATCHED' || matchCount > 0)) {
+          if (matchedReports.has(item.id)) continue;
+          if (item.reporter && item.reporter.id !== accountId && (item.status === 'OPEN' || item.status === 'MATCHED')) {
+            collected.push({
+              id: 'lost-found-post-' + item.id,
+              kind: 'lost-found',
+              title: (item.kind === 'LOST' ? 'Lost · ' : 'Found · ') + item.title,
+              detail: item.locationNote || 'New Lost & Found report',
+              to: '/dashboard/utilities?post=' + encodeURIComponent(item.id),
+              createdAt: item.createdAt,
+            });
+            continue;
+          }
+          const matchCount = item.pendingMatches ?? item._count?.lostMatches ?? 0;
+          if (item.reporter?.id === accountId && item.kind === 'LOST' && (item.status === 'MATCHED' || matchCount > 0)) {
             collected.push({
               id: `lf-${item.id}`,
               kind: 'lost-found',
               title: `Someone may have found "${item.title}"`,
               detail: matchCount > 0 ? `${matchCount} pending match — check Lost & Found` : 'Match reported',
               to: '/dashboard/utilities',
+              requestPriority: ownRequest(item.id, item.createdAt),
+              createdAt: item.createdAt,
             });
           }
         }
@@ -296,20 +472,22 @@ export function LateHourSection({
         for (const wash of washes) {
           const status = wash.status?.trim() || 'Active';
           const readyToCollect = /ready|collect|done|completed|dispatch/i.test(status);
+          const id = `wash-${wash.orderNo ?? wash.id ?? status}`;
           collected.push({
-            id: `wash-${wash.orderNo ?? status}`,
+            id,
             kind: 'laundry',
             title: readyToCollect
               ? `Laundry #${wash.orderNo ?? 'order'} is ready to collect`
               : `Laundry #${wash.orderNo ?? 'order'} is ${status}`,
             detail: wash.clothesCount ? `${wash.clothesCount} clothes · ${status}` : status,
             to: '/dashboard/services',
+            requestPriority: ownRequest(id, laundryDate(wash.date)),
           });
         }
       }
 
       if (hostelResult.status === 'fulfilled') {
-        for (const req of (hostelResult.value.requests ?? []).slice(0, 2)) {
+        for (const req of hostelResult.value.requests ?? []) {
           const status = req.deliveryStatus.toLowerCase();
           if (status !== 'failed') {
             collected.push({
@@ -318,28 +496,81 @@ export function LateHourSection({
               title: `Hostel ${req.type === 'CLEANING' ? 'cleaning' : 'maintenance'} (${status})`,
               detail: req.description || req.room || 'View hostel ticket',
               to: '/dashboard/hostel',
+              requestPriority: ownRequest(req.id, req.createdAt),
             });
           }
         }
       }
 
-      if (active) {
-        setUpdatesState({ token: token!, items: collected });
+      if (!signal.aborted) {
+        const checkedAt = Date.now();
+        const saturdayNotices = classActivity([], cachedCalendar, checkedAt);
+        const scheduled = [...registeredEvents.values(), ...saturdayNotices];
+        collected.push(...(accountId
+          ? scheduleNotices(accountId, scheduled, checkedAt, new Set([...readDismissed(accountId), ...readEvents]))
+          : scheduled));
+        const items = [...new Map(collected.map((item) => [item.id, item])).values()];
+        setUpdatesState({ token: token!, items, slots, calendar: cachedCalendar });
       }
     }
 
     void fetchUpdates();
+    if (!review) {
+      void watchLandingAlerts(token, stream.signal, () => {
+        window.clearTimeout(pendingRefresh);
+        pendingRefresh = window.setTimeout(() => void fetchUpdates(), 200);
+      }).catch(() => {
+        // Polling continues when the stream is unavailable.
+      });
+    }
     const timer = window.setInterval(() => void fetchUpdates(), 60_000);
     window.addEventListener('focus', fetchUpdates);
     return () => {
-      active = false;
-      controller.abort();
+      request?.abort();
+      stream.abort();
+      window.clearTimeout(pendingRefresh);
       window.clearInterval(timer);
       window.removeEventListener('focus', fetchUpdates);
     };
+  }, [token, review, accountId, accessKey]);
+
+  useEffect(() => {
+    if (!token) return;
+    let timeout: number;
+    function tick() {
+      window.clearTimeout(timeout);
+      const time = Date.now();
+      setNow(time);
+      timeout = window.setTimeout(tick, 60_000 - time % 60_000);
+    }
+    tick();
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, [token]);
 
-  const updates = token && updatesState?.token === token ? updatesState.items : [];
+  const updates = token && updatesState?.token === token
+    ? sortLandingActivity([...updatesState.items, ...classActivity(updatesState.slots, updatesState.calendar, now).filter(({ kind }) => kind === 'class')]
+        .filter(({ id }) => !dismissed.has(id)), now)
+    : [];
+
+  function clearUpdate(update: RecentUpdateItem) {
+    if (!accountId || !token) return;
+    const next = new Set([...dismissed, update.id]);
+    setDismissed(next);
+    try {
+      localStorage.setItem(dismissalKey(accountId), JSON.stringify([...next].slice(-1000)));
+    } catch { /* The alert is cleared for this visit when storage is unavailable. */ }
+    if (update.notificationId) void apiRequest('/api/v1/notifications/' + encodeURIComponent(update.notificationId), {
+      token, renewSession: true, method: 'PATCH', body: JSON.stringify({ isRead: true }), keepalive: true,
+    }).catch(() => undefined);
+  }
+
+  function openUpdate(event: MouseEvent<HTMLAnchorElement>, update: RecentUpdateItem) {
+    if (!event.defaultPrevented) clearUpdate(update);
+  }
 
   return (
     <section className="late-hour" id="late-hour-request" ref={section} tabIndex={-1}
@@ -374,22 +605,22 @@ export function LateHourSection({
             ) : (
               <ul className="recent-updates-list">
                 {updates.map((update) => {
-                  const UpdateIcon =
-                    update.kind === 'lost-found'
-                      ? PackageSearch
-                      : update.kind === 'laundry'
-                        ? WashingMachine
-                        : BedDouble;
+                  const UpdateIcon = updateIcons[update.kind];
                   return (
-                    <li key={update.id}>
-                      <Link to={update.to} className="recent-update-item">
+                    <li key={update.id} className="recent-update-row">
+                      <Link to={update.to} className="recent-update-item" onClick={(event) => openUpdate(event, update)}>
                         <UpdateIcon aria-hidden="true" />
                         <span className="recent-update-copy">
                           <strong>{update.title}</strong>
                           <small>{update.detail}</small>
                         </span>
+                        {update.requestPriority && <span className="recent-update-priority">My request</span>}
+                        {update.kind === 'class' && <span className="recent-update-priority">Class</span>}
+                        {update.kind === 'event' && <span className="recent-update-priority">Registered event</span>}
                         <ArrowRight className="recent-update-arrow" aria-hidden="true" />
                       </Link>
+                      <button type="button" className="recent-update-clear" aria-label={`Clear notification for ${update.title}`}
+                        onClick={() => clearUpdate(update)}><X aria-hidden="true" /></button>
                     </li>
                   );
                 })}

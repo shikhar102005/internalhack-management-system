@@ -77,16 +77,19 @@ export async function registerEventsRoutes(app: FastifyInstance): Promise<void> 
           .enum(['true', 'false'])
           .optional()
           .transform((v) => v !== 'false'),
+        registeredOnly: z.enum(['true', 'false']).optional(),
       }),
     },
     handler: async (request, reply) => {
       const prisma = getPrisma();
       const userId = request.currentUser?.id;
+      if (request.query.registeredOnly === 'true' && !userId) throw Errors.unauthorized();
       reply.header('Cache-Control', 'private, no-store');
       const events = await prisma.campusEvent.findMany({
         where: {
           OR: [{ externalSource: null }, { externalSource: { not: 'VTOP' } }],
           ...(request.query.upcomingOnly ? { endsAt: { gte: new Date() } } : {}),
+          ...(request.query.registeredOnly === 'true' ? { registrations: { some: { userId, status: 'REGISTERED' } } } : {}),
         },
         include: {
           club: { select: { id: true, name: true, category: true } },

@@ -557,6 +557,54 @@ describe('Fastify App Integration & Contracts', () => {
     expect(res.statusCode).toBe(401);
   });
 
+  it('uses the signed-in student for landing notifications even when a user ID is supplied', async () => {
+    const url = '/api/v1/notifications?view=landing&userId=someone-else';
+    expect((await app.inject({ url })).statusCode).toBe(401);
+    mockPrisma.notification.findMany.mockResolvedValueOnce([]);
+    const result = await app.inject({ url, headers: { authorization: `Bearer ${studentToken}` } });
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toEqual({ notifications: [] });
+    expect(result.headers['cache-control']).toBe('private, no-store');
+    expect(mockPrisma.notification.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: TEST_USER_ID }),
+    }));
+  });
+
+  it('streams private alerts for the student and a public refresh signal for Lost & Found', async () => {
+    const { notificationBus } = await import('../../src/modules/notifications/notification.service.js');
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const response = await fetch(address + '/api/v1/notifications/stream', {
+      headers: { authorization: `Bearer ${studentToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    expect(response.headers.get('content-type')).toBe('text/event-stream');
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      expect((await reader.read()).value).toContain('event: connected');
+      notificationBus.emit('user:other', { id: 'other-alert' });
+      notificationBus.emit(`user:${TEST_USER_ID}`, { id: 'own-alert' });
+      const event = (await reader.read()).value;
+      expect(event).toContain('event: notification');
+      expect(event).toContain('own-alert');
+      expect(event).not.toContain('other-alert');
+      notificationBus.emit('lost-found-posted');
+      expect((await reader.read()).value).toContain('event: lost-found-posted\ndata: {}');
+    } finally {
+      await reader.cancel();
+    }
+  });
+
+  it('scopes the landing list of registered events to the authenticated student', async () => {
+    const url = '/api/v1/events?upcomingOnly=false&registeredOnly=true';
+    expect((await app.inject({ url })).statusCode).toBe(401);
+    mockPrisma.campusEvent.findMany.mockResolvedValueOnce([]);
+    const result = await app.inject({ url, headers: { authorization: `Bearer ${studentToken}` } });
+    expect(result.statusCode).toBe(200);
+    expect(mockPrisma.campusEvent.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ registrations: { some: { userId: TEST_USER_ID, status: 'REGISTERED' } } }),
+    }));
+  });
+
   it('enforces RBAC role restriction on POST /api/v1/events (403 for STUDENT)', async () => {
     const startsAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
     const endsAt = new Date(startsAt.getTime() + 4 * 60 * 60 * 1000);

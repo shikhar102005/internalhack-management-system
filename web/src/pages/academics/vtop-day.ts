@@ -4,6 +4,17 @@ export interface VtopDaySlot extends TimetableEntry {
   classType?: string;
 }
 
+const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+export function validVtopSlot(value: unknown): value is VtopDaySlot {
+  if (!value || typeof value !== 'object') return false;
+  const slot = value as Partial<VtopDaySlot>;
+  return typeof slot.courseCode === 'string' && typeof slot.courseTitle === 'string' &&
+    typeof slot.dayOfWeek === 'number' && Number.isInteger(slot.dayOfWeek) && slot.dayOfWeek >= 1 && slot.dayOfWeek <= 7 &&
+    typeof slot.startTime === 'string' && time.test(slot.startTime) &&
+    typeof slot.endTime === 'string' && time.test(slot.endTime) && slot.endTime > slot.startTime &&
+    [slot.slotCode, slot.roomCode, slot.classType].every((value) => value === undefined || typeof value === 'string');
+}
 export function timetableClock(value: string) {
   const [hours, minutes] = value.split(':').map(Number);
   return `${String(hours % 12 || 12).padStart(2, '0')}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;

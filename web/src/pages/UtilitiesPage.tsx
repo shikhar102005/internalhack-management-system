@@ -25,7 +25,8 @@ export function UtilitiesPage() {
   const { id: view, icon: SectionIcon } = selected;
   const linkedMatch = view === 'lost-found' ? params.get('match') : null;
   const linkedReport = view === 'lost-found' ? params.get('report') : null;
-  const fromAlert = Boolean(linkedMatch || linkedReport);
+  const linkedPost = view === 'lost-found' ? params.get('post') : null;
+  const fromAlert = Boolean(linkedMatch || linkedReport || linkedPost);
   const [session, setSession] = useState(getStoredSession);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -60,6 +61,7 @@ export function UtilitiesPage() {
   if (mine && session) filters.set('mine', 'true');
   if (linkedMatch) filters.set('match', linkedMatch);
   if (linkedReport) filters.set('report', linkedReport);
+  if (linkedPost) filters.set('post', linkedPost);
   if (!fromAlert && view === 'lost-found') {
     if (query) filters.set('q', query);
     if (category) filters.set('category', category);

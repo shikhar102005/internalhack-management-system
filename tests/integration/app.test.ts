@@ -14,6 +14,7 @@ const storedNotifications: Array<Record<string, unknown>> = [];
 const mockPrisma = {
   userProfile: {
     findUnique: vi.fn(),
+    findMany: vi.fn(async (): Promise<Array<{ id: string; vtopCookiesEncrypted: string | null }>> => []),
     upsert: vi.fn(),
     update: vi.fn(),
   },
@@ -94,6 +95,12 @@ const mockPrisma = {
   studyGroup: {
     findMany: vi.fn(),
   },
+  sharedNote: {
+    create: vi.fn(),
+    findMany: vi.fn(),
+    findUnique: vi.fn(),
+    delete: vi.fn(),
+  },
   campusFacility: {
     findMany: vi.fn(),
   },
@@ -131,6 +138,11 @@ const mockPrisma = {
 vi.mock('../../src/lib/prisma.js', () => ({
   getPrisma: () => mockPrisma,
   disconnectPrisma: vi.fn(),
+}));
+
+vi.mock('../../src/modules/transport/rapido-fares.js', () => ({
+  RAPIDO_URL: 'https://www.rapido.bike/',
+  fetchRapidoFares: vi.fn(),
 }));
 
 async function createTestJwt(sub: string, email: string): Promise<string> {
@@ -545,6 +557,8 @@ describe('Fastify App Integration & Contracts', () => {
   });
 
   it('enforces RBAC role restriction on POST /api/v1/events (403 for STUDENT)', async () => {
+    const startsAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const endsAt = new Date(startsAt.getTime() + 4 * 60 * 60 * 1000);
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/events',
@@ -553,15 +567,15 @@ describe('Fastify App Integration & Contracts', () => {
         title: 'Club Hackathon',
         description: 'Open innovation event',
         venue: 'PRP-214',
-        startsAt: '2026-12-10T10:00:00.000Z',
-        endsAt: '2026-12-10T14:00:00.000Z',
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
         capacity: 100,
       },
     });
     expect(res.statusCode).toBe(403);
   });
 
-  it('validates transport comparison payloads and computes cab fare comparison', async () => {
+  it('validates transport requests and combines Google road data with provider rates', async () => {
     const badRes = await app.inject({
       method: 'POST',
       url: '/api/v1/transport/cabs/compare',
@@ -569,18 +583,91 @@ describe('Fastify App Integration & Contracts', () => {
     });
     expect(badRes.statusCode).toBe(400);
 
-    mockPrisma.cabFareQueryLog.create.mockResolvedValue({ id: 'log-1' });
-    const okRes = await app.inject({
-      method: 'POST',
-      url: '/api/v1/transport/cabs/compare',
-      payload: {
-        pickup: { label: 'VIT Main Gate', lat: 12.9692, lng: 79.1559 },
-        drop: { label: 'Katpadi Station', lat: 12.9718, lng: 79.1382 },
-      },
+    const { env } = await import('../../src/config/env.js');
+    const previousKey = env.GOOGLE_MAPS_API_KEY;
+    const pickup = { label: 'VIT Main Gate', placeId: 'pickup-id' };
+    const drop = { label: 'Katpadi Junction Railway Station', placeId: 'drop-id' };
+    const { fetchRapidoFares } = await import('../../src/modules/transport/rapido-fares.js');
+    const redirectUrl = 'https://m.rapido.bike/unup-home/seo/VIT/Katpadi?version=v3';
+    const rapidoAuto = {
+      provider: 'Rapido', vehicle: 'AUTO', rideTier: 'Auto',
+      price: { kind: 'LIVE_RANGE', minInr: 54, maxInr: 65 }, redirectUrl,
+    } as const;
+    vi.mocked(fetchRapidoFares).mockResolvedValueOnce({ redirectUrl, quotes: [rapidoAuto] });
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('places.googleapis.com')) return Response.json({
+        suggestions: [{ placePrediction: { placeId: drop.placeId, text: { text: drop.label } } }],
+      });
+      if (url.includes('routes.googleapis.com')) return Response.json({
+        routes: [{
+          distanceMeters: 4680,
+          duration: '661s',
+          legs: [{
+            startLocation: { latLng: { latitude: 12.9692, longitude: 79.1559 } },
+            endLocation: { latLng: { latitude: 12.9718, longitude: 79.1382 } },
+          }],
+        }],
+      });
+      if (url.includes('maya')) return new Response('<table><tr><td>Wagon R</td><td>Rs.120/- (4 KM)</td><td>Rs.21/-</td><td>Rs.23/-</td></tr></table>');
+      if (url.includes('taxi-services-in-vellore')) return new Response('<main>Starting at just ₹12/km</main>');
+      return new Response('<main>Check in the app</main>');
     });
-    expect(okRes.statusCode).toBe(200);
-    expect(okRes.json().lowestQuote.isLowest).toBe(true);
-    expect(okRes.json().quotes.length).toBeGreaterThan(0);
+    try {
+      env.GOOGLE_MAPS_API_KEY = undefined;
+      const search = { method: 'POST', url: '/api/v1/transport/places/search', payload: { input: 'Katpadi' } } as const;
+      const unavailable = await app.inject(search);
+      expect(unavailable.statusCode).toBe(503);
+      expect(fetcher).not.toHaveBeenCalled();
+
+      env.GOOGLE_MAPS_API_KEY = 'test-maps-key';
+      fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      const places = await app.inject(search);
+      expect(places.statusCode).toBe(200);
+      expect(places.json()).toEqual({ places: [drop] });
+      expect(places.headers['cache-control']).toBe('no-store');
+      expect(fetcher.mock.calls.filter(([url]) => String(url).includes('places.googleapis.com'))).toHaveLength(2);
+
+      const result = await app.inject({
+        method: 'POST', url: '/api/v1/transport/cabs/compare', payload: { pickup, drop },
+      });
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toMatchObject({
+        distanceKm: 4.68, estimatedDurationMinutes: 12, routeSource: 'GOOGLE_MAPS', localTariffsApply: true,
+      });
+      expect(result.json().quotes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ provider: 'Maya Call Taxi', vehicle: 'CAB', price: expect.objectContaining({ kind: 'METER_ESTIMATE', amountInr: 134.28 }) }),
+        expect.objectContaining({ provider: 'Red Taxi', vehicle: 'AUTO', price: { kind: 'PROVIDER_APP' } }),
+        rapidoAuto,
+        expect.objectContaining({ provider: 'Rapido', vehicle: 'CAB', price: { kind: 'PROVIDER_APP' }, redirectUrl }),
+      ]));
+      expect(fetchRapidoFares).toHaveBeenCalledWith('12.969200,79.155900', '12.971800,79.138200');
+      const routeRequest = fetcher.mock.calls.find(([url]) => String(url).includes('routes.googleapis.com'))?.[1];
+      expect(JSON.parse(String(routeRequest?.body))).toMatchObject({
+        origin: { placeId: pickup.placeId }, destination: { placeId: drop.placeId }, travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE',
+      });
+      vi.mocked(fetchRapidoFares).mockResolvedValueOnce({ redirectUrl, quotes: [] });
+      const gps = { label: 'Current location', lat: 12.969253, lng: 79.156118 };
+      const gpsResult = await app.inject({
+        method: 'POST', url: '/api/v1/transport/cabs/compare', payload: { pickup: gps, drop },
+      });
+      expect(gpsResult.statusCode).toBe(200);
+      const gpsRequest = fetcher.mock.calls.filter(([url]) => String(url).includes('routes.googleapis.com')).at(-1)?.[1];
+      expect(JSON.parse(String(gpsRequest?.body))).toMatchObject({
+        origin: { location: { latLng: { latitude: gps.lat, longitude: gps.lng } } },
+        destination: { placeId: drop.placeId },
+      });
+      expect(fetchRapidoFares).toHaveBeenLastCalledWith('12.969253,79.156118', '12.971800,79.138200');
+      expect(mockPrisma.cabFareQueryLog.create).not.toHaveBeenCalled();
+      const fares = await app.inject({ method: 'GET', url: '/api/v1/transport/fares' });
+      expect(fares.statusCode).toBe(200);
+      expect(fares.json().quotes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ provider: 'Red Taxi', vehicle: 'CAB', price: expect.objectContaining({ kind: 'PUBLISHED_PER_KM', amountInr: 12 }) }),
+      ]));
+    } finally {
+      env.GOOGLE_MAPS_API_KEY = previousKey;
+      fetcher.mockRestore();
+    }
   });
 
   it('notifies watching student with Tier 1 alert when a mess credit listing is posted and allows buyer inquiry', async () => {
@@ -1042,7 +1129,20 @@ describe('Fastify App Integration & Contracts', () => {
         studentCapture: availability,
       };
     });
-    setVtopLiveAdapterForTest({ authenticateAndFetchEvents: authenticate, submitEventRegistration: submitSpy });
+    const directRegisterSpy = vi.fn(async ({ eventId, title }) => {
+      expect(eventId).toBe('EVT-901');
+      expect(title).toBe('VTOP Live Hackathon');
+      return { registered: true, alreadyRegistered: false, message: 'Registered on VTOP.' };
+    });
+    const calendar = { source: 'VTOP' as const, capturedAt, semester: 'Winter Semester 2026-27', semesterId: 'winter',
+      classGroup: 'General', classGroupId: 'G', months: [{ month: '2026-12', days: [{ date: '2026-12-12', details: ['Instructional day'] }] }] };
+    const captureCalendar = vi.fn(async () => ({ state: 'ready' as const, calendar }));
+    setVtopLiveAdapterForTest({
+      authenticateAndFetchEvents: authenticate,
+      submitEventRegistration: submitSpy,
+      registerDirectVtopEvent: directRegisterSpy,
+      readAcademicCalendar: captureCalendar,
+    });
 
     try {
       // Step 1: initiate connect -> returns CAPTCHA_REQUIRED
@@ -1099,7 +1199,7 @@ describe('Fastify App Integration & Contracts', () => {
 
       expect(mockPrisma.campusEvent.upsert).not.toHaveBeenCalled();
       const record = mockPrisma.userProfile.update.mock.lastCall![0].data;
-      const student = {
+      let student = {
         id: TEST_USER_ID, supabaseUserId: 'supa-student-1', vitEmail: 'aarav@vitstudent.ac.in',
         fullName: 'Aarav Sharma', role: 'STUDENT', ...record,
       };
@@ -1115,6 +1215,50 @@ describe('Fastify App Integration & Contracts', () => {
       });
       expect((await app.inject({ method: 'GET', url: feedsUrl })).statusCode).toBe(401);
 
+      const calendarUrl = '/api/v1/integration/vtop/calendar';
+      expect((await app.inject({ method: 'GET', url: calendarUrl })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'GET', url: calendarUrl, headers })).json()).toEqual({ state: 'empty', canSync: true });
+      const syncCalendar = { method: 'POST', url: calendarUrl + '/sync', headers, payload: {} } as const;
+      const preCalendarAuthCalls = authenticate.mock.calls.length;
+      const syncedCalendar = await app.inject(syncCalendar);
+      expect(syncedCalendar.statusCode).toBe(200);
+      expect(syncedCalendar.json()).toEqual({ state: 'ready', calendar });
+      student = { ...student, ...mockPrisma.userProfile.update.mock.lastCall![0].data };
+      mockPrisma.userProfile.findUnique.mockResolvedValue(student);
+      expect((await app.inject({ method: 'GET', url: calendarUrl, headers })).json()).toEqual({ state: 'ready', calendar });
+      expect((await app.inject(syncCalendar)).json()).toEqual({ state: 'ready', calendar });
+      expect(captureCalendar).toHaveBeenCalledTimes(1);
+      expect(authenticate).toHaveBeenCalledTimes(preCalendarAuthCalls);
+
+      const directRegistrationRequest = {
+        method: 'POST',
+        url: '/api/v1/integration/vtop/events/register',
+        headers,
+        payload: { eventId: 'EVT-901', title: 'VTOP Live Hackathon' },
+      } as const;
+      directRegisterSpy.mockResolvedValueOnce({ registered: false, alreadyRegistered: false, message: 'Unverified' });
+      const unverified = await app.inject(directRegistrationRequest);
+      expect(unverified.statusCode).toBe(409);
+      expect((await app.inject({ method: 'GET', url: feedsUrl, headers })).json().events.snapshot.events).toEqual([event]);
+
+      const directReg = await app.inject(directRegistrationRequest);
+      expect(directReg.statusCode).toBe(200);
+      expect(directReg.json()).toMatchObject({
+        registered: true,
+        alreadyRegistered: false,
+        eventId: 'EVT-901',
+        title: 'VTOP Live Hackathon',
+        message: 'Registered on VTOP.',
+      });
+      expect(directRegisterSpy).toHaveBeenCalledTimes(2);
+      const afterRegRecord = mockPrisma.userProfile.update.mock.lastCall![0].data;
+      student = { ...student, ...afterRegRecord };
+      mockPrisma.userProfile.findUnique.mockResolvedValue(student);
+      expect((await app.inject({ method: 'GET', url: feedsUrl, headers })).json().events.snapshot.events[0]).toMatchObject({
+        id: 'EVT-901',
+        registered: true,
+      });
+
       const refreshed = await app.inject({ method: 'POST', url: '/api/v1/integration/vtop/sync-events', headers });
       expect(refreshed.statusCode).toBe(200);
       expect(refreshed.json()).toMatchObject({ status: 'CONNECTED', syncedEventsCount: 0, syncedTimetableSlots: null });
@@ -1124,6 +1268,7 @@ describe('Fastify App Integration & Contracts', () => {
         events: { state: 'ready', snapshot: { ...availability.events, events: [] } },
         timetable: { state: 'unavailable', snapshot: timetable },
       });
+      expect((await app.inject({ method: 'GET', url: calendarUrl, headers })).json()).toEqual({ state: 'ready', calendar });
 
       const otherToken = await createTestJwt('supa-student-2', 'second@vitstudent.ac.in');
       mockPrisma.userProfile.findUnique.mockResolvedValueOnce({
@@ -1170,5 +1315,89 @@ describe('Fastify App Integration & Contracts', () => {
     } finally {
       setVtopLiveAdapterForTest(null);
     }
+  });
+
+  it('broadcasts uploaded shared notes to all other users and serves newest notes first', async () => {
+    mockPrisma.course.upsert.mockResolvedValue({
+      id: COURSE_ID,
+      code: 'BCSE302L',
+      title: 'Database Systems',
+    });
+    const createdAt = new Date();
+    mockPrisma.sharedNote.create.mockResolvedValue({
+      id: 'note-new',
+      uploaderId: TEST_USER_ID,
+      courseId: COURSE_ID,
+      facultyName: 'Dr. Kavitha Nair',
+      title: 'Module 4 Transactions',
+      moduleTag: 'Module 4',
+      fileUrl: 'https://example.com/bcse302l-mod4.pdf',
+      upvoteCount: 0,
+      createdAt,
+      course: { id: COURSE_ID, code: 'BCSE302L', title: 'Database Systems' },
+      uploader: { id: TEST_USER_ID, fullName: 'Aarav Sharma' },
+    });
+    mockPrisma.timetableSlot.findMany.mockResolvedValue([]);
+    mockPrisma.userProfile.findMany.mockResolvedValue([
+      { id: PEER_USER_ID, vtopCookiesEncrypted: null },
+      { id: '33333333-3333-4333-8333-333333333333', vtopCookiesEncrypted: null },
+    ]);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/academics/notes',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: {
+        courseCode: 'bcse302l',
+        facultyName: 'Dr. Kavitha Nair',
+        title: 'Module 4 Transactions',
+        moduleTag: 'Module 4',
+        fileUrl: 'https://example.com/bcse302l-mod4.pdf',
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json().note).toMatchObject({ id: 'note-new', title: 'Module 4 Transactions' });
+    expect(storedNotifications).toHaveLength(2);
+    expect(storedNotifications.every((n) => n.eventType === 'NOTE_UPLOADED' && n.surface === 'HOME_PUSH')).toBe(true);
+
+    mockPrisma.sharedNote.findMany.mockResolvedValue([res.json().note]);
+    const listRes = await app.inject({ method: 'GET', url: '/api/v1/academics/notes' });
+    expect(listRes.statusCode).toBe(200);
+    expect(mockPrisma.sharedNote.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderBy: [{ createdAt: 'desc' }, { upvoteCount: 'desc' }],
+      })
+    );
+    expect(listRes.json().notes[0]?.title).toBe('Module 4 Transactions');
+
+    // Only the uploader can delete their note.
+    mockPrisma.sharedNote.findUnique.mockResolvedValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      uploaderId: PEER_USER_ID,
+      fileUrl: 'https://example.com/peer-note.pptx',
+    });
+    const forbiddenDel = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/academics/notes/33333333-3333-4333-8333-333333333333',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(forbiddenDel.statusCode).toBe(403);
+    expect(mockPrisma.sharedNote.delete).not.toHaveBeenCalled();
+
+    mockPrisma.sharedNote.findUnique.mockResolvedValue({
+      id: '44444444-4444-4444-8444-444444444444',
+      uploaderId: TEST_USER_ID,
+      fileUrl: 'https://example.com/bcse302l-mod4.pdf',
+    });
+    mockPrisma.sharedNote.delete.mockResolvedValue({ id: '44444444-4444-4444-8444-444444444444' });
+    const ownerDel = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/academics/notes/44444444-4444-4444-8444-444444444444',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(ownerDel.statusCode).toBe(200);
+    expect(ownerDel.json()).toEqual({ deleted: true, id: '44444444-4444-4444-8444-444444444444' });
+    expect(mockPrisma.sharedNote.delete).toHaveBeenCalledWith({ where: { id: '44444444-4444-4444-8444-444444444444' } });
   });
 });

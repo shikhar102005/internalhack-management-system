@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -8,9 +9,26 @@ import { Errors } from '../../lib/errors.js';
 import { createOptionalAuth, createRequireAuth } from '../../plugins/auth.js';
 import { registerCollaboratorRoutes } from './collaborators.routes.js';
 import { registerMarketplaceRoutes } from './marketplace.routes.js';
-import { contactMatchedReporter, createLostFoundReport, resolveLostFoundReport, updateLostFoundMatchStatus } from './utilities.service.js';
+import { contactLostFoundReporter, contactMatchedReporter, createLostFoundReport, removeLostFoundReport, resolveLostFoundReport, updateLostFoundMatchStatus } from './utilities.service.js';
 
 const lostFoundPath = '/api/v1/utilities/lost-found';
+const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
+const maxPhotoBytes = 5 * 1024 * 1024;
+
+function photoStorage() {
+  return getSupabaseAdmin().storage.from(env.SUPABASE_STORAGE_BUCKET);
+}
+
+function isReportPhoto(path: string | null, userId: string): path is string {
+  const prefix = `lost-found/${userId}/`;
+  return Boolean(path?.startsWith(prefix) && /^[a-zA-Z0-9_-]+\.(jpe?g|png|webp)$/i.test(path.slice(prefix.length)));
+}
+
+function withPhotoLink<T extends { id: string; reporterId: string; imageUrl: string | null }>(item: T): T {
+  return isReportPhoto(item.imageUrl, item.reporterId)
+    ? { ...item, imageUrl: `${lostFoundPath}/${item.id}/photo` }
+    : item;
+}
 
 export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<void> {
   const requireAuth = createRequireAuth();
@@ -31,20 +49,27 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         category: z.string().trim().max(50).optional(),
         q: z.string().trim().max(120).optional(),
         mine: z.enum(['true', 'false']).optional(),
+        match: z.uuid().optional(),
+        report: z.uuid().optional(),
       }),
     },
     handler: async (request, reply) => {
-      const { kind, status, category, q, mine } = request.query;
+      const { kind, status, category, q, mine, match, report } = request.query;
       const userId = request.currentUser?.id;
-      if (mine === 'true' && !userId) throw Errors.unauthorized();
+      const onlyMine = mine === 'true' || Boolean(match || report);
+      if (onlyMine && !userId) throw Errors.unauthorized();
       reply.header('Cache-Control', 'private, no-store');
       const items = await getPrisma().lostFoundItem.findMany({
         where: {
-          reporterId: mine === 'true' ? userId : undefined,
+          id: report,
+          reporterId: onlyMine ? userId : undefined,
           kind,
           status,
           category: category?.toUpperCase(),
-          OR: q ? [
+          OR: match ? [
+            { lostMatches: { some: { id: match } } },
+            { foundMatches: { some: { id: match } } },
+          ] : q ? [
             { title: { contains: q, mode: 'insensitive' } },
             { description: { contains: q, mode: 'insensitive' } },
             { locationNote: { contains: q, mode: 'insensitive' } },
@@ -65,7 +90,7 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
       });
       return {
         items: items.map(({ _count, ...item }) => ({
-          ...item, ...(item.reporterId === userId ? { pendingMatches: _count.lostMatches + _count.foundMatches } : {}),
+          ...withPhotoLink(item), ...(item.reporterId === userId ? { pendingMatches: _count.lostMatches + _count.foundMatches } : {}),
         })),
       };
     },
@@ -86,18 +111,53 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         buildingId: z.string().uuid().optional(),
         locationNote: z.string().trim().max(200).optional(),
         imageUrl: z.url({ protocol: /^https?$/ }).optional(),
+        imagePath: z.string().max(220).optional(),
         occurredAt: z.string().datetime().optional(),
       }),
     },
     handler: async (request, reply) => {
-      const { occurredAt, ...report } = request.body;
+      const { occurredAt, imagePath, imageUrl, ...report } = request.body;
+      const reporterId = request.currentUser!.id;
+      if (imagePath !== undefined) {
+        if (imageUrl || !isReportPhoto(imagePath, reporterId)) {
+          throw Errors.badRequest('Choose one photo uploaded by this account.');
+        }
+        const { data, error } = await photoStorage().info(imagePath);
+        if (error || !data) throw Errors.badRequest('Could not verify the uploaded photo. Upload the photo again.');
+        if (!photoTypes.includes((data.contentType ?? '').toLowerCase())) {
+          throw Errors.badRequest('Photo must be a JPEG, PNG, or WebP image.');
+        }
+        if (!data.size || data.size > maxPhotoBytes) throw Errors.badRequest('Photo must be no larger than 5 MB.');
+      }
       const result = await createLostFoundReport({
         ...report,
-        reporterId: request.currentUser!.id,
+        imageUrl: imagePath ?? imageUrl,
+        reporterId,
         occurredAt: occurredAt ? new Date(occurredAt) : undefined,
       });
       reply.code(201);
-      return result;
+      return { ...result, item: withPhotoLink(result.item) };
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: lostFoundPath + '/:id/photo',
+    schema: {
+      tags: ['Utilities'],
+      summary: 'Open a photo attached to a Lost & Found report',
+      security: [],
+      params: z.object({ id: z.uuid() }),
+    },
+    handler: async (request, reply) => {
+      const report = await getPrisma().lostFoundItem.findUnique({
+        where: { id: request.params.id },
+        select: { reporterId: true, imageUrl: true },
+      });
+      if (!report || !isReportPhoto(report.imageUrl, report.reporterId)) throw Errors.notFound('Report photo');
+      const { data, error } = await photoStorage().createSignedUrl(report.imageUrl, 60);
+      if (error || !data) throw Errors.serviceUnavailable('Unable to open the report photo.');
+      return reply.header('Cache-Control', 'no-store').redirect(data.signedUrl);
     },
   });
 
@@ -125,7 +185,9 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         },
         orderBy: { score: 'desc' },
       });
-      return { matches };
+      return { matches: matches.map((match) => ({
+        ...match, lostItem: withPhotoLink(match.lostItem), foundItem: withPhotoLink(match.foundItem),
+      })) };
     },
   });
 
@@ -166,6 +228,23 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
   });
 
   typed.route({
+    method: 'POST',
+    url: lostFoundPath + '/:id/contact',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Utilities'],
+      summary: 'Send a message and your verified email privately to the item reporter',
+      params: z.object({ id: z.string().uuid() }),
+      body: z.object({ message: z.string().trim().min(2).max(500) }),
+    },
+    handler: async (request, reply) => {
+      const result = await contactLostFoundReporter(request.params.id, request.currentUser!, request.body.message);
+      reply.code(result.alreadySent ? 200 : 201);
+      return result;
+    },
+  });
+
+  typed.route({
     method: 'PATCH',
     url: lostFoundPath + '/:id/status',
     preHandler: [requireAuth],
@@ -176,8 +255,31 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
       body: z.object({ status: z.literal('RESOLVED') }),
     },
     handler: async (request) => ({
-      item: await resolveLostFoundReport(request.params.id, request.currentUser!.id),
+      item: withPhotoLink(await resolveLostFoundReport(request.params.id, request.currentUser!.id)),
     }),
+  });
+
+  typed.route({
+    method: 'DELETE',
+    url: lostFoundPath + '/:id',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Utilities'],
+      summary: 'Remove your own resolved Lost & Found report',
+      params: z.object({ id: z.uuid() }),
+    },
+    handler: async (request) => {
+      const report = await removeLostFoundReport(request.params.id, request.currentUser!.id);
+      if (isReportPhoto(report.imageUrl, report.reporterId)) {
+        try {
+          const { error } = await photoStorage().remove([report.imageUrl]);
+          if (error) request.log.warn({ err: error }, 'Could not remove Lost & Found photo');
+        } catch (error) {
+          request.log.warn({ err: error }, 'Could not remove Lost & Found photo');
+        }
+      }
+      return { removed: true };
+    },
   });
 
   registerMarketplaceRoutes(app, requireAuth, optionalAuth);
@@ -196,11 +298,18 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         folder: z.enum(['lost-found', 'marketplace', 'notes', 'blueprints', 'hostel']),
         fileName: z.string().min(3).max(120),
       }).superRefine((body, context) => {
-        if (body.folder === 'hostel' && !/\.(jpe?g|png|webp)$/i.test(body.fileName)) {
+        if ((body.folder === 'hostel' || body.folder === 'lost-found') && !/\.(jpe?g|png|webp)$/i.test(body.fileName)) {
           context.addIssue({
             code: 'custom',
             path: ['fileName'],
-            message: 'Hostel photos must be JPEG, PNG, or WebP images.',
+            message: 'Photos must be JPEG, PNG, or WebP images.',
+          });
+        }
+        if (body.folder === 'notes' && !/\.(pdf|pptx?|docx?|xlsx?|txt|md|csv)$/i.test(body.fileName)) {
+          context.addIssue({
+            code: 'custom',
+            path: ['fileName'],
+            message: 'Notes files must be PDF, PPT, PPTX, DOC, DOCX, XLS, XLSX, TXT, MD, or CSV.',
           });
         }
       }),
@@ -208,7 +317,10 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
     handler: async (request) => {
       const supabase = getSupabaseAdmin();
       const safeFile = request.body.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const objectPath = `${request.body.folder}/${request.currentUser!.id}/${Date.now()}-${safeFile}`;
+      const fileKey = request.body.folder === 'lost-found'
+        ? randomUUID() + safeFile.slice(safeFile.lastIndexOf('.')).toLowerCase()
+        : `${Date.now()}-${safeFile}`;
+      const objectPath = `${request.body.folder}/${request.currentUser!.id}/${fileKey}`;
 
       const { data, error } = await supabase.storage
         .from(env.SUPABASE_STORAGE_BUCKET)
@@ -223,11 +335,11 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         path: objectPath,
         signedUrl: data.signedUrl,
         token: data.token,
-        ...(request.body.folder === 'hostel'
+        ...(request.body.folder === 'hostel' || request.body.folder === 'lost-found'
           ? {
               uploadConstraints: {
-                maxBytes: 5 * 1024 * 1024,
-                allowedContentTypes: ['image/jpeg', 'image/png', 'image/webp'],
+                maxBytes: maxPhotoBytes,
+                allowedContentTypes: photoTypes,
               },
             }
           : {}),

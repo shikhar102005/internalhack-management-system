@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowDown, CalendarDays, Clock3, MapPin, Search, Users } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
+import { usePageLog } from '../components/PageLog.tsx';
 import { apiRequest, getStoredSession, type MeetupRecord } from '../lib/api.ts';
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
 import { MeetupForm } from './events/CommunityForms.tsx';
@@ -73,7 +74,7 @@ export function EventsPage() {
   const [meetups, setMeetups] = useState<Feed<Meetup>>(emptyFeed);
   const [version, setVersion] = useState(0);
   const [pending, setPending] = useState('');
-  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const log = usePageLog();
   const [formOpen, setFormOpen] = useState(false);
   const account = session?.accessToken;
 
@@ -98,19 +99,21 @@ export function EventsPage() {
           }
         })
         .catch(() => {
-          if (!signal.aborted) update({ items: [], loading: false, failed: true });
+          if (!signal.aborted) {
+            update({ items: [], loading: false, failed: true });
+            log({ text: 'Could not load ' + path.split('/').at(-1) + '.', error: true });
+          }
         });
     }
     load<ClubRecord>(api + '/clubs', (data) => data.clubs, setClubs);
     load<Meetup>(api + '/meetups', (data) => data.meetups, setMeetups);
     return () => controller.abort();
-  }, [account, version]);
+  }, [account, version, log]);
 
   function changeSection(view: string) {
     setQuery('');
     setCategory('');
     setFormOpen(false);
-    setNotice(undefined);
     setParams(view === 'vtop' ? {} : { view });
   }
 
@@ -123,7 +126,6 @@ export function EventsPage() {
   async function act({ key, path, success, body, onSuccess }: ActivityAction) {
     if (pending) return;
     setPending(key);
-    setNotice(undefined);
     try {
       const response = await apiRequest<{ vtopSyncMessage?: string }>(path, {
         method: 'POST',
@@ -131,10 +133,10 @@ export function EventsPage() {
       });
       onSuccess?.();
       setFormOpen(false);
-      setNotice({ text: response.vtopSyncMessage ?? success });
+      log({ text: response.vtopSyncMessage ?? success });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
-      setNotice({
+      log({
         error: true,
         text: message && !message.includes('\n') ? message : 'That action could not be completed. Try again.',
       });
@@ -236,11 +238,6 @@ export function EventsPage() {
             {formOpen && session && section === 'meetups' && (
               <MeetupForm pending={pending === 'create'}
                 submit={(body) => act({ key: 'create', path: api + '/meetups', success: 'Meetup created.', body })} />
-            )}
-            {notice && (
-              <p className={`events-feedback${notice.error ? ' events-error' : ''}`} role={notice.error ? 'alert' : 'status'}>
-                {notice.text}
-              </p>
             )}
             {currentFeed.failed ? (
               <div className="events-empty" role="status">

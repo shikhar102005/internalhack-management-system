@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Clock, FileSearch, Play, ShieldAlert, Upload } from 'lucide-react';
+import { Clock, FileSearch, Play, Upload } from 'lucide-react';
 import {
   defaultNsVenueType, findNsAcademicBlock, findNsWorkCategory, nsAcademicBlocks, nsVenueTypes, nsWorkCategories,
   type NsAcademicBlock, type NsVenueType, type NsWorkCategory,
 } from '../../../shared/ns-options.ts';
 import { apiRequest, getStoredSession, type StoredSession, type VtopStatusResponse } from '../lib/api.ts';
 import { DashboardPage, DashboardPages, dashboardError } from '../components/DashboardPage.tsx';
+import { usePageLog } from '../components/PageLog.tsx';
 
 interface ScannedPreview {
   school?: string;
@@ -54,11 +55,8 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function fetchNsContext() {
-  return Promise.all([
-    apiRequest<VtopStatusResponse>('/api/v1/integration/vtop/status').catch(() => null),
-    apiRequest<{ submissions: SubmissionRecord[] }>('/api/v1/integration/forms/submissions').catch(() => null),
-  ]);
+function fetchVtopStatus() {
+  return apiRequest<VtopStatusResponse>('/api/v1/integration/vtop/status').catch(() => null);
 }
 
 export function NsAutofillPage() {
@@ -82,7 +80,7 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
   const [scanning, setScanning] = useState(false);
   const [filling, setFilling] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const log = usePageLog();
 
   const [confidence, setConfidence] = useState<'HIGH' | 'MEDIUM' | 'LOW' | null>(null);
   const [rawText, setRawText] = useState('');
@@ -101,8 +99,6 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
   const [submitted, setSubmitted] = useState(false);
   const submissionAttempt = useRef<{ payload: string; id: string } | null>(null);
   const busySubmitting = useRef(false);
-  const [portalMessage, setPortalMessage] = useState('');
-  const [submissions, setSubmissions] = useState<SubmissionRecord[]>([]);
 
   const hasSession = Boolean(session);
   const academicBlock = selectedBlock || findNsAcademicBlock(venue) || '';
@@ -111,19 +107,18 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
   const canSubmit = hasSession && vtopConnected === true && !scanning && !filling && !submitted &&
     validRange && (!needsRoom || Boolean(venue.trim())) && [faculty, workRelatedTo, briefDetail].every((value) => value.trim());
 
-  const applyContext = useCallback(([status, history]: Awaited<ReturnType<typeof fetchNsContext>>) => {
+  const applyVtopStatus = useCallback((status: VtopStatusResponse | null) => {
     if (status) setVtopConnected(status.portal === 'VTOP' && (status.hasActiveSession ?? status.connected));
-    if (history) setSubmissions(history.submissions.filter((record) => record.template?.code === 'NS_LATE_HOUR'));
   }, []);
 
   useEffect(() => {
     if (!hasSession) return;
     let active = true;
-    void fetchNsContext().then((context) => {
-      if (active) applyContext(context);
+    void fetchVtopStatus().then((status) => {
+      if (active) applyVtopStatus(status);
     });
     return () => { active = false; };
-  }, [applyContext, hasSession]);
+  }, [applyVtopStatus, hasSession]);
 
   async function handleImagePick(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -135,8 +130,6 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
     }
     setScanning(true);
     setError('');
-    setNotice('');
-    setPortalMessage('');
     setConfidence(null);
     setRawText('');
     setSubmitted(false);
@@ -161,10 +154,10 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
       setToTime(p.toTime);
       setRawText(p.rawText);
       setConfidence(p.confidence);
-      setNotice(p.rawText ? 'Review the extracted details and complete any blank fields before applying.' :
-        'No text was detected. Try a clearer screenshot or enter the details below.');
+      log({ text: p.rawText ? 'Notice scanned. Review the extracted details before applying.' :
+        'No text was detected. Try a clearer screenshot or enter the details manually.', error: !p.rawText });
     } catch (err: unknown) {
-      setError(dashboardError(err, 'Failed to scan the notice.'));
+      log({ text: dashboardError(err, 'Failed to scan the notice.'), error: true });
       setSchool(''); setFaculty(''); setVenueType(defaultNsVenueType); setSelectedBlock(''); setVenue('');
       setWorkRelatedTo(''); setBriefDetail(''); setFromDate(''); setToDate(''); setFromTime(''); setToTime('');
     } finally {
@@ -178,8 +171,6 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
     busySubmitting.current = true;
     setFilling(true);
     setError('');
-    setNotice('');
-    setPortalMessage('');
     const payload = {
       ...(school.trim() ? { school: school.trim() } : {}),
       faculty: faculty.trim(), venueType, academicBlock: academicBlock || undefined,
@@ -195,21 +186,23 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
         method: 'POST',
         body: JSON.stringify({ ...payload, requestId: submissionAttempt.current.id }),
       });
-      setPortalMessage(res.portalMessage ?? '');
       if (res.status === 'SENT' || res.status === 'SUBMITTED') {
         setSubmitted(true);
-        setNotice('Late-hour application sent to VTOP.');
+        log({ text: 'Late-hour application sent to VTOP.' });
       } else if (res.status === 'UNCONFIRMED' || res.status === 'IN_PROGRESS') {
         setSubmitted(true);
-        setError(res.message);
+        log({ text: res.message, error: true });
       } else {
-        setError(res.message);
+        log({ text: res.message, error: true });
         if (res.sessionExpired) setVtopConnected(false);
         if (res.status === 'FAILED') submissionAttempt.current = null;
       }
-      applyContext(await fetchNsContext());
+      if (res.portalMessage && res.portalMessage !== res.message) {
+        log({ text: 'VTOP: ' + res.portalMessage });
+      }
+      applyVtopStatus(await fetchVtopStatus());
     } catch (err: unknown) {
-      setError(dashboardError(err, 'Could not complete the VTOP application request.'));
+      log({ text: dashboardError(err, 'Could not complete the VTOP application request.'), error: true });
     } finally {
       busySubmitting.current = false;
       setFilling(false);
@@ -233,38 +226,6 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
         ) : undefined
       }
     >
-      {error && (
-        <div role="alert" className="dash-feedback dash-error dash-row dash-between">
-          <div className="dash-row">
-            <ShieldAlert aria-hidden="true" />
-            <span>{error}</span>
-          </div>
-          {(vtopConnected === false || /Access Denied|expired|Reconnect VTOP/i.test(error)) && (
-            <Link
-              to="/dashboard/notifications"
-              className="dash-button"
-              style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-            >
-              Reconnect VTOP
-            </Link>
-          )}
-        </div>
-      )}
-      {notice && (
-        <div role="status" className="dash-feedback dash-row">
-          <CheckCircle2 aria-hidden="true" />
-          <span>{notice}</span>
-        </div>
-      )}
-      {portalMessage && (
-        <div className="dash-feedback dash-row">
-          <ShieldAlert aria-hidden="true" />
-          <span>
-            <strong>VTOP Portal Message:</strong> {portalMessage}
-          </span>
-        </div>
-      )}
-
       <div className="dash-panel">
         <div className="dash-cards">
           <section className="dash-card dash-form">
@@ -302,6 +263,7 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
               />
             )}
             {scanning && <p className="dash-row" role="status"><FileSearch aria-hidden="true" /> Reading the notice…</p>}
+            {error && <p className="dash-error" role="alert">{error}</p>}
             {rawText && (
               <details className="dash-meta">
                 <summary className="cursor-pointer font-semibold">View scanned OCR text</summary>
@@ -450,22 +412,45 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
         </div>
       </div>
 
-      <div className="dash-panel">
+    </DashboardPage>
+  );
+}
+
+export function NsSubmissionHistory() {
+  const token = getStoredSession()?.accessToken;
+  const [records, setRecords] = useState<SubmissionRecord[]>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    void apiRequest<{ submissions: SubmissionRecord[] }>('/api/v1/integration/forms/submissions', {
+      token, signal: controller.signal, cache: 'no-store',
+    }).then(({ submissions }) => {
+      if (!controller.signal.aborted) setRecords(submissions.filter((record) => record.template?.code === 'NS_LATE_HOUR'));
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [token]);
+
+  return <section className="page-log-history" aria-label="NS submission history">
         <div className="dash-row dash-between">
-          <h2>Recent Autofill Submissions</h2>
-          <span className="dash-chip">{submissions.length} record(s)</span>
+          <h3>Recent Autofill Submissions</h3>
+          {records && <span className="dash-chip">{records.length} records</span>}
         </div>
-        {!session ? (
-          <div className="dash-empty">Sign in to view your NS form autofill history.</div>
-        ) : (
+        {!token ? <p>Sign in to view your NS form autofill history.</p> :
+          failed ? <p role="status">Could not load submission history. Reopen the log to retry.</p> :
+          !records ? <p role="status">Loading submissions…</p> :
           <DashboardPages
-            items={submissions}
+            items={records}
+            limit={2}
             label="NS submissions"
             empty="No NS form autofill submissions yet."
             renderItem={(sub) => (
               <article className="dash-card" key={sub.id}>
                 <header className="dash-row dash-between">
-                  <h3>{String(sub.filledData.workRelatedTo ?? sub.template?.title ?? 'NS Request')}</h3>
+                  <h4>{String(sub.filledData.workRelatedTo ?? sub.template?.title ?? 'NS Request')}</h4>
                   <span
                     className={`dash-chip ${sub.status === 'SENT' || sub.status === 'SUBMITTED'
                       ? 'dash-chip-good'
@@ -483,9 +468,6 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
                 </p>
               </article>
             )}
-          />
-        )}
-      </div>
-    </DashboardPage>
-  );
+          />}
+  </section>;
 }

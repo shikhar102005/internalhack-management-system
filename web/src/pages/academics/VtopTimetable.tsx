@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CalendarDays, MapPin } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiRequestError, apiRequest, vtopFeedsEndpoint } from '../../lib/api.ts';
+import { usePageLog } from '../../components/PageLog.tsx';
 import { messageFrom } from './data.ts';
 import { defaultTimetableDay, TimetableDayPicker, timetableDays } from './TimetableDayPicker.tsx';
 import { timetableClock, vtopDaySessions, type VtopDaySlot } from './vtop-day.ts';
@@ -9,7 +10,6 @@ import { timetableClock, vtopDaySessions, type VtopDaySlot } from './vtop-day.ts
 const endpoint = '/__vitsy/vtop-timetable';
 const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const keyPattern = /^[a-f0-9]{64}$/;
-const syncedAt = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 
 function validSlot(value: unknown): value is VtopDaySlot {
   if (!value || typeof value !== 'object') return false;
@@ -38,18 +38,19 @@ export function usePrivateTimetable(accountId: string) {
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
   const fragment = new URLSearchParams(hash.slice(1));
   const key = fragment.get('vtopTimetable');
-  const fromLink = local && key && keyPattern.test(key) ? key : null;
-  const attachKey = accountId !== 'guest' && fragment.get('attach') === '1' ? fromLink : null;
-  const accessKey = local ? fromLink ?? sessionStorage.getItem(storageKey) : null;
+  const allowPrivateStorage = accountId !== 'guest';
+  const fromLink = allowPrivateStorage && local && key && keyPattern.test(key) ? key : null;
+  const attachKey = allowPrivateStorage && fragment.get('attach') === '1' ? fromLink : null;
+  const accessKey = allowPrivateStorage && local ? fromLink ?? sessionStorage.getItem(storageKey) : null;
   const finishAttachment = useCallback(() => {
     void navigate({ pathname, search }, { replace: true });
   }, [navigate, pathname, search]);
 
   useEffect(() => {
-    if (!fromLink || attachKey) return;
+    if (!fromLink || attachKey || !allowPrivateStorage) return;
     sessionStorage.setItem(storageKey, fromLink);
     finishAttachment();
-  }, [attachKey, fromLink, finishAttachment, storageKey]);
+  }, [allowPrivateStorage, attachKey, fromLink, finishAttachment, storageKey]);
 
   function forget() {
     sessionStorage.removeItem(storageKey);
@@ -61,17 +62,17 @@ export function usePrivateTimetable(accountId: string) {
 
 export function AttachVtopTimetable({ credential, privateKey, onFinish }: { credential: string; privateKey: string; onFinish: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const log = usePageLog();
   async function attach() {
     setBusy(true);
-    setError('');
     try {
       await apiRequest(endpoint, {
         method: 'POST', token: credential, renewSession: true, headers: { 'X-VITSY-Timetable-Link': privateKey },
       });
+      log({ text: 'VTOP timetable linked.' });
       onFinish();
     } catch (failure) {
-      setError(messageFrom(failure, 'Couldn’t link this timetable.'));
+      log({ text: messageFrom(failure, 'Couldn’t link this timetable.'), error: true });
       setBusy(false);
     }
   }
@@ -83,16 +84,20 @@ export function AttachVtopTimetable({ credential, privateKey, onFinish }: { cred
       <button type="button" className="academic-button" disabled={busy} onClick={() => void attach()}>{busy ? 'Linking…' : 'Link timetable'}</button>
       <button type="button" className="academic-button academic-secondary" disabled={busy} onClick={onFinish}>Cancel</button>
     </div>
-    {error && <p className="academic-error" role="alert">{error}</p>}
   </section>;
 }
 
-export function VtopTimetable({ credential, account = false, local = false, onClose }: { credential: string; account?: boolean; local?: boolean; onClose?: () => void }) {
+export function VtopTimetable({ credential, account = false, onClose }: { credential: string; account?: boolean; local?: boolean; onClose?: () => void }) {
+  const log = usePageLog();
   const [selectedDay, setDay] = useState<number>();
-  const [feed, setFeed] = useState<LocalTimetableFeed>();
-  const [loading, setLoading] = useState(true);
+  const [feedState, setFeedState] = useState<{ key: string; feed: LocalTimetableFeed }>();
+  const requestKey = `${account ? 'account' : 'local'}:${credential}`;
+  const matched = credential && feedState?.key === requestKey ? feedState.feed : undefined;
+  const feed = matched;
+  const loading = Boolean(credential) && !matched;
 
   useEffect(() => {
+    if (!credential) return;
     const controller = new AbortController();
     const { signal } = controller;
     let pending = false;
@@ -101,28 +106,24 @@ export function VtopTimetable({ credential, account = false, local = false, onCl
       pending = true;
       try {
         const options = { token: credential, renewSession: account, cache: 'no-store', signal } as const;
-        let next: LocalTimetableFeed;
-        if (account) {
-          const data = await apiRequest<{ timetable: LocalTimetableFeed }>(vtopFeedsEndpoint, options);
-          next = data.timetable;
-          if (local && !next.snapshot && (next.state === 'not-connected' || next.state === 'unavailable')) {
-            const legacy = await apiRequest<LocalTimetableFeed>(endpoint, options).catch(() => null);
-            if (legacy?.snapshot) next = next.state === 'not-connected' ? legacy : { ...next, snapshot: legacy.snapshot };
-            else if (next.state === 'not-connected' && legacy?.state === 'connecting') next = legacy;
-          }
-        } else {
-          next = await apiRequest<LocalTimetableFeed>(endpoint, options);
-        }
+        const next: LocalTimetableFeed = account
+          ? (await apiRequest<{ timetable: LocalTimetableFeed }>(vtopFeedsEndpoint, options)).timetable
+          : await apiRequest<LocalTimetableFeed>(endpoint, options);
         if (!signal.aborted) {
-          setFeed(next);
+          setFeedState({ key: requestKey, feed: next });
         }
       } catch (failure) {
         if (!signal.aborted) {
           const blocked = account ? blockedSession(failure) : undefined;
-          setFeed((current) => blocked ?? { state: 'request-failed', snapshot: current?.snapshot ?? null });
+          setFeedState((current) => ({
+            key: requestKey,
+            feed: blocked ?? {
+              state: 'request-failed',
+              snapshot: current?.key === requestKey ? current.feed.snapshot ?? null : null,
+            },
+          }));
         }
       } finally {
-        if (!signal.aborted) setLoading(false);
         pending = false;
       }
     }
@@ -134,11 +135,19 @@ export function VtopTimetable({ credential, account = false, local = false, onCl
       window.clearInterval(timer);
       window.removeEventListener('focus', check);
     };
-  }, [account, credential, local]);
+  }, [account, credential, requestKey]);
 
   const snapshot = feed?.snapshot;
   const valid = snapshot?.source === 'VTOP' && typeof snapshot.semester === 'string' &&
     Number.isFinite(Date.parse(snapshot.capturedAt)) && Array.isArray(snapshot.slots) && snapshot.slots.every(validSlot);
+  const capturedAt = valid ? snapshot.capturedAt : undefined;
+  const state = feed?.state;
+  useEffect(() => {
+    if (capturedAt) log({ text: 'VTOP timetable last synced.', timestamp: capturedAt, key: 'vtop-timetable:' + capturedAt });
+    if (state === 'needs-sign-in' || state === 'unavailable' || state === 'request-failed') {
+      log({ text: emptyAccountMessage(state), error: true, key: 'vtop-timetable-state' });
+    }
+  }, [capturedAt, state, log]);
   const lastDay = valid ? snapshot.slots.reduce((last, slot) => Math.max(last, slot.dayOfWeek), 5) : 5;
   const day = selectedDay && selectedDay <= lastDay ? selectedDay : defaultTimetableDay(valid ? snapshot.slots : [], lastDay);
   const slots = valid ? vtopDaySessions(snapshot.slots, day) : [];
@@ -174,14 +183,7 @@ export function VtopTimetable({ credential, account = false, local = false, onCl
             )) : <p className="academic-state">No VTOP classes for this day.</p>}
           </section>
           <footer className="academic-vtop-sync">
-            <div>
-              <strong>{snapshot.semester}</strong>
-              <p role="status">Last synced <time dateTime={snapshot.capturedAt}>{syncedAt.format(new Date(snapshot.capturedAt))} IST</time></p>
-              {feed?.state === 'not-connected' && <p>Connect VTOP to enable automatic updates.</p>}
-              {(feed?.state === 'unavailable' || feed?.state === 'needs-sign-in' || feed?.state === 'request-failed') && <p role="status">
-                {feed.state === 'needs-sign-in' ? 'Reconnect VTOP to refresh these classes.' : 'The latest refresh failed. Showing your last synced classes.'}
-              </p>}
-            </div>
+            <strong>{snapshot.semester}</strong>
             {connectionButton}
           </footer>
         </>

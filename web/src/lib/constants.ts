@@ -36,7 +36,7 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
     id: 'utilities',
     label: 'Utilities',
     to: '/dashboard/utilities',
-    description: 'Marketplace, lost & found, collaborators & campus directory',
+    description: 'Lost & found, collaborators & campus directory',
   },
   {
     id: 'transport',

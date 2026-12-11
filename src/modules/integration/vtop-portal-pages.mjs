@@ -119,8 +119,9 @@ export function eventsMenu(page) {
   return page.locator('.hmenuItem').filter({ hasText: /^\s*Events\s*$/ });
 }
 
-export function readVtopEventPage() {
-  const listing = document.querySelector('#dataTable1');
+export function readVtopEventPage(registeredTable = false) {
+  const listing = document.querySelector(registeredTable ? '#dataTable2' : '#dataTable1');
+  if (registeredTable && !listing) return [];
   if (!listing?.tHead || !listing.tBodies.length) throw new Error('Event listing unavailable');
   const headers = [...listing.tHead.rows[0].cells].map((cell) => cell.innerText.trim());
   const columns = ['Association', 'Event Title', 'Description', 'Event Date', 'Event Time', 'Registration Date', 'Venue'];
@@ -132,21 +133,32 @@ export function readVtopEventPage() {
   }
   if (!rows.length || rows.some((row) => row.cells.length !== headers.length)) throw new Error('Unexpected VTOP event rows');
 
-  return rows.map((row) => {
+  return rows.flatMap((row) => {
     const cell = (column) => row.cells[headers.indexOf(column)];
     const text = (column) => cell(column).innerText.replace(/\s+/g, ' ').trim() || null;
     const title = text('Event Title');
     if (!title) throw new Error('VTOP event is missing a title');
-    const target = cell('Description').querySelector('button[data-toggle="modal"]')?.getAttribute('data-target');
-    return {
-      id: target?.match(/^#([A-Z]{2,8}\d{6,20})$/)?.[1] ?? null,
+    const actionColIndex = headers.findIndex((name) => /^(action|status|register|registration status)$/i.test(name));
+    const actionText = actionColIndex >= 0
+      ? row.cells[actionColIndex]?.innerText.replace(/\s+/g, ' ').trim() ?? ''
+      : '';
+    if (/\b(?:limit\s*exceeded|closed)\b/i.test(actionText)) {
+      return [];
+    }
+    const target = cell('Description').querySelector('button[data-toggle="modal"],button[data-bs-toggle="modal"]');
+    const id = (target?.getAttribute('data-target') ?? target?.getAttribute('data-bs-target'))?.match(/^#([A-Z]{2,8}\d{6,20})$/)?.[1] ?? null;
+    const registeredButton = [...row.querySelectorAll('button, a, span')].some((el) =>
+      /^\s*(?:already\s*)?registered\s*$/i.test(el.textContent?.trim() ?? ''));
+    return [{
+      id,
       title,
       organizer: text('Association'),
       venue: text('Venue'),
       eventDate: text('Event Date'),
       eventTime: text('Event Time'),
       registrationDate: text('Registration Date'),
-    };
+      registered: registeredButton || /^(?:already\s*)?registered$/i.test(actionText),
+    }];
   });
 }
 
@@ -174,16 +186,26 @@ export async function captureVtopEvents(page) {
   const current = page.locator(`${wrapper} [aria-current="page"]`);
   const next = page.locator(`${wrapper} .page-link`).filter({ hasText: /^\s*Next\s*$/ });
   const events = new Map();
+  const eventKey = (event) => event.id ?? createHash('sha256').update(JSON.stringify([
+    event.title, event.organizer, event.venue, event.eventDate, event.eventTime,
+  ])).digest('hex');
 
   for (let index = 0; index < 20; index += 1) {
     for (const event of await page.evaluate(readVtopEventPage)) {
-      const key = event.id ?? createHash('sha256').update(JSON.stringify([
-        event.title, event.organizer, event.venue, event.eventDate, event.eventTime,
-      ])).digest('hex');
+      const key = eventKey(event);
       events.set(key, { ...event, id: key });
     }
     if (events.size > 1000) throw new Error('Too many VTOP events to validate the snapshot');
     if (await next.getAttribute('aria-disabled') === 'true') {
+      const registeredSize = page.locator('select[name="dataTable2_length"]');
+      if (await registeredSize.count()) await registeredSize.selectOption('100', { timeout: 1500 }).catch(() => undefined);
+      const now = Date.now();
+      for (const event of await page.evaluate(readVtopEventPage, true)) {
+        const date = event.eventDate?.match(/\d{1,2}-[A-Za-z]{3}-\d{4}/g)?.at(-1);
+        if (!event.registered || !date || !(Date.parse(`${date} 23:59:59 GMT+0530`) >= now)) continue;
+        const key = eventKey(event);
+        events.set(key, { ...event, id: key });
+      }
       return { source: 'VTOP', version: 1, capturedAt: new Date().toISOString(), events: [...events.values()] };
     }
     const previous = await current.innerText();
@@ -196,3 +218,110 @@ export async function captureVtopEvents(page) {
   throw new Error('Too many pages to verify the full event snapshot');
 }
 
+function readVtopRegistrationRow({ selector, eventId, title }) {
+  const listing = document.querySelector(selector);
+  if (!listing?.tHead || !listing.tBodies.length) return null;
+  const headers = [...listing.tHead.rows[0].cells].map((cell) => cell.innerText.trim());
+  const titleIndex = headers.indexOf('Event Title');
+  const descriptionIndex = headers.indexOf('Description');
+  const actionIndex = headers.findIndex((header) => /^(?:register|status|action|registration status)$/i.test(header));
+  if (titleIndex < 0 || actionIndex < 0) return null;
+
+  const normalize = (value) => value.replace(/\s+/g, ' ').trim().toLowerCase();
+  const rows = [...listing.tBodies[0].rows].flatMap((row, rowIndex) => {
+    const name = normalize(row.cells[titleIndex]?.innerText ?? '');
+    const description = row.cells[descriptionIndex]?.querySelector('[data-target], [data-bs-target]');
+    const rowId = (description?.getAttribute('data-target') ?? description?.getAttribute('data-bs-target'))?.match(/^#([A-Z]{2,8}\d{6,20})$/)?.[1];
+    const matches = eventId && rowId ? eventId === rowId : name === title;
+    if (!matches || row.cells.length !== headers.length) return [];
+    return [{ rowIndex, actionIndex, status: normalize(row.cells[actionIndex].innerText) }];
+  });
+  return rows.length === 1 ? rows[0] : null;
+}
+
+/**
+ * Submit the event through its official VTOP button and verify the exact registration row.
+ * @param {import('playwright-core').Page} page
+ * @param {{ eventId?: string; title: string }} target
+ */
+export async function registerVtopEventOnPage(page, target) {
+  await openEventListing(page);
+  const eventId = target.eventId && /^[A-Z]{2,8}\d{6,20}$/.test(target.eventId) ? target.eventId : null;
+  const title = target.title.replace(/\s+/g, ' ').trim().toLowerCase();
+  const registeredTable = '#dataTable2';
+  const registeredSearch = page.locator('#dataTable2_wrapper input[type="search"]');
+  const readRow = (selector) => page.evaluate(readVtopRegistrationRow, { selector, eventId, title });
+  const isRegistered = (row) => /^(?:already )?registered(?: successfully)?$/.test(row?.status ?? '');
+
+  const findRegistered = async () => {
+    if (!await page.locator(registeredTable).count()) return false;
+    if (isRegistered(await readRow(registeredTable))) return true;
+    if (await registeredSearch.count()) {
+      await registeredSearch.fill(target.title.trim(), { timeout: 1500 });
+      return isRegistered(await readRow(registeredTable));
+    }
+    return false;
+  };
+
+  if (await findRegistered()) {
+    return { registered: true, alreadyRegistered: true, message: 'Already registered on VTOP for this event.' };
+  }
+
+  const pageSize = page.locator('select[name="dataTable1_length"]');
+  if (await pageSize.count()) await pageSize.selectOption('100', { timeout: 1500 }).catch(() => undefined);
+  const next = page.locator(wrapper + ' .page-link').filter({ hasText: /^\s*Next\s*$/ });
+  const current = page.locator(wrapper + ' [aria-current="page"]');
+
+  for (let index = 0; index < 20; index += 1) {
+    const match = await readRow(table);
+    if (match) {
+      if (isRegistered(match)) return { registered: true, alreadyRegistered: true, message: 'Already registered on VTOP for this event.' };
+      if (/\blimit\s*exceeded\b|\bfull\b/i.test(match.status)) throw new Error('VTOP_EVENT_FULL');
+      if (/\bclosed\b/i.test(match.status)) throw new Error('VTOP_EVENT_CLOSED');
+      const cell = page.locator(table + ' tbody tr').nth(match.rowIndex).locator('td').nth(match.actionIndex);
+      const action = cell.getByRole('button', { name: 'Register', exact: true });
+      if (await action.count() !== 1 || !await action.isVisible() || !await action.isEnabled()) {
+        throw new Error('NO_VTOP_REGISTER_ACTION');
+      }
+
+      const response = page.waitForResponse((candidate) => {
+        const url = new URL(candidate.url());
+        return url.origin === new URL(portal).origin &&
+          url.pathname === '/vtop/event/swf/registered/doEventRegistraiton' &&
+          candidate.request().method() === 'POST';
+      }, { timeout: 8000 }).catch(() => null);
+      // Invoke the portal's own Register button once. An overlay on this table can intercept pointer clicks.
+      await action.dispatchEvent('click', undefined, { timeout: 2000 });
+      const submission = await response;
+      if (submission?.status() === 401 || /\/(?:login|prelogin)\b/i.test(new URL(page.url()).pathname)) {
+        throw new Error('VTOP_SESSION_EXPIRED');
+      }
+      if (submission?.ok()) {
+        const registeredRow = page.locator(registeredTable + ' tbody tr').filter({
+          has: page.getByRole('cell', { name: target.title, exact: true }),
+          hasText: /\bregistered\b/i,
+        });
+        await registeredRow.first().waitFor({ state: 'attached', timeout: 2500 }).catch(() => undefined);
+        if (await findRegistered() || isRegistered(await readRow(table))) {
+          return { registered: true, alreadyRegistered: false, message: 'Registered on VTOP.' };
+        }
+      }
+
+      // The POST can succeed even if the table replacement is late. Refresh read-only and never submit twice.
+      await openEventListing(page).catch(() => undefined);
+      if (await findRegistered() || isRegistered(await readRow(table))) {
+        return { registered: true, alreadyRegistered: false, message: 'Registered on VTOP.' };
+      }
+      throw new Error('VTOP_REGISTRATION_UNVERIFIED');
+    }
+
+    if (await next.count() === 0 || await next.getAttribute('aria-disabled') === 'true') break;
+    const previous = await current.innerText();
+    await next.press('Enter');
+    await page.waitForFunction((value) => {
+      const active = document.querySelector('#dataTable1_wrapper [aria-current="page"]');
+      return active && active.textContent.trim() !== value;
+    }, previous.trim());
+  }
+  throw new Error('EVENT_NOT_FOUND');
+}

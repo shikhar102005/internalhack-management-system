@@ -176,7 +176,6 @@
 .events-vtop-status > span { flex: 1 1 15rem; }
 .events-vtop-board .events-card { gap: .35rem; }
 .events-vtop-board .events-card-footer { margin-top: .2rem; }
-
 .events-toolbar,
 .events-actions {
   display: flex;

@@ -2,8 +2,9 @@ import type { Page } from 'playwright-core';
 import type { UserProfile } from '../../generated/prisma/client.js';
 import { Errors } from '../../lib/errors.js';
 import { decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
-import { captureVtopEvents, captureVtopTimetable, openEventListing, readVtopTimetablePage } from './vtop-portal-pages.mjs';
+import { captureVtopEvents, captureVtopTimetable, openEventListing, readVtopTimetablePage, registerVtopEventOnPage } from './vtop-portal-pages.mjs';
 import type { VtopCookie } from './vtop-live.service.js';
+import type { AcademicCalendarSnapshot } from '../../../shared/academic-calendar.js';
 
 export const vtopStudentDashboard = 'https://vtop.vit.ac.in/vtop/content';
 
@@ -29,6 +30,7 @@ interface VtopConnection {
   csrfToken: string;
   feeds?: VtopFeeds;
   registration?: string;
+  calendar?: AcademicCalendarSnapshot;
 }
 
 const registrationPattern = /^\d{2}[A-Z]{2,5}\d{3,7}$/i;
@@ -76,14 +78,37 @@ export function updateVtopFeeds(capture: VtopStudentCapture | undefined, previou
 
 export function expiredVtopConnection(encrypted: string | null): string | null {
   const previous = readVtopConnection(encrypted);
-  return previous?.feeds ? saveVtopConnection({ ...previous, cookies: [], csrfToken: '' }) : null;
+  return previous && (previous.feeds || previous.calendar)
+    ? saveVtopConnection({ ...previous, cookies: [], csrfToken: '' }) : null;
 }
 
-export async function captureVtopStudentData(
-  page: Page,
-  expectedRegistration?: string,
-  cachedTimetable: TimetableSnapshot | null = null
-): Promise<VtopStudentCapture | null> {
+export interface VtopCaptureOptions {
+  syncTimetable?: boolean;
+  syncEvents?: boolean;
+}
+
+export function markVtopEventRegistered(encrypted: string | null, eventId: string, _title?: string): string | null {
+  const previous = readVtopConnection(encrypted);
+  const eventsSnapshot = previous?.feeds?.events.snapshot;
+  if (!previous?.feeds || !eventsSnapshot) return encrypted;
+  const nextEvents = eventsSnapshot.events.map((event) =>
+    event.id === eventId
+      ? { ...event, registered: true }
+      : event
+  );
+  return saveVtopConnection({
+    ...previous,
+    feeds: {
+      ...previous.feeds,
+      events: {
+        ...previous.feeds.events,
+        snapshot: { ...eventsSnapshot, events: nextEvents },
+      },
+    },
+  });
+}
+
+export async function verifySignedInVtopStudent(page: Page, expectedRegistration?: string): Promise<string | null> {
   const portal = new URL(vtopStudentDashboard);
   if (new URL(page.url()).origin !== portal.origin) return null;
   const identity = await page.locator('#navbarDropdown').textContent({ timeout: 6000 }).catch(() => null);
@@ -96,19 +121,52 @@ export async function captureVtopStudentData(
   if (expectedRegistration && registration.toUpperCase() !== expectedRegistration.toUpperCase()) {
     throw Errors.forbidden('VTOP signed in as a different student. Reconnect using your own VTOP registration number.');
   }
+  return registration.toUpperCase();
+}
 
-  // Check Time Table first while already on /vtop/content so same-semester syncs skip table loading
-  // and only navigate once for Events without reloading the dashboard shell.
-  const timetableResult = await captureVtopTimetable(page, cachedTimetable).catch(() => null);
-  const timetable = (timetableResult?.snapshot ?? null) as TimetableSnapshot | null;
-  const timetableSkipped = Boolean(timetableResult?.skipped);
+export async function captureVtopStudentData(
+  page: Page,
+  expectedRegistration?: string,
+  cachedTimetable: TimetableSnapshot | null = null,
+  options: VtopCaptureOptions = {}
+): Promise<VtopStudentCapture | null> {
+  const registration = await verifySignedInVtopStudent(page, expectedRegistration);
+  if (!registration) return null;
 
-  const events = await openEventListing(page)
-    .catch(() =>
-      page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 15_000 }).then(() => openEventListing(page))
-    )
-    .then(() => captureVtopEvents(page))
-    .catch(() => null);
+  const hasCachedTimetable = Boolean(cachedTimetable && Array.isArray(cachedTimetable.slots) && cachedTimetable.slots.length > 0);
+  const shouldFetchTimetable = Boolean(options.syncTimetable) || !hasCachedTimetable;
 
-  return { registration: registration.toUpperCase(), events, timetable, timetableSkipped };
+  let timetable: TimetableSnapshot | null = cachedTimetable;
+  let timetableSkipped = !shouldFetchTimetable;
+
+  if (shouldFetchTimetable) {
+    const timetableResult = await captureVtopTimetable(
+      page,
+      options.syncTimetable ? null : cachedTimetable
+    ).catch(() => null);
+    timetable = (timetableResult?.snapshot ?? (options.syncTimetable ? cachedTimetable : null)) as TimetableSnapshot | null;
+    timetableSkipped = Boolean(timetableResult?.skipped);
+  }
+
+  let events: EventsSnapshot | null = null;
+  if (options.syncEvents !== false) {
+    events = await openEventListing(page)
+      .catch(() =>
+        page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 15_000 }).then(() => openEventListing(page))
+      )
+      .then(() => captureVtopEvents(page))
+      .catch(() => null);
+  }
+
+  return { registration, events, timetable, timetableSkipped };
+}
+
+export async function registerVtopEventWithPage(
+  page: Page,
+  expectedRegistration: string | undefined,
+  target: { eventId: string; title: string }
+): Promise<{ registered: boolean; alreadyRegistered: boolean; message: string } | null> {
+  const registration = await verifySignedInVtopStudent(page, expectedRegistration);
+  if (!registration) return null;
+  return await registerVtopEventOnPage(page, target);
 }

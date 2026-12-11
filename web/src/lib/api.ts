@@ -3,6 +3,15 @@ import { dashboardPreviewResponse } from './dashboard-preview.ts';
 const AUTH_STORAGE_KEY = 'vit_campus_session';
 export const TIMETABLE_REAUTH_KEY = 'vitsy-return-to-timetable';
 export const vtopFeedsEndpoint = '/api/v1/integration/vtop/feeds';
+export const VIT_ALLOWED_DOMAINS = ['vitstudent.ac.in', 'vit.ac.in'] as const;
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  if (!API_BASE_URL) return path;
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
 
 export interface StoredSession {
   accessToken: string;
@@ -21,10 +30,40 @@ export interface StoredSession {
   };
 }
 
+export function hasValidVitSession(session: StoredSession | null): session is StoredSession {
+  return Boolean(
+    session?.accessToken?.trim() &&
+    session.user?.id &&
+    isAllowedCampusEmail(session.user.vitEmail ?? '', VIT_ALLOWED_DOMAINS)
+  );
+}
+
+function clearCachedClientState(): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
+    sessionStorage.removeItem('vitsy-dashboard-preview');
+    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith('vitsy-private-timetable:')) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function getStoredSession(): StoredSession | null {
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as StoredSession) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSession;
+    if (!hasValidVitSession(parsed)) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -32,8 +71,9 @@ export function getStoredSession(): StoredSession | null {
 
 export function saveStoredSession(session: StoredSession | null): void {
   try {
-    if (!session) {
+    if (!hasValidVitSession(session)) {
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      clearCachedClientState();
     } else {
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
     }
@@ -68,7 +108,7 @@ async function refreshSession(previous: StoredSession): Promise<StoredSession | 
   if (session.accessToken !== previous.accessToken) return session;
   if (!session.refreshToken) return null;
   try {
-    const res = await fetch('/api/v1/auth/refresh', {
+    const res = await fetch(resolveApiUrl('/api/v1/auth/refresh'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken: session.refreshToken }),
@@ -123,7 +163,12 @@ export async function apiRequest<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let res = await fetch(path, { ...request, headers });
+  const targetUrl = resolveApiUrl(path);
+  let res = await fetch(targetUrl, {
+    ...request,
+    ...(token ? { cache: request.cache ?? 'no-store' } : {}),
+    headers,
+  });
 
   if (res.status === 401 && session && session.accessToken === token && !customAuthorization &&
     (!suppliedToken || renewSession) && path !== '/api/v1/auth/refresh') {
@@ -133,7 +178,7 @@ export async function apiRequest<T>(
       request.signal?.throwIfAborted();
       const retryHeaders = new Headers(headers);
       retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`);
-      res = await fetch(path, { ...request, headers: retryHeaders });
+      res = await fetch(targetUrl, { ...request, cache: request.cache ?? 'no-store', headers: retryHeaders });
     }
   }
 
@@ -162,14 +207,19 @@ export async function apiRequest<T>(
   return parsed as T;
 }
 
-const HOSTEL_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const HOSTEL_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const photoExtensions: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const UTILITY_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 
 export async function uploadHostelMaintenancePhoto(file: File): Promise<string> {
-  if (!HOSTEL_PHOTO_TYPES.includes(file.type.toLowerCase())) {
+  return uploadUtilityPhoto(file, 'hostel');
+}
+
+export async function uploadUtilityPhoto(file: File, folder: 'hostel' | 'lost-found'): Promise<string> {
+  const extension = Object.hasOwn(photoExtensions, file.type) ? photoExtensions[file.type] : undefined;
+  if (!extension) {
     throw new Error('Photo must be a JPEG, PNG, or WebP image.');
   }
-  if (file.size < 1 || file.size > HOSTEL_PHOTO_MAX_BYTES) {
+  if (file.size < 1 || file.size > UTILITY_PHOTO_MAX_BYTES) {
     throw new Error('Photo must be no larger than 5 MB.');
   }
 
@@ -178,8 +228,8 @@ export async function uploadHostelMaintenancePhoto(file: File): Promise<string> 
     {
       method: 'POST',
       body: JSON.stringify({
-        folder: 'hostel',
-        fileName: file.name,
+        folder,
+        fileName: folder === 'lost-found' ? `photo.${extension}` : file.name,
       }),
     }
   );
@@ -346,6 +396,7 @@ export interface SharedNoteRecord {
   moduleTag: string | null;
   fileUrl: string;
   upvoteCount: number;
+  createdAt?: string;
   course: { id: string; code: string; title: string };
   uploader: { id: string; fullName: string };
 }
@@ -376,18 +427,6 @@ export interface LostFoundRecord {
   reporter: { id: string; fullName: string };
 }
 
-export interface MarketplaceRecord {
-  id: string;
-  title: string;
-  description: string;
-  category: string;
-  priceInr: number;
-  isExchange: boolean;
-  condition: string;
-  status: string;
-  seller: { id: string; fullName: string; regNo: string | null };
-}
-
 export interface CollaboratorRecord {
   id: string;
   title: string;
@@ -397,26 +436,6 @@ export interface CollaboratorRecord {
   teamSizeMax: number;
   author: { id: string; fullName: string; branch: string | null };
   _count: { interests: number };
-}
-
-export interface CabQuote {
-  provider: 'Maya Call Taxi' | 'Red Taxi' | 'Rapido';
-  rideTier: string;
-  estimatedFareInr: number;
-  fareRangeInr: { min: number; max: number };
-  etaMinutes: number;
-  surgeMultiplier: number;
-  redirectUrl: string;
-  pricingSource?: 'LIVE_WEBSITE' | 'ESTIMATED_TARIFF';
-  isLowest: boolean;
-}
-
-export interface CabComparisonResponse {
-  distanceKm: number;
-  estimatedDurationMinutes: number;
-  liveFetchedAt?: string;
-  lowestQuote: CabQuote;
-  quotes: CabQuote[];
 }
 
 export interface TransportRouteRecord {
@@ -475,7 +494,10 @@ export interface CampusFacilityRecord {
   category: string;
   locationText: string;
   openHours: string;
-  isAvailable: boolean;
+  isAvailable: boolean | null;
+  aliases?: string[];
+  sourceUrl?: string;
+  mapLabel?: string;
   building: { id: string; code: string; name: string } | null;
 }
 
@@ -491,6 +513,7 @@ export interface NotificationRecord {
   surface: string;
   isFlagged: boolean;
   isRead: boolean;
+  payload?: { matchId?: string; itemId?: string } | null;
   createdAt: string;
 }
 

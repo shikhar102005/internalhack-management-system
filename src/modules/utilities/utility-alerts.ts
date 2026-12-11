@@ -34,7 +34,7 @@ export async function saveContactAlert(
   tx: Prisma.TransactionClient,
   sender: Pick<UserProfile, 'id' | 'fullName' | 'vitEmail'>,
   message: string,
-  reference: { key: 'listingId' | 'matchId'; id: string },
+  reference: { key: 'listingId' | 'matchId' | 'itemId'; id: string },
   alert: Pick<AlertInput, 'userId' | 'eventType' | 'title' | 'reason'>,
 ) {
   // Call inside the entity's lock. A retry must find the existing alert even after it is read.

@@ -11,7 +11,10 @@ import {
   clearPendingVtopChallenges,
   connectVtopAccount,
   getLiveVtopSession,
+  getVtopAcademicCalendar,
+  registerDirectVtopEventForUser,
   syncVtopEventsForUser,
+  syncVtopAcademicCalendar,
 } from './vtop-live.service.js';
 import { getVtopFeeds, readVtopConnection } from './vtop-student-sync.js';
 import {
@@ -205,6 +208,32 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
   });
 
   typed.route({
+    method: 'GET',
+    url: '/api/v1/integration/vtop/calendar',
+    preHandler: [requireAuth],
+    schema: { tags: ['Integration'], summary: 'Read the student’s cached VTOP academic calendar' },
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      return getVtopAcademicCalendar(request.currentUser!);
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/integration/vtop/calendar/sync',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'], summary: 'Fetch the VTOP academic calendar once for the signed-in student',
+      body: z.object({ groupId: z.string().trim().min(1).max(120).optional() }),
+    },
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const user = request.currentUser!;
+      return await withVtopOperation(user.id, () => syncVtopAcademicCalendar(user, request.body.groupId));
+    },
+  });
+
+  typed.route({
     method: 'POST',
     url: '/api/v1/integration/vtop/connect',
     preHandler: [requireAuth],
@@ -238,12 +267,38 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     preHandler: [requireAuth],
     schema: {
       tags: ['Integration'],
-      summary: 'Refresh the connected portal’s events and, for VTOP Student Portal, timetable',
+      summary: 'Refresh the connected portal’s events (and optionally timetable manually)',
     },
     handler: async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
       const user = request.currentUser!;
-      return await withVtopOperation(user.id, () => syncVtopEventsForUser(user));
+      const bodySchema = z
+        .object({
+          syncTimetable: z.boolean().optional(),
+          syncEvents: z.boolean().optional(),
+        })
+        .optional();
+      const options = bodySchema.parse(request.body) ?? {};
+      return await withVtopOperation(user.id, () => syncVtopEventsForUser(user, options));
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/integration/vtop/events/register',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Integration'],
+      summary: 'Directly register for a synced VTOP event using the student’s live VTOP session',
+      body: z.object({
+        eventId: z.string().trim().min(1).max(200),
+        title: z.string().trim().min(1).max(240),
+      }),
+    },
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const user = request.currentUser!;
+      return await withVtopOperation(user.id, () => registerDirectVtopEventForUser(user, request.body));
     },
   });
 

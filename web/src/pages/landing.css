@@ -212,6 +212,12 @@
   opacity: 1;
   transform: none;
 }
+@media (max-width: 720px), (hover: none) and (pointer: coarse) {
+  .domino::after { content: ''; position: absolute; }
+  .yellow .domino::after { inset: -45% -12px; }
+  .green .domino::after { inset: -12px -46%; }
+  .orange .domino::after { inset: -12px -46%; }
+}
 @media (max-width: 720px) {
   .landing-grid { width: max(100%, 115svh); }
   .landing-map .launch-map { font-size: max(3.8cqw, 11px); }

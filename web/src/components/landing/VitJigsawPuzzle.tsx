@@ -124,6 +124,21 @@ const PIECE_PATHS: Record<PieceId, string> = {
   br: buildPiecePath(PIECE_SPECS[3]!),
 };
 
+const PIECE_SPECS_BY_ID: Record<PieceId, PieceSpec> = {
+  tl: PIECE_SPECS[0]!,
+  tr: PIECE_SPECS[1]!,
+  bl: PIECE_SPECS[2]!,
+  br: PIECE_SPECS[3]!,
+};
+
+function findTouchById(list: TouchList, id: number): Touch | null {
+  for (let i = 0; i < list.length; i++) {
+    const touch = list.item(i);
+    if (touch && touch.identifier === id) return touch;
+  }
+  return null;
+}
+
 interface PieceState {
   x: number;
   y: number;
@@ -176,17 +191,25 @@ export function VitJigsawPuzzle() {
   const dragRef = useRef<{
     id: PieceId;
     pointerId: number;
-    startClientX: number;
-    startClientY: number;
-    startX: number;
-    startY: number;
+    pointerType: string;
+    touchId: number | null;
+    grabOffsetX: number;
+    grabOffsetY: number;
     scaleX: number;
     scaleY: number;
   } | null>(null);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
 
   const lockedCount = PIECE_SPECS.filter((spec) => pieces[spec.id].locked).length;
   const isComplete = lockedCount === PIECE_SPECS.length;
   const showCompleteImage = isComplete && completeReady;
+
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current?.();
+      cleanupDragRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isComplete) return;
@@ -204,59 +227,47 @@ export function VitJigsawPuzzle() {
     return Math.hypot(x - solved.x, y - solved.y) <= SNAP_DISTANCE;
   }
 
-  function handlePointerDown(event: PointerEvent<Element>, spec: PieceSpec) {
-    if (pieces[spec.id].locked) return;
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-
-    const rect = boardRef.current?.getBoundingClientRect();
-    const scaleX = rect && rect.width > 0 ? STAGE_W / rect.width : 1;
-    const scaleY = rect && rect.height > 0 ? STAGE_H / rect.height : 1;
-
-    const current = pieces[spec.id];
-    dragRef.current = {
-      id: spec.id,
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      startX: current.x,
-      startY: current.y,
-      scaleX,
-      scaleY,
-    };
-    setDraggingId(spec.id);
-    setNearTargetId(isWithinSnap(spec, current.x, current.y) ? spec.id : null);
-    bringToFront(spec.id);
-  }
-
-  function handlePointerMove(event: PointerEvent<Element>, spec: PieceSpec) {
+  function updateDragPosition(clientX: number, clientY: number) {
     const drag = dragRef.current;
-    if (!drag || drag.id !== spec.id || drag.pointerId !== event.pointerId) return;
+    if (!drag) return;
+    const spec = PIECE_SPECS_BY_ID[drag.id];
+    const rect = boardRef.current?.getBoundingClientRect();
+    const scaleX = rect && rect.width > 0 ? STAGE_W / rect.width : drag.scaleX;
+    const scaleY = rect && rect.height > 0 ? STAGE_H / rect.height : drag.scaleY;
+    const rectLeft = rect?.left ?? 0;
+    const rectTop = rect?.top ?? 0;
+    const nextX = (clientX - rectLeft) * scaleX - drag.grabOffsetX;
+    const nextY = (clientY - rectTop) * scaleY - drag.grabOffsetY;
+    const clamped = clampPosition(spec, nextX, nextY);
 
-    const dx = (event.clientX - drag.startClientX) * drag.scaleX;
-    const dy = (event.clientY - drag.startClientY) * drag.scaleY;
-    const clamped = clampPosition(spec, drag.startX + dx, drag.startY + dy);
-
-    setPieces((prev) => ({
-      ...prev,
-      [spec.id]: { ...prev[spec.id], x: clamped.x, y: clamped.y },
-    }));
+    setPieces((prev) => {
+      const current = prev[spec.id];
+      if (current.x === clamped.x && current.y === clamped.y) return prev;
+      return {
+        ...prev,
+        [spec.id]: { ...current, x: clamped.x, y: clamped.y },
+      };
+    });
     setNearTargetId(isWithinSnap(spec, clamped.x, clamped.y) ? spec.id : null);
   }
 
-  function finishDrag(event: PointerEvent<Element>, spec: PieceSpec) {
+  function endDrag() {
     const drag = dragRef.current;
-    if (!drag || drag.id !== spec.id || drag.pointerId !== event.pointerId) return;
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    if (!drag) return;
+    cleanupDragRef.current?.();
+    cleanupDragRef.current = null;
+    try {
+      if (boardRef.current?.hasPointerCapture?.(drag.pointerId)) {
+        boardRef.current.releasePointerCapture(drag.pointerId);
+      }
+    } catch {
+      // Ignore if pointer capture is already released.
     }
     dragRef.current = null;
     setDraggingId(null);
     setNearTargetId(null);
 
+    const spec = PIECE_SPECS_BY_ID[drag.id];
     setPieces((prev) => {
       const current = prev[spec.id];
       if (current.locked) return prev;
@@ -269,6 +280,116 @@ export function VitJigsawPuzzle() {
       }
       return prev;
     });
+  }
+
+  function handlePointerDown(event: PointerEvent<Element>, spec: PieceSpec) {
+    if (pieces[spec.id].locked) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (dragRef.current && event.pointerType === 'touch' && !event.isPrimary) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    cleanupDragRef.current?.();
+    cleanupDragRef.current = null;
+
+    try {
+      // Capture on the stable HTML board container rather than the SVG <path>, whose
+      // z-index/transform/animation change on drag start can drop capture on mobile WebKit.
+      boardRef.current?.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Window listeners below continue tracking even if pointer capture is unavailable.
+    }
+
+    const rect = boardRef.current?.getBoundingClientRect();
+    const scaleX = rect && rect.width > 0 ? STAGE_W / rect.width : 1;
+    const scaleY = rect && rect.height > 0 ? STAGE_H / rect.height : 1;
+    const rectLeft = rect?.left ?? 0;
+    const rectTop = rect?.top ?? 0;
+
+    const current = pieces[spec.id];
+    dragRef.current = {
+      id: spec.id,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      touchId: null,
+      grabOffsetX: (event.clientX - rectLeft) * scaleX - current.x,
+      grabOffsetY: (event.clientY - rectTop) * scaleY - current.y,
+      scaleX,
+      scaleY,
+    };
+
+    const onWindowPointerMove = (e: globalThis.PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      if (e.cancelable) e.preventDefault();
+      updateDragPosition(e.clientX, e.clientY);
+    };
+
+    const onWindowPointerEnd = (e: globalThis.PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      endDrag();
+    };
+
+    const onWindowTouchStart = (e: globalThis.TouchEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerType !== 'touch' || drag.touchId !== null) return;
+      const touch = e.changedTouches.item(0);
+      if (touch) drag.touchId = touch.identifier;
+    };
+
+    const onWindowTouchMove = (e: globalThis.TouchEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerType !== 'touch') return;
+      if (e.cancelable) e.preventDefault();
+      const touch =
+        drag.touchId !== null
+          ? findTouchById(e.touches, drag.touchId) ?? findTouchById(e.changedTouches, drag.touchId)
+          : e.touches.item(0);
+      if (touch) {
+        drag.touchId = touch.identifier;
+        updateDragPosition(touch.clientX, touch.clientY);
+      }
+    };
+
+    const onWindowTouchEnd = (e: globalThis.TouchEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerType !== 'touch') return;
+      if (drag.touchId !== null) {
+        if (!findTouchById(e.changedTouches, drag.touchId)) return;
+      } else if (e.touches.length > 0) {
+        return;
+      }
+      endDrag();
+    };
+
+    const onWindowBlur = () => {
+      endDrag();
+    };
+
+    window.addEventListener('pointermove', onWindowPointerMove, { passive: false });
+    window.addEventListener('pointerup', onWindowPointerEnd);
+    window.addEventListener('pointercancel', onWindowPointerEnd);
+    window.addEventListener('touchstart', onWindowTouchStart, { passive: true });
+    window.addEventListener('touchmove', onWindowTouchMove, { passive: false });
+    window.addEventListener('touchend', onWindowTouchEnd);
+    window.addEventListener('touchcancel', onWindowTouchEnd);
+    window.addEventListener('blur', onWindowBlur);
+
+    cleanupDragRef.current = () => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerEnd);
+      window.removeEventListener('pointercancel', onWindowPointerEnd);
+      window.removeEventListener('touchstart', onWindowTouchStart);
+      window.removeEventListener('touchmove', onWindowTouchMove);
+      window.removeEventListener('touchend', onWindowTouchEnd);
+      window.removeEventListener('touchcancel', onWindowTouchEnd);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+
+    setDraggingId(spec.id);
+    setNearTargetId(isWithinSnap(spec, current.x, current.y) ? spec.id : null);
+    bringToFront(spec.id);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>, spec: PieceSpec) {
@@ -303,6 +424,8 @@ export function VitJigsawPuzzle() {
   }
 
   function resetPuzzle() {
+    cleanupDragRef.current?.();
+    cleanupDragRef.current = null;
     dragRef.current = null;
     setDraggingId(null);
     setNearTargetId(null);
@@ -315,7 +438,7 @@ export function VitJigsawPuzzle() {
     <div className="vit-jigsaw-zone" role="region" aria-label="VIT campus jigsaw puzzle">
       <div
         ref={boardRef}
-        className={`vit-jigsaw-board${isComplete ? ' is-complete' : ''}${nearTargetId ? ' has-near-target' : ''}`}
+        className={`vit-jigsaw-board${isComplete ? ' is-complete' : ''}${nearTargetId ? ' has-near-target' : ''}${draggingId ? ' is-dragging' : ''}`}
       >
         {/* Minimal neo-brutalist corner ticks marking where the square assembles */}
         <div
@@ -396,9 +519,6 @@ export function VitJigsawPuzzle() {
                       className="vit-jigsaw-hit"
                       fill="transparent"
                       onPointerDown={(event) => handlePointerDown(event, spec)}
-                      onPointerMove={(event) => handlePointerMove(event, spec)}
-                      onPointerUp={(event) => finishDrag(event, spec)}
-                      onPointerCancel={(event) => finishDrag(event, spec)}
                     />
                   )}
                 </svg>

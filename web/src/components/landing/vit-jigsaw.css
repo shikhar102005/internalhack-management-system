@@ -6,6 +6,7 @@
   gap: 0.9cqw;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .vit-jigsaw-board {
@@ -13,6 +14,10 @@
   width: 100%;
   aspect-ratio: 1360 / 1260;
   overflow: visible;
+}
+
+.vit-jigsaw-board.is-dragging {
+  touch-action: none;
 }
 
 .vit-jigsaw-target {
@@ -113,10 +118,17 @@
   stroke-width: 3;
 }
 
+.vit-jigsaw-piece[data-locked='false'],
+.vit-jigsaw-piece[data-locked='false'] .vit-jigsaw-float,
+.vit-jigsaw-piece[data-locked='false'] .vit-jigsaw-svg {
+  touch-action: none;
+}
+
 .vit-jigsaw-hit {
   pointer-events: all;
   cursor: grab;
   touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 .vit-jigsaw-piece[data-dragging='true'] .vit-jigsaw-hit {

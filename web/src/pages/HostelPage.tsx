@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BedDouble, Sparkles, Wrench } from 'lucide-react';
 import {
+  notifyHostelRequestError,
+  notifyHostelRequestQueued,
+} from '../components/HostelDeliveryNotifier.tsx';
+import {
   apiRequest,
   getStoredSession,
   uploadHostelMaintenancePhoto,
@@ -64,12 +68,15 @@ export function HostelPage() {
         { method: 'POST', body: JSON.stringify({}) }
       );
       const roomLabel = res.request.roomNumber ?? res.request.room ?? session.user.roomNumber ?? '';
+      notifyHostelRequestQueued(res.request);
       setNotice(
         `Cleaning requested for room ${roomLabel} (WhatsApp queue: ${res.deliveryStatus}).`
       );
       await loadHostelRequests();
     } catch (err: unknown) {
-      setError(dashboardError(err, 'Unable to submit cleaning request'));
+      const message = dashboardError(err, 'Unable to submit cleaning request');
+      setError(message);
+      notifyHostelRequestError(message);
     } finally {
       setBusy(false);
     }
@@ -99,12 +106,15 @@ export function HostelPage() {
       setMaintDescription('');
       setMaintPhoto(null);
       const roomLabel = res.request.roomNumber ?? res.request.room ?? session.user.roomNumber ?? '';
+      notifyHostelRequestQueued(res.request);
       setNotice(
         `Maintenance ticket queued for room ${roomLabel} (${res.deliveryStatus}).`
       );
       await loadHostelRequests();
     } catch (err: unknown) {
-      setError(dashboardError(err, 'Unable to submit maintenance request'));
+      const message = dashboardError(err, 'Unable to submit maintenance request');
+      setError(message);
+      notifyHostelRequestError(message);
     } finally {
       setBusy(false);
     }

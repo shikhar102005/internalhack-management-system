@@ -34,8 +34,9 @@
 - Restored the Vercel frontend build from the current source. Split dashboard routes, reduced the initial JavaScript bundle, and added recovery for unavailable browser storage and route-loading failures.
 - Deployed the API with Chromium on Railway and configured separate VTOP encryption. Production is on all ten database migrations. The readiness check covers VTOP and the hostel outbox schema.
 - Production auth allows exactly `vitstudent.ac.in` and `vit.ac.in`. Public smoke checks verified that the API rejects other domains and generates the expected Google callback.
-- Deployed the WhatsApp sender with persistent storage. The outbox pauses while the sender waits for pairing. Final delivery depends on the dedicated device and both groups being configured.
+- Paired the production WhatsApp sender by phone and verified that the saved session survives a deployment. Limited Chromium memory after a renderer was killed in the 1 GB Railway container and added automatic recovery when Chromium stops responding.
+- Configured both WhatsApp destinations to use the same approved group for now. The production outbox sent one labeled test message and WhatsApp acknowledged it. Chromium recorded zero out-of-memory kills during this verification.
 - Removed a credential file from tracking on the recovery branch and kept credentials out of deployment uploads. Previously exposed credentials require rotation separately.
 
 ---
-*Last updated: 2026-12-07*
+*Last updated: 2026-12-11*

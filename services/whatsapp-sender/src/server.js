@@ -38,7 +38,15 @@ const client = new Client({
     ...(process.env.PUPPETEER_EXECUTABLE_PATH
       ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH }
       : {}),
-    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-gpu',
+      '--disable-software-rasterizer',
+      '--renderer-process-limit=2',
+      '--js-flags=--max-old-space-size=384',
+      '--blink-settings=imagesEnabled=false',
+    ],
   },
 });
 let ready = false;
@@ -48,6 +56,8 @@ let groupConfigWrite = Promise.resolve();
 let pairingInProgress = false;
 let pairingRequestedAt = 0;
 let pairingExpiry;
+let readinessDeadline;
+let stopping = false;
 const pairingNonce = randomBytes(32).toString('hex');
 const require = createRequire(import.meta.url);
 const QRCode = require('qrcode-terminal/vendor/QRCode');
@@ -124,6 +134,7 @@ client.on('qr', (qr) => {
   console.info('Scan QR at http://localhost:' + port + '/qr');
 });
 client.on('ready', async () => {
+  clearTimeout(readinessDeadline);
   ready = true;
   latestQr = '';
   console.info('WhatsApp sender is ready.');
@@ -144,15 +155,20 @@ client.on('ready', async () => {
 client.on('authenticated', () => {
   authenticated = true;
   clearTimeout(pairingExpiry);
+  clearTimeout(readinessDeadline);
+  client.pupPage?.once('error', () => void restartBrowser('Chromium page crashed'));
+  readinessDeadline = setTimeout(() => void restartBrowser('WhatsApp initialization timed out'), 90_000);
   console.info('WhatsApp account authenticated.');
 });
 client.on('auth_failure', () => {
+  clearTimeout(readinessDeadline);
   ready = false;
   authenticated = false;
   latestQr = '';
   console.error('WhatsApp authentication failed; remove the persisted session and pair again.');
 });
 client.on('disconnected', () => {
+  clearTimeout(readinessDeadline);
   ready = false;
   authenticated = false;
   latestQr = '';
@@ -426,13 +442,45 @@ const server = app.listen(port, () => {
   console.info(`WhatsApp sender listening on port ${port}.`);
 });
 
-async function shutdown() {
+async function shutdown(exitCode) {
+  if (stopping) return;
+  stopping = true;
+  ready = false;
   server.close();
-  await client.destroy();
-  process.exit(0);
+  const deadline = setTimeout(() => process.exit(exitCode), 5_000);
+  try {
+    await client.destroy();
+  } finally {
+    clearTimeout(deadline);
+    process.exit(exitCode);
+  }
 }
 
-process.on('SIGINT', () => void shutdown());
-process.on('SIGTERM', () => void shutdown());
+async function restartBrowser(reason) {
+  if (stopping) return;
+  console.error(`${reason}. Restarting the sender with its saved session.`);
+  await shutdown(1);
+}
 
-void client.initialize();
+async function checkBrowser() {
+  if (!ready || stopping) return;
+  let timeout;
+  try {
+    await Promise.race([
+      client.getState(),
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Chromium health check timed out')), 8_000);
+      }),
+    ]);
+  } catch {
+    await restartBrowser('Chromium stopped responding');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+setInterval(() => void checkBrowser(), 20_000).unref();
+process.on('SIGINT', () => void shutdown(0));
+process.on('SIGTERM', () => void shutdown(0));
+
+void client.initialize().catch(() => restartBrowser('Chromium initialization failed'));

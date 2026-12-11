@@ -123,6 +123,26 @@ describe('Hostel requests and notification outbox', () => {
     });
   });
 
+  it('gives a photo upload more time than a text delivery', async () => {
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    env.WHATSAPP_SENDER_URL = 'http://sender.example/';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const channel = createNotificationChannel(async () => new Response(null, { status: 202 }));
+    try {
+      await channel.send({ target: 'maintenance', text: 'Test maintenance request' });
+      await channel.send({
+        target: 'maintenance', text: 'Test maintenance request', imageUrl: 'https://storage.example/photo.jpg',
+      });
+      expect(timeout.mock.calls.map(([duration]) => duration)).toEqual([10_000, 55_000]);
+    } finally {
+      timeout.mockRestore();
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+    }
+  });
+
   it('requires sender settings in production without defaulting either value', () => {
     expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow();
     expect(

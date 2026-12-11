@@ -48,6 +48,8 @@
 - Traced a real laundry order to its authenticated Chota Dhobi confirmation page, where the provider embeds an image from QRServer. The API now retrieves that exact endpoint without forwarding portal session data.
 - Reproduced both hostel group membership failures for a saved Indian mobile number with a domestic trunk prefix. The API normalizes saved numbers before checking membership and retries only the read-only lookup after a transient sender failure.
 - Switched the linked WhatsApp sender to the lighter Chromium headless shell after renderer crashes on the 1 GB Railway service. Live checks confirmed a scannable QR for the reported wash and successful membership lookups for both configured hostel destinations.
+- Traced a failed maintenance photo to the WhatsApp media path after the signed JPEG downloaded successfully. Enabled browser image preparation, extended the outbox deadline for photo uploads, and wait for WhatsApp’s media send result before reporting success.
+- Retried only the approved maintenance photo ticket. The production outbox recorded `SENT`, and WhatsApp reported one matching image with delivery acknowledgement.
 
 ---
 *Last updated: 2026-12-11*

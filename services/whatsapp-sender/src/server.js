@@ -39,7 +39,10 @@ class SenderClient extends Client {
       waitForFunction(predicate, { polling: 250, ...options }, ...args);
     const network = await page.createCDPSession();
     await network.send('Network.enable');
-    await network.send('Network.setBlockedURLs', { urls: ['*.woff', '*.woff2'] });
+    await network.send('Network.setBlockedURLs', {
+      urls: ['*.woff', '*.woff2', 'https://pps.whatsapp.net/*', 'https://*.pps.whatsapp.net/*'],
+    });
+    this.browserDiagnostics = network;
     return super.initWebVersionCache();
   }
 }
@@ -51,6 +54,7 @@ const client = new SenderClient({
   authTimeoutMs: 75_000,
   puppeteer: {
     headless: 'shell',
+    protocolTimeout: 43_000,
     ...(process.env.PUPPETEER_EXECUTABLE_PATH
       ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH }
       : {}),
@@ -60,7 +64,6 @@ const client = new SenderClient({
       '--disable-gpu',
       '--renderer-process-limit=1',
       '--js-flags=--max-old-space-size=416 --max-semi-space-size=4',
-      '--blink-settings=imagesEnabled=false',
     ],
   },
 });
@@ -73,6 +76,7 @@ let pairingRequestedAt = 0;
 let pairingExpiry;
 let readinessDeadline;
 let stopping = false;
+let sendInProgress = false;
 const pairingNonce = randomBytes(32).toString('hex');
 const require = createRequire(import.meta.url);
 const QRCode = require('qrcode-terminal/vendor/QRCode');
@@ -230,6 +234,17 @@ async function getMaintenanceMedia(imageUrl) {
   }
   if (!size) throw new Error('Maintenance photo is empty.');
   return new MessageMedia(mime, Buffer.concat(chunks, size).toString('base64'), `maintenance.${extension}`);
+}
+
+async function releaseBrowserMemory() {
+  if (!client.browserDiagnostics) return;
+  const [used, limit] = await Promise.all([
+    readFile('/sys/fs/cgroup/memory.current', 'utf8'),
+    readFile('/sys/fs/cgroup/memory.max', 'utf8'),
+  ]).catch(() => ['0', 'max']);
+  if (Number(used) > Number(limit) * 0.8) {
+    await client.browserDiagnostics.send('Memory.simulatePressureNotification', { level: 'critical' });
+  }
 }
 
 const app = express();
@@ -439,17 +454,27 @@ app.post('/send', async (request, response) => {
     return response.status(503).json({ error: 'WhatsApp sender is not ready' });
   }
 
+  if (sendInProgress) {
+    return response.status(503).json({ error: 'WhatsApp sender is processing another notification' });
+  }
+  sendInProgress = true;
+  let stage = 'whatsapp';
   try {
-    if (imageUrl) {
-      const media = await getMaintenanceMedia(imageUrl);
-      await client.sendMessage(groupId, media, { caption: text });
-    } else {
-      await client.sendMessage(groupId, text);
-    }
+    await releaseBrowserMemory().catch(() => undefined);
+    stage = imageUrl ? 'photo-download' : 'whatsapp';
+    const content = imageUrl ? await getMaintenanceMedia(imageUrl) : text;
+    stage = imageUrl ? 'photo-send' : 'whatsapp';
+    const message = await client.sendMessage(groupId, content, {
+      ...(imageUrl ? { caption: text } : {}),
+      waitUntilMsgSent: Boolean(imageUrl),
+    });
+    if (!message?.id || message.ack < 0) throw new Error('WhatsApp did not accept the message');
     return response.status(202).json({ status: 'sent' });
   } catch {
-    console.error('WhatsApp message delivery failed.');
+    console.error(`WhatsApp message delivery failed during ${stage}.`);
     return response.status(502).json({ error: 'WhatsApp message delivery failed' });
+  } finally {
+    sendInProgress = false;
   }
 });
 
@@ -482,11 +507,11 @@ function handleBrowserCrash() {
 }
 
 async function checkBrowser() {
-  if (!ready || stopping) return;
+  if (!ready || stopping || sendInProgress) return;
   let timeout;
   try {
     await Promise.race([
-      client.getState(),
+      releaseBrowserMemory().catch(() => undefined).then(() => client.getState()),
       new Promise((_, reject) => {
         timeout = setTimeout(() => reject(new Error('Chromium health check timed out')), 8_000);
       }),

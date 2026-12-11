@@ -98,7 +98,7 @@ export async function processPendingOutbox(
       await transaction.notificationOutbox.update({ where: { id }, data });
     });
     return 1;
-  }, { timeout: 25_000 });
+  }, { timeout: 65_000 });
 }
 
 export function registerHostelOutboxWorker(app: FastifyInstance): void {

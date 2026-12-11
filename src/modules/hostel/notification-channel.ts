@@ -12,6 +12,7 @@ export interface NotificationChannel {
 
 export const NOTIFICATION_CHANNEL_NAME = 'whatsappGroup';
 const SENDER_TIMEOUT_MS = 10_000;
+const PHOTO_SEND_TIMEOUT_MS = 55_000;
 
 export function createNotificationChannel(
   fetcher: typeof fetch = fetch
@@ -27,7 +28,7 @@ export function createNotificationChannel(
         {
           method: 'POST',
           redirect: 'error',
-          signal: AbortSignal.timeout(SENDER_TIMEOUT_MS),
+          signal: AbortSignal.timeout(message.imageUrl ? PHOTO_SEND_TIMEOUT_MS : SENDER_TIMEOUT_MS),
           headers: {
             'content-type': 'application/json',
             'x-secret': env.WHATSAPP_SENDER_SECRET,

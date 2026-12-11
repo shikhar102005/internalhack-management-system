@@ -65,13 +65,15 @@ function ProjectFields() {
 interface CreateProps {
   section: UtilitySection;
   pending: boolean;
-  submit: (data: object) => void;
+  requestFailure?: string;
+  submit: (data: object, photo?: File) => void;
   cancel: () => void;
 }
 
-export function UtilityCreateForm({ section, pending, submit, cancel }: CreateProps) {
+export function UtilityCreateForm({ section, pending, requestFailure, submit, cancel }: CreateProps) {
   const [error, setError] = useState('');
   const [exchange, setExchange] = useState(false);
+  const [photo, setPhoto] = useState<File>();
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -105,7 +107,10 @@ export function UtilityCreateForm({ section, pending, submit, cancel }: CreatePr
       setError('Enter a valid date and time.');
       return;
     }
-    submit({ ...item, kind: textField(form, 'kind'), locationNote: textField(form, 'locationNote') || undefined, occurredAt: date?.toISOString() });
+    submit(
+      { ...item, kind: textField(form, 'kind'), locationNote: textField(form, 'locationNote') || undefined, occurredAt: date?.toISOString() },
+      photo,
+    );
   }
 
   return (
@@ -120,9 +125,14 @@ export function UtilityCreateForm({ section, pending, submit, cancel }: CreatePr
         {section === 'marketplace' && <ListingFields exchange={exchange} setExchange={setExchange} />}
         {section === 'collaborators' && <ProjectFields />}
         <label className="utility-wide">Description <textarea name="description" required rows={3} minLength={5} maxLength={800} /></label>
-        {section !== 'collaborators' && <label className="utility-wide">Photo link (optional) <input name="imageUrl" type="url" /></label>}
+        {section === 'marketplace' && <label className="utility-wide">Photo link (optional) <input name="imageUrl" type="url" /></label>}
+        {section === 'lost-found' && <label className="utility-wide">
+          Photo (optional)
+          <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhoto(event.target.files?.[0])} />
+          <small>JPEG, PNG, or WebP up to 5 MB. The photo is visible to anyone viewing the report.</small>
+        </label>}
       </fieldset>
-      {error && <p className="utility-error" role="alert">{error}</p>}
+      {(error || requestFailure) && <p className="utility-error" role="alert">{error || requestFailure}</p>}
       <button className="utility-button" type="submit" disabled={pending}>{pending ? 'Posting…' : createLabels[section]}</button>
     </form>
   );

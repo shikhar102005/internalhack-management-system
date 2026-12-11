@@ -3,7 +3,7 @@ import { ArrowDown, Building2, PackageSearch, Search, ShoppingBag, UsersRound } 
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
 import { usePageLog } from '../components/PageLog.tsx';
-import { getStoredSession, type CampusFacilityRecord } from '../lib/api.ts';
+import { getStoredSession, uploadUtilityPhoto, type CampusFacilityRecord } from '../lib/api.ts';
 import { DirectoryCard, ListingCard, ProjectCard, ReportCard } from './utilities/UtilityCards.tsx';
 import { createLabels, UtilityCreateForm } from './utilities/UtilityForms.tsx';
 import {
@@ -24,6 +24,9 @@ export function UtilitiesPage() {
   const [params, setParams] = useSearchParams();
   const selected = sections.find((section) => section.id === params.get('view')) ?? sections[0];
   const { id: view, icon: SectionIcon } = selected;
+  const linkedMatch = view === 'lost-found' ? params.get('match') : null;
+  const linkedReport = view === 'lost-found' ? params.get('report') : null;
+  const fromAlert = Boolean(linkedMatch || linkedReport);
   const [session, setSession] = useState(getStoredSession);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -33,6 +36,7 @@ export function UtilitiesPage() {
   const [mine, setMine] = useState(false);
   const [compose, setCompose] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [createError, setCreateError] = useState('');
   const log = usePageLog();
   const [revision, setRevision] = useState(0);
 
@@ -55,7 +59,9 @@ export function UtilitiesPage() {
 
   const filters = new URLSearchParams();
   if (mine && session) filters.set('mine', 'true');
-  if (view === 'lost-found' || view === 'marketplace') {
+  if (linkedMatch) filters.set('match', linkedMatch);
+  if (linkedReport) filters.set('report', linkedReport);
+  if (!fromAlert && (view === 'lost-found' || view === 'marketplace')) {
     if (query) filters.set('q', query);
     if (category) filters.set('category', category);
     if (kind) filters.set('kind', kind);
@@ -89,7 +95,7 @@ export function UtilitiesPage() {
     setCompose(false);
   }
 
-  const run: RunUtilityAction = (action, finish) => {
+  const run: RunUtilityAction = (action, finish, onError) => {
     if (!session || busy) return;
     setBusy(true);
     void action().then((text) => {
@@ -97,13 +103,17 @@ export function UtilitiesPage() {
       log({ text });
       setRevision((value) => value + 1);
     }).catch((error) => {
-      log({ error: true, text: requestError(error, 'Could not complete that action. Try again.') });
+      const text = requestError(error, 'Could not complete that action. Try again.');
+      onError?.(text);
+      log({ error: true, text });
     }).finally(() => setBusy(false));
   };
 
-  function create(data: object) {
+  function create(data: object, photo?: File) {
+    setCreateError('');
     run(async () => {
-      const result = await writeUtility<{ matches?: unknown[] }>('/' + view, 'POST', data);
+      const imagePath = photo ? await uploadUtilityPhoto(photo, 'lost-found') : undefined;
+      const result = await writeUtility<{ matches?: unknown[] }>('/' + view, 'POST', { ...data, imagePath });
       if (view === 'lost-found') {
         const count = result.matches?.length ?? 0;
         return count
@@ -115,7 +125,8 @@ export function UtilitiesPage() {
       clearFilters();
       setMine(true);
       setCompose(false);
-    });
+      if (fromAlert) setParams({});
+    }, view === 'lost-found' ? setCreateError : undefined);
   }
 
   const visibleProjects = (projects.data?.posts ?? []).filter((post) =>
@@ -140,6 +151,7 @@ export function UtilitiesPage() {
             <p>{selected.about}</p>
             {session ? (
               <button type="button" className="utility-button utility-white" aria-expanded={compose} onClick={() => {
+                setCreateError('');
                 setCompose(true);
                 document.getElementById('utility-content')?.scrollIntoView({ block: 'start' });
               }}>{createLabels[view]} <ArrowDown aria-hidden="true" /></button>
@@ -157,9 +169,11 @@ export function UtilitiesPage() {
 
           <div className={`utility-board utility-board-${view}`}>
             {compose && session && view !== 'directory' && (
-              <UtilityCreateForm key={view} section={view} pending={busy} submit={create} cancel={() => setCompose(false)} />
+              <UtilityCreateForm key={view} section={view} pending={busy} requestFailure={createError} submit={create} cancel={() => setCompose(false)} />
             )}
-            <form className="utility-toolbar" aria-label={`Search ${selected.name}`} onSubmit={(event) => {
+            {fromAlert ? <div className="utility-row">
+              <button className="utility-button utility-white" type="button" onClick={() => changeSection('lost-found')}>All reports</button>
+            </div> : <form className="utility-toolbar" aria-label={`Search ${selected.name}`} onSubmit={(event) => {
               event.preventDefault();
               setQuery(search.trim());
             }}>
@@ -208,7 +222,7 @@ export function UtilitiesPage() {
                 <input type="checkbox" checked={mine} onChange={(event) => { setMine(event.target.checked); setStatus(''); }} />
                 {view === 'lost-found' ? 'My reports' : view === 'marketplace' ? 'My listings' : 'My projects'}
               </label>}
-            </form>
+            </form>}
 
             {feed.loading ? <p className="utility-state" role="status">Loading {selected.name.toLowerCase()}…</p> :
               feed.failed ? (
@@ -218,12 +232,12 @@ export function UtilitiesPage() {
                 </div>
               ) : !hasResults ? (
                 <div className="utility-state" role="status">
-                  <p>{query || category || kind || status ? 'Nothing matches your filters.' : view === 'directory' ? 'No facilities found.' : mine ? 'You haven’t posted here yet.' : 'No posts yet.'}</p>
-                  {(query || category || kind || status) && <button type="button" className="utility-link-button" onClick={clearFilters}>Clear filters</button>}
+                  <p>{fromAlert ? 'This report or match is no longer available.' : query || category || kind || status ? 'Nothing matches your filters.' : view === 'directory' ? 'No facilities found.' : mine ? 'You haven’t posted here yet.' : 'No posts yet.'}</p>
+                  {!fromAlert && (query || category || kind || status) && <button type="button" className="utility-link-button" onClick={clearFilters}>Clear filters</button>}
                 </div>
               ) : (
                 <div>
-                  {!compose && view === 'lost-found' && <DashboardPages key={endpoint} items={reports.data?.items ?? []} label="Report" limit={2} renderItem={(item) => <ReportCard key={item.id} item={item} {...cardControls} />} />}
+                  {!compose && view === 'lost-found' && <DashboardPages key={endpoint} items={reports.data?.items ?? []} label="Report" limit={2} renderItem={(item) => <ReportCard key={item.id} item={item} openMatches={Boolean(linkedMatch)} {...cardControls} />} />}
                   {!compose && view === 'marketplace' && <DashboardPages key={endpoint} items={listings.data?.items ?? []} label="Listing" limit={2} renderItem={(item) => <ListingCard key={item.id} item={item} {...cardControls} />} />}
                   {!compose && view === 'collaborators' && <DashboardPages key={endpoint + query} items={visibleProjects} label="Project" limit={2} renderItem={(post) => <ProjectCard key={post.id} post={post} {...cardControls} />} />}
                   {!compose && view === 'directory' && <DashboardPages key={directoryEndpoint + query} items={visibleFacilities} label="Directory" desktopSize={4} renderItem={(place) => <DirectoryCard key={place.id} place={place} />} />}

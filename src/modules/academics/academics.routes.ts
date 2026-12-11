@@ -5,6 +5,7 @@ import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
 import { createOptionalAuth, createRequireAuth } from '../../plugins/auth.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
+import { readVtopConnection } from '../integration/vtop-student-sync.js';
 import { isStoredNote, noteFileUrl, redirectToStoredNote, verifyNoteUpload } from './notes-storage.js';
 import { registerTimetableRoutes } from './timetable.routes.js';
 
@@ -81,7 +82,7 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
           uploader: { select: { id: true, fullName: true } },
           votes: userId ? { where: { userId }, select: { userId: true }, take: 1 } : false,
         },
-        orderBy: [{ upvoteCount: 'desc' }, { createdAt: 'desc' }],
+        orderBy: [{ createdAt: 'desc' }, { upvoteCount: 'desc' }],
       });
       return {
         notes: notes.map(({ votes, ...note }) => ({
@@ -133,29 +134,58 @@ export async function registerAcademicsRoutes(app: FastifyInstance): Promise<voi
           moduleTag: request.body.moduleTag,
           fileUrl,
         },
-        include: { course: true },
+        include: {
+          course: true,
+          uploader: { select: { id: true, fullName: true } },
+        },
       });
 
-      // Notify enrolled students of new notes in their course (Tier 1 requirement)
+      // Flash new shared notes to all VITSY students (prioritizing enrolled courses cleanly).
       try {
-        const enrolledSlots = await prisma.timetableSlot.findMany({
-          where: { courseId: course.id, userId: { not: user.id } },
-          select: { userId: true },
-          distinct: ['userId'],
-        });
-        const alerts = await Promise.allSettled(enrolledSlots.map((slot) => dispatchNotification({
-          userId: slot.userId,
-          module: 'ACADEMICS',
-          eventType: 'NOTE_UPLOADED',
-          title: `New ${course.code} notes (${note.facultyName})`,
-          body: `${user.fullName} shared "${note.title}".`,
-          contextIds: { courseId: course.id },
-          payload: { noteId: note.id, courseCode: course.code },
-        })));
-        const failures = alerts.filter((result) => result.status === 'rejected').length;
+        const [enrolledSlots, recipients] = await Promise.all([
+          prisma.timetableSlot.findMany({
+            where: { courseId: course.id, userId: { not: user.id } },
+            select: { userId: true },
+            distinct: ['userId'],
+          }),
+          prisma.userProfile.findMany({
+            where: { id: { not: user.id } },
+            select: { id: true, vtopCookiesEncrypted: true },
+          }),
+        ]);
+        const enrolledSet = new Set(enrolledSlots.map((slot) => slot.userId));
+        let failures = 0;
+        for (let i = 0; i < recipients.length; i += 10) {
+          const batch = recipients.slice(i, i + 10);
+          const alerts = await Promise.allSettled(
+            batch.map((recipient) => {
+              const vtopSlots = readVtopConnection(recipient.vtopCookiesEncrypted)?.feeds?.timetable?.snapshot?.slots ?? [];
+              const inVtopTimetable = vtopSlots.some(
+                (slot) => slot.courseCode?.trim().toUpperCase() === course.code
+              );
+              const enrolled = enrolledSet.has(recipient.id) || inVtopTimetable;
+              return dispatchNotification({
+                userId: recipient.id,
+                module: 'ACADEMICS',
+                eventType: 'NOTE_UPLOADED',
+                title: `New ${course.code} notes (${note.facultyName})`,
+                body: `${user.fullName} shared "${note.title}".`,
+                contextIds: { courseId: course.id },
+                requirementHint: {
+                  matchesRequirement: true,
+                  requirementReason: enrolled
+                    ? 'Matches a course in your active VTOP timetable'
+                    : 'Shared notes broadcast to VIT students',
+                },
+                payload: { noteId: note.id, courseCode: course.code },
+              });
+            })
+          );
+          failures += alerts.filter((result) => result.status === 'rejected').length;
+        }
         if (failures) request.log.warn({ noteId: note.id, failures }, 'Some note alerts could not be sent');
       } catch (error) {
-        request.log.error({ err: error, noteId: note.id }, 'Could not find recipients for note alerts');
+        request.log.error({ err: error, noteId: note.id }, 'Could not broadcast note upload alerts');
       }
 
       reply.code(201);

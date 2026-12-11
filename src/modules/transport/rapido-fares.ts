@@ -50,11 +50,11 @@ export async function fetchRapidoFares(pickup: string, drop: string) {
         ['image', 'font', 'media'].includes(request.resourceType())) return route.abort();
       return route.continue();
     });
-    const response = await page.goto(redirectUrl, { waitUntil: 'domcontentloaded', timeout: 6500 });
+    const response = await page.goto(redirectUrl, { waitUntil: 'domcontentloaded', timeout: 8000 });
     if (!response?.ok()) return { redirectUrl, quotes };
 
     const cards = page.locator(serviceCard);
-    await cards.filter({ hasText: /\b(?:auto|cab)\b[^₹]*₹\s*\d/i }).first().waitFor({ timeout: 4500 });
+    await cards.filter({ hasText: /\b(?:auto|cab)\b[^₹]*₹\s*\d/i }).first().waitFor({ timeout: 7500 });
     const rows = await cards.evaluateAll((elements) => elements.map((element) => ({
       tier: element.querySelector('.card-content')?.textContent?.trim() ?? '',
       fare: Array.from(element.children).map((child) => child.textContent?.trim() ?? '').find((text) => text.startsWith('₹')) ?? '',

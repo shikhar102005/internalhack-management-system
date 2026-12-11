@@ -1,5 +1,5 @@
-import type { RidePrice, TransportComparisonResponse, TransportFare, TransportFaresResponse } from '../../../shared/transport.js';
-import { computeGoogleRoadRoute, type GoogleRoadRoute, type RoutePoint } from './google-maps.js';
+import type { RidePrice, TransportComparisonResponse, TransportFare, TransportFaresResponse, TransportPoint } from '../../../shared/transport.js';
+import { computeGoogleRoadRoute, type GoogleRoadRoute } from './google-maps.js';
 import {
   fetchLiveVelloreTariffs, MAYA_BOOKING_URL, MAYA_TARIFF_URL, RED_TAXI_APP_URL, RED_TAXI_AUTO_URL, RED_TAXI_VELLORE_URL,
   type LiveVelloreTariffs,
@@ -24,6 +24,7 @@ export function buildTransportFares(tariffs: LiveVelloreTariffs, route?: GoogleR
     const price: RidePrice = route ? {
       kind: 'METER_ESTIMATE', sourceUrl: MAYA_TARIFF_URL,
       amountInr: Math.round((rate.minimumInr + extraKm * rate.additionalKmInr) * 100) / 100,
+      minimumInr: rate.minimumInr, includedKm: rate.includedKm, additionalKmInr: rate.additionalKmInr,
     } : {
       kind: 'PUBLISHED_MINIMUM', amountInr: rate.minimumInr, includedKm: rate.includedKm, sourceUrl: MAYA_TARIFF_URL,
     };
@@ -53,11 +54,16 @@ export async function listPublishedTransportFares(): Promise<TransportFaresRespo
   return { quotes: buildTransportFares(await fetchLiveVelloreTariffs()) };
 }
 
-export async function compareCabFaresLive(pickup: RoutePoint, drop: RoutePoint): Promise<TransportComparisonResponse> {
+function providerWaypoint(point: TransportPoint, snapped: GoogleRoadRoute['start']) {
+  if ('lat' in point) return `${point.lat.toFixed(6)},${point.lng.toFixed(6)}`;
+  return snapped ? `${snapped.latitude.toFixed(6)},${snapped.longitude.toFixed(6)}` : point.label;
+}
+
+export async function compareCabFaresLive(pickup: TransportPoint, drop: TransportPoint): Promise<TransportComparisonResponse> {
   const route = await computeGoogleRoadRoute(pickup, drop);
   const [tariffs, rapido] = await Promise.all([
     fetchLiveVelloreTariffs(),
-    fetchRapidoFares(pickup.label, drop.label),
+    fetchRapidoFares(providerWaypoint(pickup, route.start), providerWaypoint(drop, route.end)),
   ]);
   const quotes = buildTransportFares(tariffs, route).flatMap((quote) => {
     if (quote.provider !== 'Rapido') return [quote];

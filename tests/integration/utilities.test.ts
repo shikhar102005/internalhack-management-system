@@ -7,8 +7,8 @@ import { registerErrorHandler } from '../../src/plugins/error-handler.js';
 const prisma = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   $transaction: vi.fn(),
-  lostFoundItem: { findUnique: vi.fn() },
-  lostFoundMatch: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+  lostFoundItem: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+  lostFoundMatch: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn(), upsert: vi.fn() },
   marketplaceItem: { findUnique: vi.fn() },
   collaboratorPost: { findUnique: vi.fn() },
   collaboratorInterest: { findUnique: vi.fn(), create: vi.fn() },
@@ -16,7 +16,12 @@ const prisma = vi.hoisted(() => ({
   notificationPreference: { findUnique: vi.fn() },
 }));
 
+const storage = vi.hoisted(() => ({
+  info: vi.fn(), createSignedUrl: vi.fn(), remove: vi.fn(), createSignedUploadUrl: vi.fn(),
+}));
+
 vi.mock('../../src/lib/prisma.js', () => ({ getPrisma: () => prisma }));
+vi.mock('../../src/lib/supabase.js', () => ({ getSupabaseAdmin: () => ({ storage: { from: () => storage } }) }));
 vi.mock('../../src/plugins/auth.js', async () => {
   const { Errors } = await import('../../src/lib/errors.js');
 
@@ -39,6 +44,9 @@ vi.mock('../../src/plugins/auth.js', async () => {
 const api = '/api/v1/utilities';
 const id = '24e2f702-f3b1-431f-9ec6-d31d331d8a56';
 const headers = { authorization: 'Bearer student' };
+const matchId = 'dea454bd-6077-406a-bc00-d1581445dd74';
+const photoPath = 'lost-found/student/uploaded-photo.jpg';
+const reportInput = { kind: 'LOST', title: 'Blue notebook', description: 'Blue notebook with grid paper', category: 'BOOKS' };
 
 describe('Student Utilities API', () => {
   const app = Fastify();
@@ -62,6 +70,71 @@ describe('Student Utilities API', () => {
     const result = await app.inject({ url: `${api}/lost-found/${id}/matches`, headers });
     expect(result.statusCode).toBe(403);
     expect(prisma.lostFoundMatch.findMany).not.toHaveBeenCalled();
+  });
+
+  it('attaches an uploaded photo and saves a private alert for each reporter when a match is found', async () => {
+    const item = { ...reportInput, id, reporterId: 'student', status: 'OPEN', imageUrl: photoPath, occurredAt: new Date() };
+    prisma.lostFoundItem.create.mockResolvedValue(item);
+    prisma.lostFoundItem.findMany.mockResolvedValue([{ ...item, kind: 'FOUND', reporterId: 'peer', id: 'peer-report' }]);
+    prisma.lostFoundMatch.upsert.mockResolvedValue({ id: matchId });
+    prisma.notification.create.mockResolvedValue({ surface: 'IN_MODULE' });
+    storage.info.mockResolvedValue({ data: { contentType: 'image/jpeg', size: 200 } });
+    storage.createSignedUrl.mockResolvedValue({ data: { signedUrl: 'https://storage.example/signed-photo' } });
+
+    const result = await app.inject({ method: 'POST', url: api + '/lost-found', headers, payload: { ...reportInput, imagePath: photoPath } });
+    expect(result.statusCode).toBe(201);
+    expect(result.json().item).toMatchObject({ status: 'MATCHED', imageUrl: `${api}/lost-found/${id}/photo` });
+    expect(prisma.lostFoundItem.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ imageUrl: photoPath }),
+    }));
+    expect(prisma.notification.create.mock.calls.map(([{ data }]) => [data.userId, data.eventType, data.payload.matchId]))
+      .toEqual([['student', 'LOST_FOUND_MATCH', matchId], ['peer', 'LOST_FOUND_MATCH', matchId]]);
+
+    prisma.lostFoundItem.findUnique.mockResolvedValue(item);
+    const image = await app.inject({ url: `${api}/lost-found/${id}/photo` });
+    expect(image.statusCode).toBe(302);
+    expect(image.headers.location).toBe('https://storage.example/signed-photo');
+  });
+
+  it('rejects a photo path owned by another student', async () => {
+    const result = await app.inject({
+      method: 'POST', url: api + '/lost-found', headers, payload: { ...reportInput, imagePath: 'lost-found/peer/phone.jpg' },
+    });
+    expect(result.statusCode).toBe(400);
+    expect(storage.info).not.toHaveBeenCalled();
+    expect(prisma.lostFoundItem.create).not.toHaveBeenCalled();
+  });
+
+  it('filters an alert link to the signed-in student’s report in the match', async () => {
+    prisma.lostFoundItem.findMany.mockResolvedValue([]);
+    const result = await app.inject({ url: `${api}/lost-found?match=${matchId}`, headers });
+    expect(result.statusCode).toBe(200);
+    expect(prisma.lostFoundItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        reporterId: 'student',
+        OR: [{ lostMatches: { some: { id: matchId } } }, { foundMatches: { some: { id: matchId } } }],
+      }),
+    }));
+  });
+
+  it('only lets the reporter remove a resolved report and removes its upload', async () => {
+    const url = `${api}/lost-found/${id}`;
+    const photoReport = { id, reporterId: 'student', status: 'RESOLVED', imageUrl: photoPath };
+    prisma.lostFoundItem.findUnique
+      .mockResolvedValueOnce({ ...photoReport, reporterId: 'peer' })
+      .mockResolvedValueOnce({ ...photoReport, status: 'OPEN' })
+      .mockResolvedValueOnce(photoReport);
+    prisma.lostFoundItem.delete.mockResolvedValue(photoReport);
+    storage.remove.mockResolvedValue({ error: null });
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(409);
+    expect(prisma.lostFoundItem.delete).not.toHaveBeenCalled();
+
+    const removed = await app.inject({ method: 'DELETE', url, headers });
+    expect(removed.json()).toEqual({ removed: true });
+    expect(prisma.lostFoundItem.delete).toHaveBeenCalledOnce();
+    expect(storage.remove).toHaveBeenCalledWith([photoPath]);
   });
 
   it('does not let stale competing updates reverse a confirmed match', async () => {

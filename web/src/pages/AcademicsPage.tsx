@@ -45,6 +45,7 @@ export function AcademicsPage() {
   const [pending, setPending] = useState<string>();
   const log = usePageLog();
   const [revision, setRevision] = useState(0);
+  const [recentCutoff, setRecentCutoff] = useState(() => Date.now() - 10 * 60 * 1000);
   const token = session?.accessToken;
 
   useEffect(() => {
@@ -56,6 +57,23 @@ export function AcademicsPage() {
       window.removeEventListener('storage', syncSession);
     };
   }, []);
+
+  useEffect(() => {
+    if (view !== 'notes' || openForm) return;
+    const refreshNotes = () => {
+      if (document.visibilityState !== 'visible') return;
+      setRecentCutoff(Date.now() - 10 * 60 * 1000);
+      setRevision((value) => value + 1);
+    };
+    const timer = window.setInterval(refreshNotes, 15_000);
+    window.addEventListener('focus', refreshNotes);
+    document.addEventListener('visibilitychange', refreshNotes);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshNotes);
+      document.removeEventListener('visibilitychange', refreshNotes);
+    };
+  }, [view, openForm]);
 
   const notesFeed = useAcademicRequest<{ notes: Note[] }>(view === 'notes' ? academicsApi + '/notes' : null, token, revision);
   const coursesFeed = useAcademicRequest<{ courses: Course[] }>(view !== 'calendar' ? academicsApi + '/courses' : null, token, revision);
@@ -80,7 +98,13 @@ export function AcademicsPage() {
     setPending(key);
     try {
       await action();
-      if (key === 'create') setOpenForm(false);
+      if (key === 'create') {
+        setOpenForm(false);
+        setSearch('');
+        setCourse('');
+        setFaculty('');
+        setRecentCutoff(Date.now() - 10 * 60 * 1000);
+      }
       log({ text: confirmation });
       setRevision((value) => value + 1);
     } catch (failure) {
@@ -214,12 +238,16 @@ export function AcademicsPage() {
                     {!openForm && <DashboardPages key={search + course + faculty} items={notes} label="Note" limit={2} renderItem={(note) => {
                       const href = safeNoteLink(note.fileUrl);
                       const upvoted = Boolean(session && note.upvoted);
+                      const isNew = Boolean(note.createdAt && new Date(note.createdAt).getTime() >= recentCutoff);
                       return (
                         <article className="academic-card" key={note.id}>
                           <div className="academic-card-header">
                             <div className="academic-card-icon"><BookOpen aria-hidden="true" /></div>
                             <div>
-                              <span className="academic-course">{note.course.code} · {note.course.title}</span>
+                              <span className="academic-course">
+                                {note.course.code} · {note.course.title}
+                                {isNew && <span className="academic-chip-button is-active" style={{ marginLeft: '0.45rem' }}>New</span>}
+                              </span>
                               <h2>{note.title}</h2>
                             </div>
                           </div>

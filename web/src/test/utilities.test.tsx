@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { saveStoredSession } from '../lib/api.ts';
 import { UtilitiesPage } from '../pages/UtilitiesPage.tsx';
+import { NotificationsPage } from '../pages/NotificationsPage.tsx';
 import { PageLogButton, PageLogProvider } from '../components/PageLog.tsx';
 
 const api = '/api/v1/utilities';
@@ -21,11 +22,15 @@ const project = {
   skillsNeeded: ['Figma', 'Mapping'], teamSizeMax: 4, isOpen: true, author: other, _count: { interests: 0 },
 };
 
-function renderUtilities(view = '') {
+function signIn() {
   saveStoredSession({
     accessToken: 'test-token', refreshToken: 'test-refresh',
     user: { ...own, vitEmail: 'test@vitstudent.ac.in', role: 'STUDENT' },
   });
+}
+
+function renderUtilities(view = '') {
+  signIn();
   return render(<MemoryRouter initialEntries={['/dashboard/utilities' + view]}>
     <PageLogProvider page="/dashboard/utilities"><PageLogButton /><UtilitiesPage /></PageLogProvider>
   </MemoryRouter>);
@@ -86,6 +91,80 @@ describe('Student Utilities', () => {
       expect.objectContaining({ method: 'POST', body: '{"message":"Found near TT block."}' }));
   });
 
+  it('opens match details from an alert link', async () => {
+    const found = { ...report, id: 'found-1', title: 'Found notebook', reporter: other };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) => {
+      if (path === '/api/v1/notifications') return json({ notifications: [{
+        id: 'alert-1', module: 'UTILITIES', eventType: 'LOST_FOUND_MATCH', tier: 1, isRead: false,
+        title: 'Possible match for Blue notebook', body: 'Please review the match.',
+        payload: { matchId: 'match-1' },
+      }] });
+      if (path === api + '/lost-found?match=match-1') return json({ items: [report] });
+      if (path === api + '/lost-found/lost-1/matches') return json({ matches: [{
+        id: 'match-1', status: 'PENDING', score: 0.88, lostItem: report, foundItem: found,
+      }] });
+      return json({ connected: false });
+    });
+
+    signIn();
+    render(<MemoryRouter initialEntries={['/dashboard/notifications']}>
+      <Routes>
+        <Route path="/dashboard/notifications" element={<PageLogProvider page="/dashboard/notifications"><NotificationsPage /></PageLogProvider>} />
+        <Route path="/dashboard/utilities" element={<PageLogProvider page="/dashboard/utilities"><UtilitiesPage /></PageLogProvider>} />
+      </Routes>
+    </MemoryRouter>);
+    fireEvent.click(await screen.findByRole('link', { name: 'Review match' }));
+    expect(await screen.findByRole('heading', { name: 'Found notebook' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All reports' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found?match=match-1', expect.anything());
+  });
+
+  it('uploads a selected photo and uses the returned path when posting the report', async () => {
+    const signedUrl = 'https://storage.example/upload';
+    const imagePath = 'lost-found/student/test-image.jpg';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path, options) => {
+      if (path === api + '/storage/signed-upload') return json({ signedUrl, path: imagePath });
+      if (path === signedUrl) return json({});
+      if (path === api + '/lost-found' && options?.method === 'POST') return json({ matches: [] }, 201);
+      return json({ items: [] });
+    });
+
+    renderUtilities();
+    Object.defineProperty(screen.getByRole('region', { name: 'Utilities tools' }), 'scrollIntoView', { value: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'Report an item' }));
+    const form = screen.getByRole('form', { name: 'Report an item' });
+    fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'Blue notebook' } });
+    fireEvent.change(within(form).getByLabelText('Description'), { target: { value: 'Blue notebook with grid paper' } });
+    fireEvent.change(within(form).getByLabelText('Category'), { target: { value: 'BOOKS' } });
+    const photo = new File(['photo'], 'notebook.jpg', { type: 'image/jpeg' });
+    fireEvent.change(within(form).getByLabelText(/Photo \(optional\)/), { target: { files: [photo] } });
+    fireEvent.submit(form);
+
+    expect(await screen.findByText('You haven’t posted here yet.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(signedUrl, expect.objectContaining({ method: 'PUT', body: photo }));
+    expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found', expect.objectContaining({
+      method: 'POST', body: expect.stringContaining(`"imagePath":"${imagePath}"`),
+    }));
+  });
+
+  it('lets the owner remove a resolved report after confirmation', async () => {
+    let removed = false;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path, options) => {
+      if (path === api + '/lost-found/lost-1' && options?.method === 'DELETE') {
+        removed = true;
+        return json({ removed });
+      }
+      return json({ items: removed ? [] : [{ ...report, status: 'RESOLVED' }] });
+    });
+
+    renderUtilities();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove report' }));
+    expect(removed).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm removal' }));
+    expect(await screen.findByText('No posts yet.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found/lost-1', expect.objectContaining({ method: 'DELETE' }));
+  });
+
   it('sends an inquiry from an exchange listing and updates the card', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) =>
       path === api + '/marketplace/listing-1/inquire' ? json({ sent: true }, 201) : json({ items: [item] }));
@@ -140,6 +219,7 @@ describe('Student Utilities', () => {
             locationText: 'Central Lawn', openHours: '8:00 AM - 12:00 AM',
             isAvailable: true, building: { id: 'b1', code: 'LIB', name: 'Central Library' },
             aliases: ['PCL'],
+            sourceUrl: 'https://vit.ac.in/academics/library',
           }],
         });
       }
@@ -149,11 +229,13 @@ describe('Student Utilities', () => {
             id: 'cafe-1', name: 'DC Bakery', category: 'CAFE',
             locationText: 'Foodys Lawn', openHours: '8:00 AM - 9:00 PM',
             isAvailable: true, building: null,
+            sourceUrl: 'https://vit.ac.in/campus-life',
           },
           {
             id: 'lib-1', name: 'Periyar Central Library', category: 'LIBRARY',
             locationText: 'Central Lawn', openHours: '8:00 AM - 12:00 AM',
             isAvailable: true, building: { id: 'b1', code: 'LIB', name: 'Central Library' },
+            sourceUrl: 'https://vit.ac.in/academics/library',
           },
         ],
       });
@@ -163,6 +245,7 @@ describe('Student Utilities', () => {
     expect(await screen.findByRole('heading', { name: 'DC Bakery' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Periyar Central Library' })).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('link', { name: /vit source/i })).toBeNull();
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'LIBRARY' } });
     expect(await screen.findByRole('heading', { name: 'Periyar Central Library' })).toBeInTheDocument();

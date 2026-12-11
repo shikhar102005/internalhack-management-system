@@ -231,7 +231,15 @@ describe('Academics page', () => {
       if (url === '/api/v1/utilities/storage/signed-upload') return json({ path, signedUrl });
       if (url === signedUrl) return json({});
       if (url === api + '/notes' && init?.method === 'POST') {
-        notes = [{ ...JSON.parse(String(init.body)), id: 'note-1', course, uploader, fileUrl: publishedUrl, upvoteCount: 0 }];
+        notes = [{
+          ...JSON.parse(String(init.body)),
+          id: 'note-1',
+          course,
+          uploader,
+          fileUrl: publishedUrl,
+          upvoteCount: 0,
+          createdAt: new Date().toISOString(),
+        }];
         return json({ note: notes[0] }, 201);
       }
       return json({ notes, courses: [course], groups: [] });
@@ -250,6 +258,7 @@ describe('Academics page', () => {
     fireEvent.submit(formElement);
 
     expect(await screen.findByRole('link', { name: 'Download PDF' })).toHaveAttribute('href', publishedUrl);
+    expect(screen.getByText('New', { exact: true })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(signedUrl, expect.objectContaining({ method: 'PUT' }));
     expect(fetchMock).toHaveBeenCalledWith(api + '/notes', expect.objectContaining({
       method: 'POST', body: expect.stringContaining(`"filePath":"${path}"`),

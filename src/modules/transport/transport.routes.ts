@@ -52,6 +52,9 @@ export async function registerTransportRoutes(app: FastifyInstance): Promise<voi
       if ('placeId' in pickup && 'placeId' in drop && pickup.placeId === drop.placeId) {
         throw Errors.badRequest('Choose different pickup and drop-off locations.');
       }
+      if ('lat' in pickup && 'lat' in drop && pickup.lat === drop.lat && pickup.lng === drop.lng) {
+        throw Errors.badRequest('Choose different pickup and drop-off locations.');
+      }
       reply.header('Cache-Control', 'no-store');
       return await compareCabFaresLive(pickup, drop);
     },

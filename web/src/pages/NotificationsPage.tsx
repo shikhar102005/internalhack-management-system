@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
-import { Bell, ShieldCheck } from 'lucide-react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Bell, Flag, ShieldCheck } from 'lucide-react';
 import { DashboardPage, DashboardPages, DashboardTabs } from '../components/DashboardPage.tsx';
 import { VtopConnectPanel } from '../components/VtopConnectPanel.tsx';
 import { usePageLog } from '../components/PageLog.tsx';
@@ -19,6 +19,14 @@ const logEventTypes = new Set(['VTOP_SYNCED', 'VTOP_SYNC_COMPLETE', 'NS_AUTOFILL
 function isPortalLog(alert: NotificationRecord) {
   return logEventTypes.has(alert.eventType) ||
     (alert.eventType === 'EVENT_REGISTERED' && alert.title.startsWith('Registered on VTOP:'));
+}
+
+function lostFoundAlertLink(alert: NotificationRecord) {
+  if (alert.eventType !== 'LOST_FOUND_MATCH' && alert.eventType !== 'LOST_FOUND_CONTACT') return null;
+  const params = new URLSearchParams();
+  if (alert.payload?.matchId) params.set('match', alert.payload.matchId);
+  else if (alert.payload?.itemId) params.set('report', alert.payload.itemId);
+  return '/dashboard/utilities' + (params.size ? '?' + params : '');
 }
 
 function readOAuthCallbackParams() {
@@ -133,16 +141,27 @@ export function NotificationsPage() {
 
   useEffect(() => {
     if (!session) return;
-    let active = true;
-    apiRequest<{ notifications: NotificationRecord[] }>('/api/v1/notifications')
-      .then((res) => {
-        if (active) setNotifications(res.notifications);
-      })
-      .catch(() => {
-        if (active) log({ text: 'Unable to load notifications.', error: true });
-      });
+    let request: AbortController | undefined;
+    function refresh() {
+      if (document.visibilityState === 'hidden') return;
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      void apiRequest<{ notifications: NotificationRecord[] }>('/api/v1/notifications', { signal })
+        .then((res) => {
+          if (!signal.aborted) setNotifications(res.notifications);
+        })
+        .catch(() => {
+          if (!signal.aborted) log({ text: 'Unable to load notifications.', error: true, key: 'notification-load-failed' });
+        });
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    window.addEventListener('focus', refresh);
     return () => {
-      active = false;
+      request?.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
     };
   }, [session, log]);
 
@@ -210,23 +229,33 @@ export function NotificationsPage() {
             label="Alert"
             limit={2}
             empty={session ? 'No notifications yet.' : 'Sign in to see your notifications.'}
-            renderItem={(alert) => (
-              <article key={alert.id} className="dash-card">
-                <div className="dash-row dash-between">
-                  <span className={`dash-chip${alert.tier === 1 ? ' dash-chip-warn' : ''}`}>
-                    {alert.tier === 1 ? 'Tier 1 · Personal' : 'Tier 2 · Module'}
-                  </span>
-                  <span className="dash-meta capitalize">{alert.module.toLowerCase()}</span>
-                </div>
-                <h2>{alert.title}</h2>
-                <p className="dash-notification-body">{alert.body}</p>
-                {!alert.isRead && session && (
-                  <button type="button" className="dash-button justify-self-start" onClick={() => void handleMarkRead(alert.id)}>
-                    Mark read
-                  </button>
-                )}
-              </article>
-            )}
+            renderItem={(alert) => {
+              const reportLink = lostFoundAlertLink(alert);
+              const isMatch = alert.eventType === 'LOST_FOUND_MATCH';
+              const label = isMatch ? 'Possible match' : 'Message from a student';
+              return (
+                <article key={alert.id} className="dash-card">
+                  <div className="dash-row dash-between">
+                    <span className={`dash-chip${alert.tier === 1 ? ' dash-chip-warn' : ''}`}>
+                      {reportLink ? label : alert.tier === 1 ? 'Tier 1 · Personal' : 'Tier 2 · Module'}
+                    </span>
+                    {reportLink && !alert.isRead
+                      ? <span className="dash-row dash-meta"><Flag size={14} aria-hidden="true" />Unread</span>
+                      : <span className="dash-meta capitalize">{alert.module.toLowerCase()}</span>}
+                  </div>
+                  <h2>{alert.title}</h2>
+                  <p className="dash-notification-body">{alert.body}</p>
+                  {(reportLink || (!alert.isRead && session)) && <div className="dash-row">
+                    {reportLink && <Link to={reportLink} className="dash-button">{isMatch ? 'Review match' : 'Open Lost & Found report'}</Link>}
+                    {!alert.isRead && session && (
+                      <button type="button" className="dash-button justify-self-start" onClick={() => void handleMarkRead(alert.id)}>
+                        Mark read
+                      </button>
+                    )}
+                  </div>}
+                </article>
+              );
+            }}
           />
         ) : session ? (
           <section className="dash-card">

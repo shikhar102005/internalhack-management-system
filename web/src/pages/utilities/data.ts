@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { apiRequest, type CollaboratorRecord, type LostFoundRecord, type MarketplaceRecord } from '../../lib/api.ts';
 
 export const utilityApi = '/api/v1/utilities';
-export type RunUtilityAction = (action: () => Promise<string>, finish?: () => void) => void;
+export type RunUtilityAction = (action: () => Promise<string>, finish?: () => void, onError?: (message: string) => void) => void;
 
-export function writeUtility<T>(path: string, method: 'POST' | 'PATCH', body: object) {
+export function writeUtility<T>(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: object) {
   return apiRequest<T>(utilityApi + path, { method, body: JSON.stringify(body) });
 }
 export const categories = [

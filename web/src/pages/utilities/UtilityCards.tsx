@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpRight, Building2, CalendarDays, Clock3, MapPin, MessageSquare, PackageSearch, ShoppingBag, UsersRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import type { CampusFacilityRecord, StoredSession } from '../../lib/api.ts';
+import { resolveApiUrl, type CampusFacilityRecord, type StoredSession } from '../../lib/api.ts';
 import {
   label, marketStatuses, price, reportDate, safeLink, useUtilityRequest, utilityApi, writeUtility,
   type Application, type Listing, type Match, type Project, type Report, type RunUtilityAction,
@@ -16,7 +16,9 @@ interface CardControls {
 }
 
 function PhotoLink({ url }: { url?: string | null }) {
-  const href = safeLink(url);
+  const href = url && /^\/api\/v1\/utilities\/lost-found\/[0-9a-f-]{36}\/photo$/i.test(url)
+    ? resolveApiUrl(url)
+    : safeLink(url);
   return href ? <a className="utility-link" href={href} target="_blank" rel="noopener noreferrer">View photo <ArrowUpRight aria-hidden="true" /></a> : null;
 }
 
@@ -62,8 +64,9 @@ function MatchCard({ match, itemId, busy, run }: { match: Match; itemId: string;
   );
 }
 
-export function ReportCard({ item, session, busy, revision, run }: CardControls & { item: Report }) {
-  const [showMatches, setShowMatches] = useState(false);
+export function ReportCard({ item, session, busy, revision, run, openMatches = false }: CardControls & { item: Report; openMatches?: boolean }) {
+  const [showMatches, setShowMatches] = useState(openMatches);
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [contacting, setContacting] = useState(false);
   const [sentTo, setSentTo] = useState<string>();
   const [reload, setReload] = useState(0);
@@ -104,6 +107,10 @@ export function ReportCard({ item, session, busy, revision, run }: CardControls 
                 return 'Report marked resolved.';
               })}>Mark resolved</button>
           )}
+          {item.status === 'RESOLVED' && !confirmRemoval && (
+            <button type="button" className="utility-link-button" disabled={busy}
+              onClick={() => setConfirmRemoval(true)}>Remove report</button>
+          )}
         </div> : item.status !== 'RESOLVED' && (session ? (
           sentTo === session.user.id ? <span className="utility-chip utility-chip-good">Message sent</span> : (
             <button type="button" className="utility-button" aria-expanded={contacting}
@@ -113,6 +120,14 @@ export function ReportCard({ item, session, busy, revision, run }: CardControls 
           )
         ) : <Link className="utility-button" to="/login">Sign in to contact</Link>)}
       </footer>
+      {own && item.status === 'RESOLVED' && confirmRemoval && <div className="utility-detail utility-row">
+        <p>Remove this resolved report from Lost &amp; Found?</p>
+        <button className="utility-button utility-white" type="button" disabled={busy} onClick={() => run(async () => {
+          await writeUtility(path, 'DELETE');
+          return 'Report removed.';
+        })}>Confirm removal</button>
+        <button className="utility-link-button" type="button" disabled={busy} onClick={() => setConfirmRemoval(false)}>Cancel</button>
+      </div>}
       {contacting && session && !own && item.status !== 'RESOLVED' && (
         <div className="utility-detail-stack">
           <UtilityMessageForm
@@ -289,7 +304,6 @@ export function DirectoryCard({ place }: { place: CampusFacilityRecord }) {
         <a className="utility-button utility-white" href={maps.href} target="_blank" rel="noopener noreferrer">
           Open in Google Maps <ArrowUpRight aria-hidden="true" />
         </a>
-        {place.sourceUrl && <a className="dash-link" href={place.sourceUrl} target="_blank" rel="noopener noreferrer">VIT source</a>}
       </footer>
     </article>
   );

@@ -164,6 +164,17 @@ export async function resolveLostFoundReport(itemId: string, userId: string) {
   }, transactionOptions);
 }
 
+export async function removeLostFoundReport(itemId: string, userId: string) {
+  return getPrisma().$transaction(async (tx) => {
+    await lockLostFound(tx);
+    const report = await tx.lostFoundItem.findUnique({ where: { id: itemId } });
+    if (!report) throw Errors.notFound('Lost & Found report');
+    if (report.reporterId !== userId) throw Errors.forbidden('Only the reporter can remove this item.');
+    if (report.status !== 'RESOLVED') throw Errors.conflict('Mark the report resolved before removing it.');
+    return tx.lostFoundItem.delete({ where: { id: itemId } });
+  }, transactionOptions);
+}
+
 export async function contactMatchedReporter(matchId: string, sender: UserProfile, message: string) {
   const alert = await getPrisma().$transaction(async (tx) => {
     await lockLostFound(tx);

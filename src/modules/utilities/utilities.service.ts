@@ -23,6 +23,7 @@ export async function createLostFoundReport(params: {
   category: string;
   buildingId?: string;
   locationNote?: string;
+  reporterPhone: string;
   imageUrl?: string;
   occurredAt?: Date;
 }) {
@@ -125,7 +126,10 @@ async function resolveReports(tx: Prisma.TransactionClient, itemIds: string[]) {
 async function getReporterMatch(tx: Prisma.TransactionClient, matchId: string, userId: string) {
   const match = await tx.lostFoundMatch.findUnique({
     where: { id: matchId },
-    include: { lostItem: true, foundItem: true },
+    include: {
+      lostItem: { omit: { reporterPhone: true } },
+      foundItem: { omit: { reporterPhone: true } },
+    },
   });
   if (!match) throw Errors.notFound('Lost & Found match');
   if (match.lostItem.reporterId !== userId && match.foundItem.reporterId !== userId) {
@@ -178,33 +182,93 @@ export async function removeLostFoundReport(itemId: string, userId: string) {
   }, transactionOptions);
 }
 
-export async function contactMatchedReporter(matchId: string, sender: UserProfile, message: string) {
+export async function contactMatchedReporter(matchId: string, sender: UserProfile, message: string, requestId?: string) {
   const alert = await getPrisma().$transaction(async (tx) => {
     await lockLostFound(tx);
     const match = await getReporterMatch(tx, matchId, sender.id);
     if (match.status === 'DISMISSED') throw Errors.conflict('This match was dismissed.');
     const other = match.lostItem.reporterId === sender.id ? match.foundItem : match.lostItem;
-    return saveContactAlert(tx, sender, message, { key: 'matchId', id: match.id }, {
+    if (requestId) {
+      const previous = await tx.notification.findFirst({
+        where: {
+          userId: other.reporterId, module: 'UTILITIES', eventType: 'LOST_FOUND_CONTACT',
+          AND: [
+            { payload: { path: ['matchId'], equals: match.id } },
+            { payload: { path: ['senderId'], equals: sender.id } },
+            { payload: { path: ['requestId'], equals: requestId } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (previous) return null;
+    }
+    return saveUtilityAlert(tx, {
       userId: other.reporterId,
       eventType: 'LOST_FOUND_CONTACT',
       title: `Message about ${other.title}`,
       reason: 'A reporter contacted you about a Lost & Found match',
+      body: `${sender.fullName}: ${message}\nReply to: ${sender.vitEmail}`,
+      payload: {
+        matchId: match.id, senderId: sender.id, senderName: sender.fullName, senderEmail: sender.vitEmail, message,
+        ...(requestId ? { requestId } : {}),
+      },
     });
   }, transactionOptions);
   if (alert) publishUtilityAlerts([alert]);
   return { sent: true, alreadySent: !alert };
 }
 
-export async function contactLostFoundReporter(itemId: string, sender: UserProfile, message: string) {
+export async function contactLostFoundReporter(
+  itemId: string, sender: UserProfile, message: string, options: { claimantId?: string; requestId?: string } = {},
+) {
   const alert = await getPrisma().$transaction(async (tx) => {
     await lockLostFound(tx);
     const item = await tx.lostFoundItem.findUnique({ where: { id: itemId } });
     if (!item) throw Errors.notFound('Lost & Found report');
-    if (item.reporterId === sender.id) {
-      throw Errors.conflict('You cannot contact yourself on your own report.');
-    }
     if (item.status === 'RESOLVED') {
       throw Errors.conflict('This Lost & Found report has already been resolved.');
+    }
+    const { claimantId, requestId } = options;
+    let recipientId = item.reporterId;
+    if (claimantId) {
+      if (sender.id !== item.reporterId || claimantId === sender.id) {
+        throw Errors.forbidden('Only the reporter can reply to a claimant.');
+      }
+      const claim = await tx.notification.findFirst({
+        where: {
+          userId: item.reporterId, module: 'UTILITIES', eventType: 'LOST_FOUND_CONTACT',
+          AND: [
+            { payload: { path: ['itemId'], equals: item.id } },
+            { payload: { path: ['senderId'], equals: claimantId } },
+          ],
+        }, select: { id: true },
+      });
+      if (!claim) throw Errors.notFound('Claim conversation');
+      recipientId = claimantId;
+    } else if (item.reporterId === sender.id) {
+      throw Errors.conflict('You cannot contact yourself on your own report.');
+    }
+    if (requestId || claimantId) {
+      if (requestId) {
+        const previous = await tx.notification.findFirst({
+          where: {
+            userId: recipientId, module: 'UTILITIES', eventType: 'LOST_FOUND_CONTACT',
+            AND: [
+              { payload: { path: ['itemId'], equals: item.id } },
+              { payload: { path: ['senderId'], equals: sender.id } },
+              { payload: { path: ['requestId'], equals: requestId } },
+            ],
+          }, select: { id: true },
+        });
+        if (previous) return null;
+      }
+      return saveUtilityAlert(tx, {
+        userId: recipientId, eventType: 'LOST_FOUND_CONTACT',
+        title: `Message about ${item.title}`, reason: 'A reply in a Lost & Found conversation',
+        body: `${sender.fullName}: ${message}\nReply to: ${sender.vitEmail}`,
+        payload: { itemId: item.id, senderId: sender.id, senderName: sender.fullName, senderEmail: sender.vitEmail, message,
+          ...(requestId ? { requestId } : {}) },
+      });
     }
     return saveContactAlert(tx, sender, message, { key: 'itemId', id: item.id }, {
       userId: item.reporterId,

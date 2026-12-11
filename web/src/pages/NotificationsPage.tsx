@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Bell, Flag, ShieldCheck } from 'lucide-react';
-import { isPortalLog } from '../../../shared/notification-events.ts';
+import { isPortalLog, lostFoundMessageEvent } from '../../../shared/notification-events.ts';
 import { DashboardPage, DashboardPages, DashboardTabs } from '../components/DashboardPage.tsx';
 import { VtopConnectPanel } from '../components/VtopConnectPanel.tsx';
 import { usePageLog } from '../components/PageLog.tsx';
@@ -18,7 +18,7 @@ import {
 
 const tabs = [{ id: 'alerts', label: 'Alerts' }, { id: 'account', label: 'Account' }] as const;
 function lostFoundAlertLink(alert: NotificationRecord) {
-  if (alert.eventType !== 'LOST_FOUND_MATCH' && alert.eventType !== 'LOST_FOUND_CONTACT') return null;
+  if (alert.eventType !== 'LOST_FOUND_MATCH') return null;
   const params = new URLSearchParams();
   if (alert.payload?.matchId) params.set('match', alert.payload.matchId);
   else if (alert.payload?.itemId) params.set('report', alert.payload.itemId);
@@ -218,7 +218,7 @@ export function NotificationsPage() {
     );
   }
 
-  const alerts = notifications.filter((alert) => !isPortalLog(alert));
+  const alerts = notifications.filter((alert) => !isPortalLog(alert) && alert.eventType !== lostFoundMessageEvent);
 
   return (
     <DashboardPage title="Alerts & Account" icon={Bell} color="pink">
@@ -233,13 +233,11 @@ export function NotificationsPage() {
             empty={session ? 'No notifications yet.' : 'Sign in to see your notifications.'}
             renderItem={(alert) => {
               const reportLink = lostFoundAlertLink(alert);
-              const isMatch = alert.eventType === 'LOST_FOUND_MATCH';
-              const label = isMatch ? 'Possible match' : 'Message from a student';
               return (
                 <article key={alert.id} className="dash-card">
                   <div className="dash-row dash-between">
                     <span className={`dash-chip${alert.tier === 1 ? ' dash-chip-warn' : ''}`}>
-                      {reportLink ? label : alert.tier === 1 ? 'Tier 1 · Personal' : 'Tier 2 · Module'}
+                      {reportLink ? 'Possible match' : alert.tier === 1 ? 'Tier 1 · Personal' : 'Tier 2 · Module'}
                     </span>
                     {reportLink && !alert.isRead
                       ? <span className="dash-row dash-meta"><Flag size={14} aria-hidden="true" />Unread</span>
@@ -248,7 +246,7 @@ export function NotificationsPage() {
                   <h2>{alert.title}</h2>
                   <p className="dash-notification-body">{alert.body}</p>
                   {(reportLink || (!alert.isRead && session)) && <div className="dash-row">
-                    {reportLink && <Link to={reportLink} className="dash-button">{isMatch ? 'Review match' : 'Open Lost & Found report'}</Link>}
+                    {reportLink && <Link to={reportLink} className="dash-button">Review match</Link>}
                     {!alert.isRead && session && (
                       <button type="button" className="dash-button justify-self-start" onClick={() => void handleMarkRead(alert.id)}>
                         Mark read

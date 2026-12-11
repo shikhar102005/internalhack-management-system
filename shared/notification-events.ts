@@ -4,6 +4,7 @@ export const portalLogEventTypes = [
 ] as const;
 export const portalRegistrationLogPrefix = 'Registered on VTOP:';
 export const landingLogEventTypes = [...portalLogEventTypes, 'CHOTA_DHOBI_CONNECTED'] as const;
+export const lostFoundMessageEvent = 'LOST_FOUND_CONTACT';
 export const lostFoundPostedEvent = 'lost-found-posted';
 
 export function isPortalLog(alert: { eventType: string; title: string }) {

@@ -541,6 +541,7 @@ model LostFoundItem {
   category     String
   buildingId   String?         @map("building_id") @db.Uuid
   locationNote String?         @map("location_note")
+  reporterPhone String?        @map("reporter_phone") @db.VarChar(16)
   imageUrl     String?         @map("image_url")
   occurredAt   DateTime        @default(now()) @map("occurred_at")
   status       LostFoundStatus @default(OPEN)

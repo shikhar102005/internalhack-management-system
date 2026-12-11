@@ -305,6 +305,13 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
             message: 'Photos must be JPEG, PNG, or WebP images.',
           });
         }
+        if (body.folder === 'notes' && !/\.(pdf|pptx?|docx?|xlsx?|txt|md|csv)$/i.test(body.fileName)) {
+          context.addIssue({
+            code: 'custom',
+            path: ['fileName'],
+            message: 'Notes files must be PDF, PPT, PPTX, DOC, DOCX, XLS, XLSX, TXT, MD, or CSV.',
+          });
+        }
       }),
     },
     handler: async (request) => {

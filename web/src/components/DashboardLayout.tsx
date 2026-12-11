@@ -5,6 +5,7 @@ import { DASHBOARD_NAV_ITEMS } from '../lib/constants.ts';
 import { getStoredSession, hasValidVitSession, saveStoredSession } from '../lib/api.ts';
 import { isDashboardPreview } from '../lib/dashboard-preview.ts';
 import { FluidGrid } from './landing/FluidGrid.tsx';
+import { HostelDeliveryNotifier } from './HostelDeliveryNotifier.tsx';
 import { PageLogButton } from './PageLog.tsx';
 import { VtopSyncToast } from './VtopSyncToast.tsx';
 import './dashboard.css';
@@ -109,6 +110,7 @@ export function DashboardLayout({ children, fullBleed = false, logHistory }: Das
 
   return (
     <div className={`dashboard-shell${fullBleed ? ' dashboard-map' : ''}${open ? ' dash-menu-open' : ''}`}>
+      <HostelDeliveryNotifier />
       {!fullBleed && <FluidGrid />}
       <a href={'#' + mainId} className="dash-skip" inert={modalOpen}>Skip to {fullBleed ? 'campus map' : 'main content'}</a>
       <button className="dash-scrim" type="button" aria-label="Dismiss dashboard menu" tabIndex={-1} inert={!modalOpen}

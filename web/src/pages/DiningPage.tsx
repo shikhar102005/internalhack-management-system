@@ -13,6 +13,7 @@ import {
 import { useDashboardResource } from '../lib/dashboard-resource.ts';
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const MESS_TYPES = new Set(['VEG', 'NON_VEG', 'SPECIAL', 'PAID']);
 const FIXED_MENU_OPTIONS = [
   { id: 'SPECIAL', label: 'Special Mess' },
   { id: 'VEG', label: 'Veg Mess' },
@@ -20,7 +21,7 @@ const FIXED_MENU_OPTIONS = [
 ] as const;
 type FixedMenuCategory = typeof FIXED_MENU_OPTIONS[number]['id'];
 const tabs = [
-  { id: 'messes', label: 'Messes & queues' },
+  { id: 'messes', label: 'Messes & dining' },
   { id: 'manage', label: 'Credit management' },
 ] as const;
 type View = typeof tabs[number]['id'];
@@ -135,12 +136,9 @@ export function DiningPage() {
               <article key={mess.id} className="dash-card">
                 <div className="dash-row dash-between">
                   <h2>{mess.name}</h2>
-                  <span className="dash-chip dash-chip-good">
-                    ~{mess.queue.estimatedWaitMinutes} min
-                  </span>
                 </div>
                 <p className="dash-meta">
-                  {mess.block} · {mess.type} · {mess.queue.crowdLevel.toLowerCase()} crowd
+                  {mess.block} · {mess.type}
                 </p>
                 <div className="dash-row">
                   <Clock3 aria-hidden="true" />
@@ -151,9 +149,11 @@ export function DiningPage() {
                   ))}
                 </div>
                 <div className="dash-row">
-                  <button type="button" className="dash-button" onClick={() => handleOpenPlace(mess)}>
-                    View menu
-                  </button>
+                  {MESS_TYPES.has(mess.type) && (
+                    <button type="button" className="dash-button" onClick={() => handleOpenPlace(mess)}>
+                      View menu
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="dash-button"
@@ -215,7 +215,7 @@ export function DiningPage() {
                 </h2>
                 <p className="dash-meta">
                   {selectedMess
-                    ? `${selectedMess.block} · ${selectedMess.type} · ~${selectedMess.queue.estimatedWaitMinutes}m wait`
+                    ? `${selectedMess.block} · ${selectedMess.type}`
                     : 'Fixed day-wise mess menu'}
                 </p>
               </div>

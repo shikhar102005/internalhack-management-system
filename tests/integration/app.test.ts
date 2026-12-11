@@ -101,6 +101,8 @@ const mockPrisma = {
   sharedNote: {
     create: vi.fn(),
     findMany: vi.fn(),
+    findUnique: vi.fn(),
+    delete: vi.fn(),
   },
   campusFacility: {
     findMany: vi.fn(),
@@ -1432,5 +1434,34 @@ describe('Fastify App Integration & Contracts', () => {
       })
     );
     expect(listRes.json().notes[0]?.title).toBe('Module 4 Transactions');
+
+    // Only the uploader can delete their note.
+    mockPrisma.sharedNote.findUnique.mockResolvedValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      uploaderId: PEER_USER_ID,
+      fileUrl: 'https://example.com/peer-note.pptx',
+    });
+    const forbiddenDel = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/academics/notes/33333333-3333-4333-8333-333333333333',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(forbiddenDel.statusCode).toBe(403);
+    expect(mockPrisma.sharedNote.delete).not.toHaveBeenCalled();
+
+    mockPrisma.sharedNote.findUnique.mockResolvedValue({
+      id: '44444444-4444-4444-8444-444444444444',
+      uploaderId: TEST_USER_ID,
+      fileUrl: 'https://example.com/bcse302l-mod4.pdf',
+    });
+    mockPrisma.sharedNote.delete.mockResolvedValue({ id: '44444444-4444-4444-8444-444444444444' });
+    const ownerDel = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/academics/notes/44444444-4444-4444-8444-444444444444',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(ownerDel.statusCode).toBe(200);
+    expect(ownerDel.json()).toEqual({ deleted: true, id: '44444444-4444-4444-8444-444444444444' });
+    expect(mockPrisma.sharedNote.delete).toHaveBeenCalledWith({ where: { id: '44444444-4444-4444-8444-444444444444' } });
   });
 });

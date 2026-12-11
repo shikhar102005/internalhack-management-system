@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Search, Trash2 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
 import { usePageLog } from '../components/PageLog.tsx';
@@ -43,6 +43,7 @@ export function AcademicsPage() {
   const [faculty, setFaculty] = useState('');
   const [openForm, setOpenForm] = useState(false);
   const [pending, setPending] = useState<string>();
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const log = usePageLog();
   const [revision, setRevision] = useState(0);
   const [recentCutoff, setRecentCutoff] = useState(() => Date.now() - 10 * 60 * 1000);
@@ -91,6 +92,7 @@ export function AcademicsPage() {
     setCourse('');
     setFaculty('');
     setOpenForm(false);
+    setConfirmDeleteId(null);
   }
 
   async function runAction(key: string, action: () => Promise<unknown>, confirmation: string) {
@@ -104,6 +106,9 @@ export function AcademicsPage() {
         setCourse('');
         setFaculty('');
         setRecentCutoff(Date.now() - 10 * 60 * 1000);
+      }
+      if (key.startsWith('delete:')) {
+        setConfirmDeleteId(null);
       }
       log({ text: confirmation });
       setRevision((value) => value + 1);
@@ -257,20 +262,58 @@ export function AcademicsPage() {
                           <footer className="academic-row academic-spread">
                             {href ? (
                               <a className="academic-button" href={href} target="_blank" rel="noopener noreferrer">
-                                {href.startsWith('/') ? 'Download PDF' : 'Open notes'} <ArrowUpRight aria-hidden="true" />
+                                {href.startsWith('/') ? 'Download notes' : 'Open notes'} <ArrowUpRight aria-hidden="true" />
                               </a>
                             ) : <span>Attachment unavailable</span>}
-                            {session ? (
-                              <button className="academic-button academic-secondary" type="button" aria-pressed={upvoted}
-                                aria-label={`${upvoted ? 'Remove upvote for' : 'Upvote'} ${note.title}`}
-                                disabled={Boolean(pending)} onClick={() => void runAction(note.id, () =>
-                                  apiRequest(`${academicsApi}/notes/${note.id}/upvote`, {
-                                    method: 'POST', body: JSON.stringify({ upvoted: !upvoted }),
-                                  }), upvoted ? 'Upvote removed.' : 'Note upvoted.')}>
-                                <ArrowUp aria-hidden="true" />{pending === note.id ? 'Saving…' : note.upvoteCount}
-                              </button>
-                            ) : <span className="academic-muted">{note.upvoteCount} {note.upvoteCount === 1 ? 'upvote' : 'upvotes'}</span>}
+                            <div className="academic-row">
+                              {session && note.uploader.id === session.user.id && confirmDeleteId !== note.id && (
+                                <button
+                                  className="academic-button academic-secondary"
+                                  type="button"
+                                  aria-label={`Delete ${note.title}`}
+                                  disabled={Boolean(pending)}
+                                  onClick={() => setConfirmDeleteId(note.id)}
+                                >
+                                  <Trash2 aria-hidden="true" /> Delete
+                                </button>
+                              )}
+                              {session ? (
+                                <button className="academic-button academic-secondary" type="button" aria-pressed={upvoted}
+                                  aria-label={`${upvoted ? 'Remove upvote for' : 'Upvote'} ${note.title}`}
+                                  disabled={Boolean(pending)} onClick={() => void runAction(note.id, () =>
+                                    apiRequest(`${academicsApi}/notes/${note.id}/upvote`, {
+                                      method: 'POST', body: JSON.stringify({ upvoted: !upvoted }),
+                                    }), upvoted ? 'Upvote removed.' : 'Note upvoted.')}>
+                                  <ArrowUp aria-hidden="true" />{pending === note.id ? 'Saving…' : note.upvoteCount}
+                                </button>
+                              ) : <span className="academic-muted">{note.upvoteCount} {note.upvoteCount === 1 ? 'upvote' : 'upvotes'}</span>}
+                            </div>
                           </footer>
+                          {session && note.uploader.id === session.user.id && confirmDeleteId === note.id && (
+                            <div className="academic-row academic-spread" role="group" aria-label={`Confirm delete ${note.title}`}>
+                              <span className="academic-muted">Delete this note for everyone?</span>
+                              <div className="academic-row">
+                                <button
+                                  type="button"
+                                  className="academic-button"
+                                  disabled={Boolean(pending)}
+                                  onClick={() => void runAction(`delete:${note.id}`, () =>
+                                    apiRequest(`${academicsApi}/notes/${note.id}`, { method: 'DELETE' }),
+                                  'Shared note deleted.')}
+                                >
+                                  {pending === `delete:${note.id}` ? 'Deleting…' : 'Confirm delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="academic-button academic-secondary"
+                                  disabled={Boolean(pending)}
+                                  onClick={() => setConfirmDeleteId(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </article>
                       );
                     }} />}

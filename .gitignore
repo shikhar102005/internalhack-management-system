@@ -11,6 +11,7 @@ src/generated/prisma/
 .env
 .env.local
 .env.*.local
+/env.env
 
 # Logs & OS files
 *.log
@@ -25,3 +26,4 @@ graphify-out/.graphify_*
 .wwebjs_auth/
 .wwebjs_cache/
 hostel-groups.json
+/.vercel/

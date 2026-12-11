@@ -82,11 +82,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         }),
       },
     },
-    handler: async () => ({
-      status: 'ok' as const,
-      service: 'vit-unified-campus-platform',
-      timestamp: new Date().toISOString(),
-    }),
+    handler: async (_request, reply) => {
+      const revision = env.APP_REVISION ?? process.env.RAILWAY_GIT_COMMIT_SHA;
+      if (revision) reply.header('X-App-Revision', revision);
+      return {
+        status: 'ok' as const,
+        service: 'vit-unified-campus-platform',
+        timestamp: new Date().toISOString(),
+      };
+    },
   });
 
   registerDatabaseHealth(app);

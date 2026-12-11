@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+env.env
+**/node_modules
+**/dist
+*.zip
+*.traineddata
+graphify-out
+src/generated

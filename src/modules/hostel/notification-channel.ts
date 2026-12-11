@@ -68,7 +68,7 @@ export async function configureWhatsAppGroup(params: {
   }
 }
 
-export async function getWhatsAppGroupStatus(): Promise<{ cleaningConfigured: boolean }> {
+export async function getWhatsAppGroupStatus(): Promise<{ ready: boolean; cleaningConfigured: boolean; maintenanceConfigured: boolean }> {
   if (!env.WHATSAPP_SENDER_URL || !env.WHATSAPP_SENDER_SECRET) {
     throw new Error('WhatsApp sender is not configured.');
   }
@@ -84,7 +84,7 @@ export async function getWhatsAppGroupStatus(): Promise<{ cleaningConfigured: bo
   if (!response.ok) {
     throw new Error(`WhatsApp sender returned HTTP ${response.status}.`);
   }
-  return response.json() as Promise<{ cleaningConfigured: boolean }>;
+  return response.json() as ReturnType<typeof getWhatsAppGroupStatus>;
 }
 
 export async function checkWhatsAppGroupMember(params: {

@@ -1,9 +1,16 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import { env } from '../../config/env.js';
+import { Errors } from '../../lib/errors.js';
 
 const ALGORITHM = 'aes-256-gcm';
 const SALT = 'vitsy-vtop-aes-256-gcm-v1';
 let cachedKey: { secret: string; key: Buffer } | undefined;
+
+export function assertVtopEncryptionReady(): void {
+  if (env.NODE_ENV === 'production' && !env.VTOP_CREDENTIALS_SECRET && env.SUPABASE_JWT_SECRET.length < 8) {
+    throw Errors.serviceUnavailable('VTOP connection is temporarily unavailable. Please try again after the server configuration is updated.');
+  }
+}
 
 function deriveKey(secretOverride?: string): Buffer {
   const configured =
@@ -11,9 +18,7 @@ function deriveKey(secretOverride?: string): Buffer {
     env.VTOP_CREDENTIALS_SECRET ??
     (env.SUPABASE_JWT_SECRET.length >= 8 ? env.SUPABASE_JWT_SECRET : undefined);
 
-  if (!configured && env.NODE_ENV === 'production') {
-    throw new Error('VTOP_CREDENTIALS_SECRET or SUPABASE_JWT_SECRET must be configured in production.');
-  }
+  if (!configured) assertVtopEncryptionReady();
 
   const secret = configured ?? 'vitsy-local-dev-vtop-key';
   if (secretOverride !== undefined) return scryptSync(secret, SALT, 32);

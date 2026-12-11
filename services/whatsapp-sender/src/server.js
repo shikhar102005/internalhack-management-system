@@ -163,6 +163,7 @@ function validateImageUrl(value) {
     return (
       url.protocol === 'https:' &&
       url.origin === storageBase.origin &&
+      !url.username && !url.password &&
       url.pathname.startsWith('/storage/v1/object/sign/')
     );
   } catch {
@@ -170,9 +171,29 @@ function validateImageUrl(value) {
   }
 }
 
+async function getMaintenanceMedia(imageUrl) {
+  const response = await fetch(imageUrl, { redirect: 'error', signal: AbortSignal.timeout(6_000) });
+  const mime = response.headers.get('content-type')?.split(';', 1)[0];
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[mime];
+  if (!response.ok || !response.body || !extension) {
+    await response.body?.cancel();
+    throw new Error('Invalid maintenance photo response.');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > 5 * 1024 * 1024) throw new Error('Maintenance photo exceeds 5 MB.');
+    chunks.push(chunk);
+  }
+  if (!size) throw new Error('Maintenance photo is empty.');
+  return new MessageMedia(mime, Buffer.concat(chunks, size).toString('base64'), `maintenance.${extension}`);
+}
+
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
+app.get('/health', (_request, response) => response.json({ status: 'ok' }));
 
 app.get('/qr', (request, response) => {
   response.setHeader('cache-control', 'no-store');
@@ -205,7 +226,11 @@ app.get('/groups/status', (request, response) => {
   if (!isAuthorized(request.get('x-secret'))) {
     return response.status(401).json({ error: 'Unauthorized' });
   }
-  return response.json({ cleaningConfigured: Boolean(groups.cleaning) });
+  return response.set('cache-control', 'no-store').json({
+    ready,
+    cleaningConfigured: Boolean(groups.cleaning),
+    maintenanceConfigured: Boolean(groups.maintenance),
+  });
 });
 
 app.post('/groups/:target/invite', async (request, response) => {
@@ -251,8 +276,9 @@ app.post('/groups/:target/check-member', async (request, response) => {
   if ((target !== 'cleaning' && target !== 'maintenance') || typeof phone !== 'string') {
     return response.status(400).json({ error: 'Invalid member check payload' });
   }
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 7) {
+  const trimmed = phone.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!/^\+?[\d() .-]+$/.test(trimmed) || !/^\d{8,15}$/.test(digits)) {
     return response.status(400).json({ error: 'Invalid phone number' });
   }
   if (!ready) {
@@ -266,12 +292,13 @@ app.post('/groups/:target/check-member', async (request, response) => {
   try {
     const chat = await client.getChatById(groupId);
     const participants = Array.isArray(chat.participants) ? chat.participants : [];
-    const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
-    const inGroup = participants.some((participant) => {
-      const userDigits = String(participant?.id?.user ?? '').replace(/\D/g, '');
-      if (!userDigits) return false;
-      return userDigits === digits || (last10.length >= 10 && userDigits.endsWith(last10));
-    });
+    const phoneId = `${digits.length === 10 && !trimmed.startsWith('+') ? '91' + digits : digits}@c.us`;
+    const participantIds = new Set(participants.map(participant => participant?.id?._serialized));
+    let inGroup = participantIds.has(phoneId);
+    if (!inGroup && participants.some(participant => participant?.id?.server === 'lid')) {
+      const [contact] = await client.getContactLidAndPhone([phoneId]);
+      inGroup = Boolean(contact?.lid && participantIds.has(contact.lid));
+    }
     return response.status(200).json({ inGroup });
   } catch {
     return response.status(502).json({ error: 'Unable to verify WhatsApp group membership' });
@@ -303,7 +330,7 @@ app.post('/send', async (request, response) => {
 
   try {
     if (imageUrl) {
-      const media = await MessageMedia.fromUrl(imageUrl, { unsafeMime: true });
+      const media = await getMaintenanceMedia(imageUrl);
       await client.sendMessage(groupId, media, { caption: text });
     } else {
       await client.sendMessage(groupId, text);
@@ -315,7 +342,7 @@ app.post('/send', async (request, response) => {
   }
 });
 
-const server = app.listen(port, '0.0.0.0', () => {
+const server = app.listen(port, () => {
   console.info(`WhatsApp sender listening on port ${port}.`);
 });
 

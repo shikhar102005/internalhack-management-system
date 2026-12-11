@@ -29,5 +29,13 @@
 - PostgreSQL 17 applied all ten migrations with zero Prisma schema drift. Native permission checks passed. Local load checks completed 160 loopback HTTP reads and 1,280 in-process reads at 32 concurrent clients with zero errors. Twelve simultaneous completion attempts produced one credit transfer. A failed notification insert rolled back the transfer, eight outbox jobs were processed by eight workers, and stream connections cleaned up on disconnect and shutdown.
 - The 97-test backend suite, build, type check, Prisma validation, scoped lint, and dependency audits passed. CI now checks a freshly migrated PostgreSQL database for schema drift.
 
+## Production recovery
+
+- Restored the Vercel frontend build from the current source. Split dashboard routes, reduced the initial JavaScript bundle, and added recovery for unavailable browser storage and route-loading failures.
+- Deployed the API with Chromium on Railway and configured separate VTOP encryption. Production is on all ten database migrations. The readiness check covers VTOP and the hostel outbox schema.
+- Production auth allows exactly `vitstudent.ac.in` and `vit.ac.in`. Public smoke checks verified that the API rejects other domains and generates the expected Google callback.
+- Deployed the WhatsApp sender with persistent storage. The outbox pauses while the sender waits for pairing. Final delivery depends on the dedicated device and both groups being configured.
+- Removed a credential file from tracking on the recovery branch and kept credentials out of deployment uploads. Previously exposed credentials require rotation separately.
+
 ---
 *Last updated: 2026-12-07*

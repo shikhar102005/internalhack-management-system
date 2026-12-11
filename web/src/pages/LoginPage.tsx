@@ -7,7 +7,7 @@ import {
   apiRequest,
   getStoredSession,
   saveStoredSession,
-  TIMETABLE_REAUTH_KEY,
+  updateTimetableReauthIntent,
   type GoogleOAuthUrlResponse,
 } from '../lib/api.ts';
 import './login.css';
@@ -27,14 +27,16 @@ export function LoginPage() {
     try {
       const callback = window.location.origin + '/dashboard/notifications';
       const { url } = await apiRequest<GoogleOAuthUrlResponse>(
-        '/api/v1/auth/google/url?redirectTo=' + encodeURIComponent(callback)
+        '/api/v1/auth/google/url?redirectTo=' + encodeURIComponent(callback),
+        { token: '', signal: AbortSignal.timeout?.(15_000) }
       );
-      if (reauthTimetable) sessionStorage.setItem(TIMETABLE_REAUTH_KEY, '1');
-      else sessionStorage.removeItem(TIMETABLE_REAUTH_KEY);
+      updateTimetableReauthIntent(reauthTimetable);
       window.location.assign(url);
     } catch (err) {
       const message =
-        err instanceof Error && err.message
+        err instanceof Error && err.name === 'TimeoutError'
+          ? 'Google sign-in timed out. Check your connection and try again.'
+          : err instanceof Error && err.message
           ? err.message
           : 'Google sign-in is currently unavailable. Please try again later.';
       log({ text: message, error: true });

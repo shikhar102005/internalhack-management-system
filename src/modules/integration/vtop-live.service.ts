@@ -5,7 +5,7 @@ import type { CampusEvent, UserProfile } from '../../generated/prisma/client.js'
 import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
-import { decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
+import { assertVtopEncryptionReady, decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
 import { parseVtopEventsHtml, type ParsedVtopEvent } from './vtop-events-parser.js';
 import { captureVtopAcademicCalendar } from './vtop-academic-calendar.js';
 import type { AcademicCalendarResult } from '../../../shared/academic-calendar.js';
@@ -262,12 +262,13 @@ export async function getWarmBrowser(): Promise<Browser> {
   if (!sharedBrowserPromise) {
     sharedBrowserPromise = (async () => {
       const { chromium } = await import('playwright-core');
-      for (const channel of ['msedge', 'chrome'] as const) {
+      const localChannels = process.platform === 'win32' ? ['msedge', 'chrome'] : [];
+      for (const channel of [undefined, ...localChannels]) {
         try {
           const browser = await chromium.launch({
             headless: true,
             channel,
-            args: ['--disable-blink-features=AutomationControlled', '--no-sandbox'],
+            timeout: 8_000,
           });
           browser.on('disconnected', () => {
             sharedBrowserPromise = null;
@@ -277,20 +278,28 @@ export async function getWarmBrowser(): Promise<Browser> {
           // Try next installed browser channel
         }
       }
-      const browser = await chromium.launch({
-        headless: true,
-        args: ['--disable-blink-features=AutomationControlled', '--no-sandbox'],
-      });
-      browser.on('disconnected', () => {
-        sharedBrowserPromise = null;
-      });
-      return browser;
+      console.error('No Chromium browser could start for VTOP. Check the server browser installation.');
+      throw Errors.serviceUnavailable('The VTOP browser is temporarily unavailable. Please try again later.');
     })().catch((err) => {
       sharedBrowserPromise = null;
       throw err;
     });
   }
   return sharedBrowserPromise;
+}
+
+export function startVtopSessionCleanup(): () => Promise<void> {
+  const timer = setInterval(pruneExpiredChallenges, 30_000);
+  timer.unref();
+  return async () => {
+    clearInterval(timer);
+    const browser = sharedBrowserPromise;
+    sharedBrowserPromise = null;
+    pendingChallenges.clear();
+    playwrightSessions.clear();
+    liveVtopSessions.clear();
+    if (browser) await browser.then(instance => instance.close()).catch(() => undefined);
+  };
 }
 
 const blockedCaptureResourceTypes = new Set(['image', 'font', 'media']);
@@ -1028,6 +1037,7 @@ export async function connectVtopAccount(
   user: UserProfile,
   input: VtopConnectInput
 ): Promise<VtopConnectResult> {
+  assertVtopEncryptionReady();
   pruneExpiredChallenges();
   const prisma = getPrisma();
   const portal: VtopPortalKind = input.portal ?? 'VTOP';
@@ -1135,6 +1145,8 @@ export async function connectVtopAccount(
       requirementReason: 'Confirmation for VTOP portal connection',
     },
     payload: { portal: activePortal, syncedEventsCount, syncedTimetableSlots, timetableSkipped },
+  }).catch(() => {
+    console.warn('VTOP connection was saved but its confirmation notification could not be stored.');
   });
 
   return {

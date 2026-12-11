@@ -30,7 +30,7 @@ export function FluidGrid({ variant = 'landing' }: FluidGridProps) {
     if (!el || !window.matchMedia) return;
     const svgEl = el;
     const paths = Array.from(svgEl.querySelectorAll('path'));
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce), (hover: none), (pointer: coarse)');
     let bounds = svgEl.getBoundingClientRect();
     let frame = 0, last = 0;
     let x = 0, y = 0, targetX = 0, targetY = 0;

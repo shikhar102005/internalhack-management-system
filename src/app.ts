@@ -39,6 +39,7 @@ export interface BuildAppOptions {
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger ?? env.NODE_ENV !== 'test',
+    requestTimeout: 30_000,
   });
 
   app.setValidatorCompiler(validatorCompiler);
@@ -51,10 +52,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     contentSecurityPolicy: false, // Allows Swagger UI inline scripts in /docs
   });
 
-  const allowedOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim());
+  const allowedOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean);
+  const publicCors = allowedOrigins.includes('*');
   await app.register(fastifyCors, {
-    origin: allowedOrigins.includes('*') ? true : allowedOrigins,
-    credentials: true,
+    origin: publicCors ? '*' : allowedOrigins,
+    credentials: !publicCors,
   });
 
   await app.register(fastifyRateLimit, {

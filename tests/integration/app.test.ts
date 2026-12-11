@@ -58,12 +58,14 @@ const mockPrisma = {
     findMany: vi.fn(),
     upsert: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
   },
   messCreditTransaction: {
     create: vi.fn(),
     findUnique: vi.fn(),
+    findUniqueOrThrow: vi.fn(),
     findMany: vi.fn(),
-    update: vi.fn(),
+    updateMany: vi.fn(),
   },
   messCreditWatch: {
     findMany: vi.fn(),
@@ -71,6 +73,7 @@ const mockPrisma = {
   },
   messCreditInquiry: {
     create: vi.fn(),
+    findMany: vi.fn(),
   },
   lostFoundItem: {
     create: vi.fn(),
@@ -210,6 +213,42 @@ describe('Fastify App Integration & Contracts', () => {
     const res = await app.inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe('ok');
+  });
+
+  it('provisions authenticated profiles by provider subject', async () => {
+    mockPrisma.userProfile.findUnique.mockResolvedValueOnce(null);
+    mockPrisma.userProfile.upsert.mockResolvedValueOnce({
+      id: TEST_USER_ID,
+      supabaseUserId: 'supa-student-1',
+      vitEmail: 'aarav@vitstudent.ac.in',
+      fullName: 'Aarav',
+      role: 'STUDENT',
+    });
+    const response = await app.inject({
+      url: '/api/v1/auth/me',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(mockPrisma.userProfile.upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { supabaseUserId: 'supa-student-1' },
+      update: { vitEmail: 'aarav@vitstudent.ac.in' },
+      create: expect.objectContaining({ role: 'STUDENT' }),
+    }));
+  });
+
+  it('requires a Supabase token expiration', async () => {
+    const token = await new SignJWT({ email: 'aarav@vitstudent.ac.in' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject('supa-student-1')
+      .setIssuer('https://example.supabase.co/auth/v1')
+      .setAudience('authenticated')
+      .sign(new TextEncoder().encode(TEST_JWT_SECRET));
+    const response = await app.inject({
+      url: '/api/v1/auth/me',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(401);
+    expect(mockPrisma.userProfile.findUnique).not.toHaveBeenCalled();
   });
 
   it('serves OpenAPI JSON including the hostel module and excluding shuttle tracking', async () => {
@@ -901,11 +940,13 @@ describe('Fastify App Integration & Contracts', () => {
     const prevRestrict = env.RESTRICT_TO_VIT_DOMAINS;
     const prevAnon = env.SUPABASE_ANON_KEY;
     const prevUrl = env.SUPABASE_URL;
+    const prevCors = env.CORS_ORIGIN;
 
     try {
       env.RESTRICT_TO_VIT_DOMAINS = true;
       env.SUPABASE_URL = 'https://demo-project.supabase.co';
       env.SUPABASE_ANON_KEY = 'demo-anon-key';
+      env.CORS_ORIGIN = 'http://localhost:5173,https://campus.example.com';
 
       const cfgRes = await app.inject({ method: 'GET', url: '/api/v1/auth/config' });
       expect(cfgRes.statusCode).toBe(200);
@@ -920,6 +961,10 @@ describe('Fastify App Integration & Contracts', () => {
         url: '/api/v1/auth/google/url?redirectTo=https://phishing.example.com/callback',
       });
       expect(badRedirectRes.statusCode).toBe(400);
+      const previewRes = await app.inject({
+        url: '/api/v1/auth/google/url?redirectTo=https://preview.vercel.app/callback',
+      });
+      expect(previewRes.statusCode).toBe(400);
 
       const goodUrlRes = await app.inject({
         method: 'GET',
@@ -958,6 +1003,7 @@ describe('Fastify App Integration & Contracts', () => {
       env.RESTRICT_TO_VIT_DOMAINS = prevRestrict;
       env.SUPABASE_ANON_KEY = prevAnon;
       env.SUPABASE_URL = prevUrl;
+      env.CORS_ORIGIN = prevCors;
     }
   });
 
@@ -1082,13 +1128,9 @@ describe('Fastify App Integration & Contracts', () => {
       status: 'PENDING',
       mess: { id: MESS_ID, code: 'L-PAID', name: 'L-Block Paid Mess', block: 'MH-L Block' },
     });
-    mockPrisma.messCreditBalance.findUnique.mockResolvedValueOnce({
-      id: 'bal-seller',
-      userId: PEER_USER_ID,
-      messId: MESS_ID,
-      remainingCredits: 10,
-    });
-    mockPrisma.messCreditTransaction.update.mockResolvedValueOnce({
+    mockPrisma.messCreditBalance.updateMany.mockResolvedValueOnce({ count: 1 });
+    mockPrisma.messCreditTransaction.updateMany.mockResolvedValueOnce({ count: 1 });
+    mockPrisma.messCreditTransaction.findUniqueOrThrow.mockResolvedValueOnce({
       id: TX_ID,
       listingId: LISTING_ID,
       sellerId: PEER_USER_ID,
@@ -1111,8 +1153,11 @@ describe('Fastify App Integration & Contracts', () => {
     });
     expect(completeRes.statusCode).toBe(200);
     expect(completeRes.json().transaction.status).toBe('COMPLETED');
-    expect(mockPrisma.messCreditBalance.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { remainingCredits: 8 } })
+    expect(mockPrisma.messCreditBalance.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: PEER_USER_ID, messId: MESS_ID, remainingCredits: { gte: 2 } },
+        data: { remainingCredits: { decrement: 2 } },
+      })
     );
     expect(mockPrisma.messCreditBalance.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1130,6 +1175,25 @@ describe('Fastify App Integration & Contracts', () => {
     });
     expect(listRes.statusCode).toBe(200);
     expect(listRes.json().transactions).toHaveLength(1);
+  });
+
+  it('queries the buyer conversation without including other buyers’ messages', async () => {
+    mockPrisma.messCreditListing.findUnique.mockResolvedValueOnce({ id: LISTING_ID, sellerId: PEER_USER_ID });
+    mockPrisma.messCreditInquiry.findMany.mockResolvedValueOnce([]);
+    const response = await app.inject({
+      url: `/api/v1/dining/mess-credits/listings/${LISTING_ID}/inquiries`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(mockPrisma.messCreditInquiry.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        listingId: LISTING_ID,
+        OR: [
+          { senderId: TEST_USER_ID },
+          { senderId: PEER_USER_ID, listing: { inquiries: { some: { senderId: TEST_USER_ID } } } },
+        ],
+      },
+    }));
   });
 
   it('syncs both VTOP feeds for one account and keeps registration on VTOP', async () => {

@@ -94,5 +94,7 @@ export function attachSheetDrag(
 export function haptic(ms = 8): void {
   try {
     navigator.vibrate?.(ms);
-  } catch {}
+  } catch {
+    // Haptic feedback is optional.
+  }
 }

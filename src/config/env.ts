@@ -16,12 +16,12 @@ const envSchema = z.object({
   SUPABASE_JWT_SECRET: z.string().default(''),
   SUPABASE_STORAGE_BUCKET: z.string().default('campus-media'),
   WHATSAPP_SENDER_URL: z.string().url().optional(),
-  WHATSAPP_SENDER_SECRET: z.string().min(1).optional(),
+  WHATSAPP_SENDER_SECRET: z.string().trim().optional(),
   HOSTEL_TEST_UI_ENABLED: z
     .string()
     .default('false')
     .transform((value) => value.toLowerCase() === 'true'),
-  LAUNDRY_WEBHOOK_SECRET: z.string().default('dev-laundry-secret'),
+  LAUNDRY_WEBHOOK_SECRET: z.string().trim().optional(),
   RESTRICT_TO_VIT_DOMAINS: z
     .string()
     .default('false')
@@ -45,11 +45,18 @@ const envSchema = z.object({
       message: 'Required in production',
     });
   }
-  if (!config.WHATSAPP_SENDER_SECRET) {
+  if (!config.WHATSAPP_SENDER_SECRET || config.WHATSAPP_SENDER_SECRET.length < 32) {
     context.addIssue({
       code: 'custom',
       path: ['WHATSAPP_SENDER_SECRET'],
-      message: 'Required in production',
+      message: 'A secret of at least 32 characters is required in production',
+    });
+  }
+  if (config.LAUNDRY_WEBHOOK_SECRET && config.LAUNDRY_WEBHOOK_SECRET.length < 32) {
+    context.addIssue({
+      code: 'custom',
+      path: ['LAUNDRY_WEBHOOK_SECRET'],
+      message: 'Use at least 32 characters when enabling the webhook in production',
     });
   }
 });

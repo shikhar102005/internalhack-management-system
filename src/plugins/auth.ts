@@ -27,6 +27,13 @@ export interface VerifiedTokenClaims {
   sub: string;
   email?: string;
   fullName?: string;
+  regNo?: string;
+}
+
+export function profileRegistrationNumber(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const regNo = value.trim();
+  return regNo.length >= 5 && regNo.length <= 20 ? regNo : undefined;
 }
 
 /**
@@ -74,6 +81,7 @@ export function assertAllowedCampusEmail(email: string | undefined | null): void
 export async function verifySupabaseJwt(token: string): Promise<VerifiedTokenClaims> {
   const header = decodeProtectedHeader(token);
   const issuer = `${env.SUPABASE_URL.replace(/\/$/, '')}/auth/v1`;
+  const requiredClaims = ['sub', 'exp'];
   let payload: JWTPayload;
 
   if (header.alg === 'ES256' || header.alg === 'RS256') {
@@ -81,6 +89,8 @@ export async function verifySupabaseJwt(token: string): Promise<VerifiedTokenCla
     const result = await jwtVerify(token, jwks, {
       issuer,
       audience: 'authenticated',
+      algorithms: [header.alg],
+      requiredClaims,
     });
     payload = result.payload;
   } else if (header.alg === 'HS256') {
@@ -91,6 +101,8 @@ export async function verifySupabaseJwt(token: string): Promise<VerifiedTokenCla
     const result = await jwtVerify(token, secret, {
       issuer,
       audience: 'authenticated',
+      algorithms: ['HS256'],
+      requiredClaims,
     });
     payload = result.payload;
   } else {
@@ -106,6 +118,7 @@ export async function verifySupabaseJwt(token: string): Promise<VerifiedTokenCla
     sub: payload.sub,
     email: typeof payload.email === 'string' ? payload.email : undefined,
     fullName: typeof metadata.full_name === 'string' ? metadata.full_name : undefined,
+    regNo: profileRegistrationNumber(metadata.reg_no),
   };
 }
 
@@ -161,7 +174,6 @@ export async function resolveUserFromRequest(
     throw Errors.unauthorized('Invalid or expired authentication token');
   }
 
-  const email = claims.email ?? `${claims.sub}@vitstudent.ac.in`;
   assertAllowedCampusEmail(claims.email);
   const existing = await prisma.userProfile.findUnique({
     where: { supabaseUserId: claims.sub },
@@ -170,13 +182,37 @@ export async function resolveUserFromRequest(
     return existing;
   }
 
-  return prisma.userProfile.upsert({
-    where: { vitEmail: email },
-    update: { supabaseUserId: claims.sub },
+  return upsertStudentProfile({
+    supabaseUserId: claims.sub,
+    email: claims.email,
+    fullName: claims.fullName,
+    regNo: claims.regNo,
+  });
+}
+
+export async function upsertStudentProfile({
+  supabaseUserId,
+  email = `${supabaseUserId}@vitstudent.ac.in`,
+  fullName,
+  regNo,
+}: {
+  supabaseUserId: string;
+  email?: string;
+  fullName?: string;
+  regNo?: string;
+}): Promise<UserProfile> {
+  const vitEmail = email.trim().toLowerCase();
+  return getPrisma().userProfile.upsert({
+    where: { supabaseUserId },
+    update: {
+      vitEmail,
+      ...(fullName ? { fullName } : {}),
+    },
     create: {
-      supabaseUserId: claims.sub,
-      vitEmail: email,
-      fullName: claims.fullName ?? email.split('@')[0] ?? 'VIT Student',
+      supabaseUserId,
+      vitEmail,
+      fullName: fullName || vitEmail.split('@')[0] || 'VIT Student',
+      regNo: regNo ?? null,
       role: 'STUDENT',
     },
   });

@@ -3,6 +3,7 @@ import type { PrismaClient } from '../../generated/prisma/client.js';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { getPrisma } from '../../lib/prisma.js';
+import { getSupabaseAdmin } from '../../lib/supabase.js';
 import {
   createNotificationChannel,
   NOTIFICATION_CHANNEL_NAME,
@@ -10,7 +11,6 @@ import {
 } from './notification-channel.js';
 
 const MAX_ATTEMPTS = 3;
-const BATCH_SIZE = 10;
 const POLL_INTERVAL_MS = 1_000;
 
 interface OutboxRecord {
@@ -18,6 +18,7 @@ interface OutboxRecord {
   channel: string;
   payload: unknown;
   attempts: number;
+  photoPath?: string | null;
 }
 
 const messageSchema = z.object({
@@ -25,10 +26,6 @@ const messageSchema = z.object({
   text: z.string().min(1),
   imageUrl: z.string().url().optional(),
 }).strict();
-
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function retryableErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 200) : 'Notification delivery failed.';
@@ -44,67 +41,63 @@ export async function deliverOutboxRecord(
       lastError: string | null;
       status: 'PENDING' | 'SENT' | 'FAILED';
       sentAt?: Date;
+      nextAttemptAt?: Date;
     }
   ) => Promise<void>,
-  delay: (ms: number) => Promise<void> = wait
+  signPhoto = createPhotoUrl
 ): Promise<void> {
   const parsed = messageSchema.safeParse(record.payload);
-  let attempts = record.attempts;
+  const attempts = record.attempts + 1;
 
-  while (attempts < MAX_ATTEMPTS) {
-    try {
-      if (!parsed.success || record.channel !== NOTIFICATION_CHANNEL_NAME) {
-        throw new Error('Outbox notification payload or channel is invalid.');
-      }
-      await channel.send(parsed.data);
-      attempts += 1;
-      await updateOutbox(record.id, {
-          attempts,
-          lastError: null,
-          status: 'SENT',
-          sentAt: new Date(),
-      });
-      return;
-    } catch (error) {
-      attempts += 1;
-      const isFinalAttempt = attempts >= MAX_ATTEMPTS;
-      await updateOutbox(record.id, {
-          attempts,
-          lastError: retryableErrorMessage(error),
-          status: isFinalAttempt ? 'FAILED' : 'PENDING',
-      });
-      if (!isFinalAttempt) await delay(1_000 * 2 ** (attempts - 1));
+  try {
+    if (!parsed.success || record.channel !== NOTIFICATION_CHANNEL_NAME) {
+      throw new Error('Outbox notification payload or channel is invalid.');
     }
+    const imageUrl = record.photoPath ? await signPhoto(record.photoPath) : parsed.data.imageUrl;
+    await channel.send({ ...parsed.data, imageUrl });
+  } catch (error) {
+    const retry = attempts < MAX_ATTEMPTS;
+    await updateOutbox(record.id, {
+      attempts,
+      lastError: retryableErrorMessage(error),
+      status: retry ? 'PENDING' : 'FAILED',
+      ...(retry ? { nextAttemptAt: new Date(Date.now() + 1_000 * 2 ** (attempts - 1)) } : {}),
+    });
+    return;
   }
+
+  await updateOutbox(record.id, { attempts, lastError: null, status: 'SENT', sentAt: new Date() });
+}
+
+async function createPhotoUrl(path: string): Promise<string> {
+  const { data, error } = await getSupabaseAdmin().storage
+    .from(env.SUPABASE_STORAGE_BUCKET)
+    .createSignedUrl(path, 120);
+  if (error || !data?.signedUrl) throw new Error('Could not create the maintenance photo URL.');
+  return data.signedUrl;
 }
 
 export async function processPendingOutbox(
   prisma: PrismaClient = getPrisma(),
-  channel: NotificationChannel = createNotificationChannel(),
-  delay: (ms: number) => Promise<void> = wait
+  channel: NotificationChannel = createNotificationChannel()
 ): Promise<number> {
   return prisma.$transaction(async (transaction) => {
-    const records = await transaction.$queryRaw<OutboxRecord[]>`
-      SELECT id, channel, payload, attempts
-      FROM notification_outbox
-      WHERE status = 'PENDING'::"OutboxStatus"
-      ORDER BY created_at ASC
-      LIMIT ${BATCH_SIZE}
-      FOR UPDATE SKIP LOCKED
+    const [record] = await transaction.$queryRaw<OutboxRecord[]>`
+      SELECT outbox.id, outbox.channel, outbox.payload, outbox.attempts, request.photo_path AS "photoPath"
+      FROM notification_outbox AS outbox
+      LEFT JOIN hostel_requests AS request ON request.id = outbox.hostel_request_id
+      WHERE outbox.status = 'PENDING'::"OutboxStatus" AND outbox.next_attempt_at <= CURRENT_TIMESTAMP
+      ORDER BY outbox.next_attempt_at ASC, outbox.created_at ASC
+      LIMIT 1
+      FOR UPDATE OF outbox SKIP LOCKED
     `;
 
-    for (const record of records) {
-      await deliverOutboxRecord(
-        record,
-        channel,
-        async (id, data) => {
-          await transaction.notificationOutbox.update({ where: { id }, data });
-        },
-        delay
-      );
-    }
-    return records.length;
-  }, { timeout: 30_000 });
+    if (!record) return 0;
+    await deliverOutboxRecord(record, channel, async (id, data) => {
+      await transaction.notificationOutbox.update({ where: { id }, data });
+    });
+    return 1;
+  }, { timeout: 25_000 });
 }
 
 export function registerHostelOutboxWorker(app: FastifyInstance): void {
@@ -121,7 +114,7 @@ export function registerHostelOutboxWorker(app: FastifyInstance): void {
   const run = async () => {
     while (!stopping) {
       try {
-        await processPendingOutbox();
+        if (await processPendingOutbox()) continue;
       } catch {
         app.log.error('Hostel notification outbox poll failed.');
       }

@@ -9,6 +9,20 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: campus_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +39,13 @@ jobs:
         run: |
           npx prisma validate
           npx prisma generate
+
+      - name: Apply migrations and check the database schema
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/campus_ci
+        run: |
+          npm run prisma:migrate:deploy
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
 
       - name: TypeScript typecheck
         run: npm run typecheck

@@ -96,12 +96,12 @@ describe('Hostel requests and notification outbox', () => {
       loadEnv({
         NODE_ENV: 'production',
         WHATSAPP_SENDER_URL: 'https://sender.example',
-        WHATSAPP_SENDER_SECRET: 'configured-secret',
+        WHATSAPP_SENDER_SECRET: 'configured-secret-for-test-only-32',
       }).WHATSAPP_SENDER_SECRET
-    ).toBe('configured-secret');
+    ).toBe('configured-secret-for-test-only-32');
   });
 
-  it('retries failed outbox delivery three times before marking the record failed', async () => {
+  it('schedules each retry separately and marks the last failed attempt terminal', async () => {
     const channel: NotificationChannel = {
       send: vi.fn().mockRejectedValue(new Error('sender unavailable')),
     };
@@ -109,17 +109,19 @@ describe('Hostel requests and notification outbox', () => {
       void data;
     });
 
-    await deliverOutboxRecord(
-      {
-        id: 'outbox-1',
-        channel: 'whatsappGroup',
-        payload: { target: 'cleaning', text: 'Room cleaning required: 312' },
-        attempts: 0,
-      },
-      channel,
-      updateOutbox,
-      async () => {}
-    );
+    for (const attempts of [0, 1, 2]) {
+      await deliverOutboxRecord(
+        {
+          id: 'outbox-1',
+          channel: 'whatsappGroup',
+          payload: { target: 'cleaning', text: 'Room cleaning required: 312' },
+          attempts,
+        },
+        channel,
+        updateOutbox
+      );
+      expect(channel.send).toHaveBeenCalledTimes(attempts + 1);
+    }
 
     expect(channel.send).toHaveBeenCalledTimes(3);
     expect(updateOutbox.mock.calls.map(([id, data]) => [id, data.status])).toEqual([
@@ -127,6 +129,30 @@ describe('Hostel requests and notification outbox', () => {
       ['outbox-1', 'PENDING'],
       ['outbox-1', 'FAILED'],
     ]);
+    expect(updateOutbox.mock.calls[0]?.[1]).toMatchObject({ nextAttemptAt: expect.any(Date) });
+    expect(updateOutbox.mock.calls[2]?.[1]).not.toHaveProperty('nextAttemptAt');
+  });
+
+  it('uses a fresh photo URL for queued maintenance and propagates persistence failures', async () => {
+    const channel: NotificationChannel = { send: vi.fn().mockResolvedValue(undefined) };
+    const updateOutbox = vi.fn().mockRejectedValue(new Error('database unavailable'));
+    const signPhoto = vi.fn().mockResolvedValue('https://storage.example/fresh.jpg');
+
+    await expect(deliverOutboxRecord(
+      {
+        id: 'outbox-with-photo',
+        channel: 'whatsappGroup',
+        attempts: 1,
+        photoPath: 'hostel/user/photo.jpg',
+        payload: { target: 'maintenance', text: 'Maintenance requested', imageUrl: 'https://storage.example/old.jpg' },
+      },
+      channel,
+      updateOutbox,
+      signPhoto
+    )).rejects.toThrow('database unavailable');
+    expect(signPhoto).toHaveBeenCalledWith('hostel/user/photo.jpg');
+    expect(channel.send).toHaveBeenCalledWith(expect.objectContaining({ imageUrl: 'https://storage.example/fresh.jpg' }));
+    expect(updateOutbox).toHaveBeenCalledExactlyOnceWith('outbox-with-photo', expect.objectContaining({ status: 'SENT' }));
   });
 
   it('marks successful outbox delivery as sent', async () => {

@@ -98,19 +98,21 @@ export function ServicesPage() {
     loading?: boolean;
   } | null>(null);
 
-  async function loadChotaDhobi() {
-    if (!getStoredSession()) return;
-    try {
-      const res = await apiRequest<ChotaDhobiStatusResponse>('/api/v1/services/chota-dhobi');
-      setDhobi(res);
-      if (res.applicationNumber) setAppNumber(res.applicationNumber);
-    } catch {
-      // Non-critical if offline
-    }
-  }
-
   useEffect(() => {
-    void loadChotaDhobi();
+    if (!getStoredSession()) return;
+    let active = true;
+    void apiRequest<ChotaDhobiStatusResponse>('/api/v1/services/chota-dhobi')
+      .then((res) => {
+        if (!active) return;
+        setDhobi(res);
+        if (res.applicationNumber) setAppNumber(res.applicationNumber);
+      })
+      .catch(() => {
+        // Non-critical if offline
+      });
+    return () => {
+      active = false;
+    };
   }, [session?.user.id]);
 
   async function handleViewQr(wash: ChotaDhobiWashRecord) {
@@ -288,8 +290,11 @@ export function ServicesPage() {
       {items.length === 0 ? (
         <div className="dash-empty">{emptyText}</div>
       ) : (
-        <div style={{ overflowX: 'auto' }}>
-          <table className="w-full border-collapse text-left text-xs">
+        <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+          <table
+            className="w-full border-collapse text-left text-xs whitespace-nowrap"
+            style={{ minWidth: '540px', overflowWrap: 'normal' }}
+          >
             <thead>
               <tr className="border-b-2 border-[#111]">
                 <th className="px-3 py-2 font-bold">Sl. No</th>

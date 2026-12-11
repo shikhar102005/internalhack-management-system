@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   connectChotaDhobiForUser,
   getChotaDhobiForUser,
+  getChotaDhobiQrForUser,
   parseChotaDhobiDashboardHtml,
   setChotaDhobiAdapterForTest,
   submitChotaDhobiWashForUser,
@@ -26,6 +27,12 @@ describe('Chota Dhobi Integration Service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setChotaDhobiAdapterForTest(null);
+  });
+
+  it('requires submitted QR URLs to use the configured laundry portal', async () => {
+    await expect(getChotaDhobiQrForUser({} as never, {
+      qrUrl: 'https://example.com/qr',
+    })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
 
   it('parses student wash balance, room, and My Wash Orders table from Chota Dhobi HTML', () => {

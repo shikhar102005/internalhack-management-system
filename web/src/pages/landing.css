@@ -215,6 +215,7 @@
 @media (max-width: 720px) {
   .landing-grid { width: max(100%, 115svh); }
   .landing-map .launch-map { font-size: max(3.8cqw, 11px); }
+  .live-row small { font-size: max(2.45cqw, 9.5px); }
   .landing-stage { width: 100%; padding: 1.1rem 0 2.5rem; min-height: 100svh; }
   .landing-header { position: relative; inset: auto; margin: 0 5%; align-items: center; }
   .landing-header nav { gap: 4.5cqw; font-size: clamp(1.28rem, 5.3cqw, 2.1rem); }

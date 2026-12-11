@@ -20,5 +20,14 @@
 ### Blockers/Concerns
 - None. Live `.env` Supabase PostgreSQL (`DATABASE_URL`, `DIRECT_URL`), Auth (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, ES256 JWKS), Realtime (`supabase_realtime`), and Storage (`campus-media`) are connected and verified.
 
+## Backend hardening pass
+
+- Reviewed Fastify route guards, profile provisioning, PostgreSQL policies, concurrent credit writes, and the notification delivery paths.
+- Added migrations for restricted Data API access and the hostel outbox retry schedule.
+- Restored missing VTOP profile and event columns in fresh installs, aligned Prisma with the existing trigram indexes and UUID defaults, and kept credit usage history when a mess is removed.
+- Local verification covers synthetic identities and data. Applying the migrations to the hosted database and validating live provider behavior are separate deployment checks.
+- PostgreSQL 17 applied all ten migrations with zero Prisma schema drift. Native permission checks passed. Local load checks completed 160 loopback HTTP reads and 1,280 in-process reads at 32 concurrent clients with zero errors. Twelve simultaneous completion attempts produced one credit transfer. A failed notification insert rolled back the transfer, eight outbox jobs were processed by eight workers, and stream connections cleaned up on disconnect and shutdown.
+- The 97-test backend suite, build, type check, Prisma validation, scoped lint, and dependency audits passed. CI now checks a freshly migrated PostgreSQL database for schema drift.
+
 ---
 *Last updated: 2026-12-07*

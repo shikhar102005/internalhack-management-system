@@ -16,17 +16,17 @@ export function LandingPage() {
   const rows = [
     {
       label: 'NS Autofill',
-      value: 'Scan notice photos & auto-fill VTOP forms',
+      value: 'Notice photo -> VTOP autofill',
       to: '/dashboard/ns-autofill',
     },
     {
       label: 'VTOP & Events',
-      value: 'Live timetable sync & 1-click event signup',
+      value: 'Timetable sync & 1-click signup',
       to: '/dashboard/events',
     },
     {
       label: 'Chota Dhobi',
-      value: 'Live wash balance, orders & instant QR codes',
+      value: 'Wash balance, orders & QR codes',
       to: '/dashboard/services',
     },
   ];

@@ -524,6 +524,10 @@
   .dash-content :is(.events-hero-main, .utility-title) h1 br { display: none; }
 }
 
+@media (max-width: 520px) {
+  .dash-form-fields { grid-template-columns: minmax(0, 1fr) !important; }
+}
+
 @media (max-width: 390px) {
   .dash-overview .dash-card h2 { font-size: 1.02rem; }
   .dash-overview .dash-card { font-size: .81rem; }

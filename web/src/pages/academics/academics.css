@@ -522,6 +522,7 @@
 @media (max-width: 465px) {
   .academic-stage { padding: .6rem; gap: 1.1rem; }
   .academic-fields { grid-template-columns: 1fr; }
+  .academic-search { flex: 1 1 100%; }
   .academic-tab { flex: 1 1 0; padding-inline: .32rem; }
   .academic-tab svg { display: none; }
   .academic-filter { flex: 1 1 7rem; }

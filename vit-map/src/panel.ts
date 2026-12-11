@@ -123,7 +123,9 @@ async function sharePoi(btn: HTMLElement): Promise<void> {
   if (navigator.share) {
     try {
       await navigator.share({ title, text: `${title} · VIT Vellore map`, url });
-    } catch {}
+    } catch {
+      // Closing the native share sheet needs no fallback.
+    }
     return;
   }
   const span = btn.querySelector("span");

@@ -3,6 +3,7 @@ import type {
   Notification,
   NotificationSurface,
   PlatformModule,
+  Prisma,
 } from '../../generated/prisma/client.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { landingLogEventTypes, portalRegistrationLogPrefix } from '../../../shared/notification-events.js';
@@ -10,12 +11,11 @@ import { sortLandingNotifications } from './landing-notifications.js';
 import {
   classifyNotification,
   DEFAULT_MODULE_PRIORITY,
-  sortRankedNotifications,
   type RequirementEvaluation,
 } from './notification.ranker.js';
 
 export const notificationBus = new EventEmitter();
-notificationBus.setMaxListeners(200);
+notificationBus.setMaxListeners(500);
 
 export interface DispatchNotificationInput {
   userId: string;
@@ -40,13 +40,13 @@ export interface DispatchNotificationInput {
  */
 export async function evaluateActiveUserRequirement(
   userId: string,
-  input: DispatchNotificationInput
+  input: DispatchNotificationInput,
+  prisma: Prisma.TransactionClient = getPrisma()
 ): Promise<RequirementEvaluation> {
   if (input.requirementHint) {
     return input.requirementHint;
   }
 
-  const prisma = getPrisma();
   const ctx = input.contextIds ?? {};
 
   if (input.module === 'DINING' && ctx.messId) {
@@ -56,7 +56,7 @@ export async function evaluateActiveUserRequirement(
         isActive: true,
         OR: [{ messId: ctx.messId }, { messId: null }],
         ...(ctx.askingPriceInr !== undefined
-          ? { OR: [{ maxPriceInr: null }, { maxPriceInr: { gte: ctx.askingPriceInr } }] }
+          ? { AND: [{ OR: [{ maxPriceInr: null }, { maxPriceInr: { gte: ctx.askingPriceInr } }] }] }
           : {}),
       },
     });
@@ -108,26 +108,20 @@ export async function evaluateActiveUserRequirement(
 }
 
 /**
- * Classifies, persists, and emits a 2-tier smart notification to SSE listeners
- * (and Postgres INSERT triggers Supabase Realtime subscribers automatically).
+ * Classifies and persists a notification using the caller's database transaction when provided.
  */
-export async function dispatchNotification(
-  input: DispatchNotificationInput
+export async function saveNotification(
+  input: DispatchNotificationInput,
+  prisma: Prisma.TransactionClient = getPrisma()
 ): Promise<Notification> {
-  const prisma = getPrisma();
-
-  const [requirement, preference] = await Promise.all([
-    evaluateActiveUserRequirement(input.userId, input),
-    prisma.notificationPreference.findUnique({
-      where: {
-        userId_module: { userId: input.userId, module: input.module },
-      },
-    }),
-  ]);
+  const requirement = await evaluateActiveUserRequirement(input.userId, input, prisma);
+  const preference = await prisma.notificationPreference.findUnique({
+    where: { userId_module: { userId: input.userId, module: input.module } },
+  });
 
   const classified = classifyNotification(input.module, requirement, preference ?? undefined);
 
-  const created = await prisma.notification.create({
+  return prisma.notification.create({
     data: {
       userId: input.userId,
       module: input.module,
@@ -142,12 +136,18 @@ export async function dispatchNotification(
       surface: classified.surface,
     },
   });
+}
 
-  if (classified.surface === 'HOME_PUSH') {
-    notificationBus.emit(`user:${input.userId}`, created);
+export function publishNotification(notification: Notification): void {
+  if (notification.surface === 'HOME_PUSH') {
+    notificationBus.emit(`user:${notification.userId}`, notification);
   }
+}
 
-  return created;
+export async function dispatchNotification(input: DispatchNotificationInput): Promise<Notification> {
+  const notification = await saveNotification(input);
+  publishNotification(notification);
+  return notification;
 }
 
 /**
@@ -177,15 +177,19 @@ export async function getRankedNotifications(
         { eventType: 'EVENT_REGISTERED', title: { startsWith: portalRegistrationLogPrefix } },
       ] } : {}),
     },
-    orderBy: [{ tier: 'asc' }, { userPrioritySnapshot: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
+    orderBy: [
+      { tier: 'asc' },
+      { userPrioritySnapshot: 'asc' },
+      { isFlagged: 'desc' },
+      { createdAt: 'desc' },
+      { id: 'asc' },
+    ],
     take: landing ? undefined : filters.limit ?? 50,
   });
 
-  if (landing) {
-    const sorted = await sortLandingNotifications(rows, userId);
-    return filters.limit === undefined ? sorted : sorted.slice(0, filters.limit);
-  }
-  return sortRankedNotifications(rows);
+  if (!landing) return rows;
+  const sorted = await sortLandingNotifications(rows, userId);
+  return filters.limit === undefined ? sorted : sorted.slice(0, filters.limit);
 }
 
 /**

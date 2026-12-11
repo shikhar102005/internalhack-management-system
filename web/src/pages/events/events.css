@@ -425,6 +425,6 @@
   .events-hero-side { padding-inline: 1rem; }
   .events-tabs { gap: .22rem; }
   .events-tab { flex: 1 1 0; padding-inline: .3rem; }
-  .events-vtop-board .events-search { flex-basis: 6.5rem; }
+  .events-vtop-board .events-search { flex: 1 1 100%; }
   .events-form-grid { grid-template-columns: 1fr; }
 }

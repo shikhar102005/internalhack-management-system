@@ -30,12 +30,12 @@ const maintenanceBodySchema = z.object({
   photoPath: z.string().min(1).max(500).optional(),
 }).strict();
 
-async function getPhotoUrl(userId: string, photoPath: string): Promise<string> {
+async function verifyPhotoUpload(userId: string, photoPath: string): Promise<void> {
   const expectedPrefix = `hostel/${userId}/`;
   if (
     !photoPath.startsWith(expectedPrefix) ||
     photoPath.includes('..') ||
-    photoPath.includes('\\')
+    !/^[a-zA-Z0-9._-]+\.(jpe?g|png|webp)$/i.test(photoPath.slice(expectedPrefix.length))
   ) {
     throw Errors.badRequest('Photo path must refer to an image uploaded by this account.');
   }
@@ -51,12 +51,6 @@ async function getPhotoUrl(userId: string, photoPath: string): Promise<string> {
   if (!file.size || file.size < 1 || file.size > MAX_PHOTO_BYTES) {
     throw Errors.badRequest('Photo must be no larger than 5 MB.');
   }
-
-  const { data: signedFile, error: signedUrlError } = await storage.createSignedUrl(photoPath, 60);
-  if (signedUrlError || !signedFile) {
-    throw Errors.serviceUnavailable('Unable to create a temporary photo URL.');
-  }
-  return signedFile.signedUrl;
 }
 
 function hostelRequestRateLimit() {
@@ -160,16 +154,13 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
       const user = request.currentUser!;
       const { hostelBlock, roomNumber } = await requireHostelMemberLocation(user, 'maintenance');
 
-      const imageUrl = request.body.photoPath
-        ? await getPhotoUrl(user.id, request.body.photoPath)
-        : undefined;
+      if (request.body.photoPath) await verifyPhotoUpload(user.id, request.body.photoPath);
       const notification = buildHostelNotification({
         type: 'MAINTENANCE',
         roomNumber,
         hostelBlock,
         category: request.body.category,
         description: request.body.description,
-        imageUrl,
       });
       const created = await createHostelRequest({
         type: 'MAINTENANCE',

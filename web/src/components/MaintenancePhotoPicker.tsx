@@ -11,20 +11,18 @@ export function MaintenancePhotoPicker({ photo, onChange }: MaintenancePhotoPick
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const previewRef = useRef<HTMLImageElement | null>(null);
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!photo) {
-      setPreviewUrl(null);
-      return;
-    }
+    const preview = previewRef.current;
+    if (!photo || !preview) return;
     const url = URL.createObjectURL(photo);
-    setPreviewUrl(url);
+    preview.src = url;
     return () => URL.revokeObjectURL(url);
-  }, [photo]);
+  }, [photo, cameraOpen]);
 
   function stopCameraStream() {
     if (streamRef.current) {
@@ -181,14 +179,14 @@ export function MaintenancePhotoPicker({ photo, onChange }: MaintenancePhotoPick
         </div>
       )}
 
-      {previewUrl && !cameraOpen && (
+      {photo && !cameraOpen && (
         <div className="dash-card dash-row">
           <img
-            src={previewUrl}
+            ref={previewRef}
             alt="Selected maintenance issue preview"
             className="h-12 w-12 border-2 border-[#111] object-cover"
           />
-          <span className="dash-meta truncate">{photo?.name}</span>
+          <span className="dash-meta truncate">{photo.name}</span>
         </div>
       )}
     </div>

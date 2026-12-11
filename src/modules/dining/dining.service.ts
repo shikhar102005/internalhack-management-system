@@ -7,7 +7,7 @@ import type {
 } from '../../generated/prisma/enums.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
-import { dispatchNotification } from '../notifications/notification.service.js';
+import { dispatchNotification, publishNotification, saveNotification } from '../notifications/notification.service.js';
 
 export const PAID_MESS_CODES = ['L-PAID', 'K-PAID', 'F-PAID', 'T-PAID'] as const;
 
@@ -208,18 +208,28 @@ export async function updateMessCreditStatus(params: {
   status: MessCreditListingStatus;
 }) {
   const prisma = getPrisma();
-  const listing = await prisma.messCreditListing.findUnique({
-    where: { id: params.listingId },
-    include: { mess: true, inquiries: { select: { senderId: true } } },
-  });
-  if (!listing) throw Errors.notFound('Mess credit listing');
-  if (listing.sellerId !== params.userId) {
-    throw Errors.forbidden('Only the listing seller can update its status.');
-  }
-
-  const updated = await prisma.messCreditListing.update({
-    where: { id: listing.id },
-    data: { status: params.status },
+  const { listing, updated } = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM mess_credit_listings WHERE id = ${params.listingId}::uuid FOR UPDATE`;
+    const listing = await tx.messCreditListing.findUnique({
+      where: { id: params.listingId },
+      include: {
+        mess: true,
+        inquiries: { select: { senderId: true } },
+        transactions: { where: { status: 'PENDING' }, select: { id: true }, take: 1 },
+      },
+    });
+    if (!listing) throw Errors.notFound('Mess credit listing');
+    if (listing.sellerId !== params.userId) {
+      throw Errors.forbidden('Only the listing seller can update its status.');
+    }
+    if (listing.transactions.length) {
+      throw Errors.conflict('Complete or cancel the pending transaction to change this listing.');
+    }
+    const updated = await tx.messCreditListing.update({
+      where: { id: listing.id },
+      data: { status: params.status },
+    });
+    return { listing, updated };
   });
 
   const buyerIds = new Set(
@@ -387,25 +397,22 @@ export async function buyMessCreditListing(params: {
       },
     });
 
-    return { listing, transaction };
+    const notification = await saveNotification({
+      userId: listing.sellerId,
+      module: 'DINING',
+      eventType: 'MESS_CREDIT_PURCHASE_REQUEST',
+      title: `Purchase request for ${listing.mess.name} credit`,
+      body: `${params.buyerName} reserved ${listing.creditsCount} ${listing.mealType} credit(s) for ₹${listing.askingPriceInr}. Confirm transfer once handed over.`,
+      requirementHint: {
+        matchesRequirement: true,
+        requirementReason: 'Active Mess Credit purchase request',
+      },
+      payload: { listingId: listing.id, transactionId: transaction.id },
+    }, tx);
+    return { transaction, notification };
   });
 
-  await dispatchNotification({
-    userId: result.listing.sellerId,
-    module: 'DINING',
-    eventType: 'MESS_CREDIT_PURCHASE_REQUEST',
-    title: `Purchase request for ${result.listing.mess.name} credit`,
-    body: `${params.buyerName} reserved ${result.listing.creditsCount} ${result.listing.mealType} credit(s) for ₹${result.listing.askingPriceInr}. Confirm transfer once handed over.`,
-    requirementHint: {
-      matchesRequirement: true,
-      requirementReason: 'Active Mess Credit purchase request',
-    },
-    payload: {
-      listingId: result.listing.id,
-      transactionId: result.transaction.id,
-    },
-  });
-
+  publishNotification(result.notification);
   return result.transaction;
 }
 
@@ -417,7 +424,7 @@ export async function completeMessCreditTransaction(params: {
   userId: string;
 }) {
   const prisma = getPrisma();
-  const updated = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const existing = await tx.messCreditTransaction.findUnique({
       where: { id: params.transactionId },
       include: { mess: true },
@@ -430,17 +437,22 @@ export async function completeMessCreditTransaction(params: {
       throw Errors.conflict(`Transaction is already ${existing.status}.`);
     }
 
-    const sellerBalance = await tx.messCreditBalance.findUnique({
-      where: { userId_messId: { userId: existing.sellerId, messId: existing.messId } },
+    const claimed = await tx.messCreditTransaction.updateMany({
+      where: { id: existing.id, status: 'PENDING' },
+      data: { status: 'COMPLETED', transferredAt: new Date() },
     });
-    if (sellerBalance) {
-      if (sellerBalance.remainingCredits < existing.creditsCount) {
-        throw Errors.conflict('Seller no longer has enough remaining credits to complete transfer.');
-      }
-      await tx.messCreditBalance.update({
-        where: { id: sellerBalance.id },
-        data: { remainingCredits: sellerBalance.remainingCredits - existing.creditsCount },
-      });
+    if (claimed.count === 0) throw Errors.conflict('Transaction is no longer pending.');
+
+    const debited = await tx.messCreditBalance.updateMany({
+      where: {
+        userId: existing.sellerId,
+        messId: existing.messId,
+        remainingCredits: { gte: existing.creditsCount },
+      },
+      data: { remainingCredits: { decrement: existing.creditsCount } },
+    });
+    if (debited.count === 0) {
+      throw Errors.conflict('Seller no longer has enough remaining credits to complete transfer.');
     }
 
     await tx.messCreditBalance.upsert({
@@ -458,35 +470,34 @@ export async function completeMessCreditTransaction(params: {
       data: { status: 'COMPLETED' },
     });
 
-    return tx.messCreditTransaction.update({
+    const transaction = await tx.messCreditTransaction.findUniqueOrThrow({
       where: { id: existing.id },
-      data: { status: 'COMPLETED', transferredAt: new Date() },
       include: {
         mess: { select: { id: true, code: true, name: true, block: true } },
         seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
         buyer: { select: { id: true, fullName: true, regNo: true } },
       },
     });
-  });
-
-  await Promise.all(
-    [updated.sellerId, updated.buyerId].map((recipientId) =>
-      dispatchNotification({
+    const notifications = [];
+    for (const recipientId of [transaction.sellerId, transaction.buyerId]) {
+      notifications.push(await saveNotification({
         userId: recipientId,
         module: 'DINING',
         eventType: 'MESS_CREDIT_TRANSFERRED',
-        title: `Mess credit transfer completed (${updated.mess.name})`,
-        body: `${updated.creditsCount} ${updated.mealType} credit(s) transferred for ₹${updated.amountInr}.`,
+        title: `Mess credit transfer completed (${transaction.mess.name})`,
+        body: `${transaction.creditsCount} ${transaction.mealType} credit(s) transferred for ₹${transaction.amountInr}.`,
         requirementHint: {
           matchesRequirement: true,
           requirementReason: 'Completed Mess Credit transfer',
         },
-        payload: { transactionId: updated.id, listingId: updated.listingId },
-      })
-    )
-  );
+        payload: { transactionId: transaction.id, listingId: transaction.listingId },
+      }, tx));
+    }
+    return { transaction, notifications };
+  });
 
-  return updated;
+  for (const notification of result.notifications) publishNotification(notification);
+  return result.transaction;
 }
 
 /**
@@ -497,7 +508,7 @@ export async function cancelMessCreditTransaction(params: {
   userId: string;
 }) {
   const prisma = getPrisma();
-  const updated = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const existing = await tx.messCreditTransaction.findUnique({
       where: { id: params.transactionId },
       include: { mess: true },
@@ -510,37 +521,43 @@ export async function cancelMessCreditTransaction(params: {
       throw Errors.conflict(`Only PENDING transactions can be cancelled (current: ${existing.status}).`);
     }
 
+    const claimed = await tx.messCreditTransaction.updateMany({
+      where: { id: existing.id, status: 'PENDING' },
+      data: { status: 'CANCELLED' },
+    });
+    if (claimed.count === 0) throw Errors.conflict('Transaction is no longer pending.');
+
     await tx.messCreditListing.update({
       where: { id: existing.listingId },
       data: { status: 'OPEN' },
     });
 
-    return tx.messCreditTransaction.update({
+    const transaction = await tx.messCreditTransaction.findUniqueOrThrow({
       where: { id: existing.id },
-      data: { status: 'CANCELLED' },
       include: {
         mess: { select: { id: true, code: true, name: true, block: true } },
         seller: { select: { id: true, fullName: true, regNo: true, phone: true } },
         buyer: { select: { id: true, fullName: true, regNo: true } },
       },
     });
+    const counterpartyId = transaction.sellerId === params.userId ? transaction.buyerId : transaction.sellerId;
+    const notification = await saveNotification({
+      userId: counterpartyId,
+      module: 'DINING',
+      eventType: 'MESS_CREDIT_TRANSACTION_CANCELLED',
+      title: `Mess credit transaction cancelled (${transaction.mess.name})`,
+      body: `The ${transaction.mealType} credit transaction was cancelled and the listing is open again.`,
+      requirementHint: {
+        matchesRequirement: true,
+        requirementReason: 'Cancelled Mess Credit transaction',
+      },
+      payload: { transactionId: transaction.id, listingId: transaction.listingId },
+    }, tx);
+    return { transaction, notification };
   });
 
-  const counterpartyId = updated.sellerId === params.userId ? updated.buyerId : updated.sellerId;
-  await dispatchNotification({
-    userId: counterpartyId,
-    module: 'DINING',
-    eventType: 'MESS_CREDIT_TRANSACTION_CANCELLED',
-    title: `Mess credit transaction cancelled (${updated.mess.name})`,
-    body: `The ${updated.mealType} credit transaction was cancelled and the listing is open again.`,
-    requirementHint: {
-      matchesRequirement: true,
-      requirementReason: 'Cancelled Mess Credit transaction',
-    },
-    payload: { transactionId: updated.id, listingId: updated.listingId },
-  });
-
-  return updated;
+  publishNotification(result.notification);
+  return result.transaction;
 }
 
 /**
@@ -622,10 +639,10 @@ export function parseMessBillText(rawText: string): {
     .filter(Boolean);
 
   const usedMatch = rawText.match(
-    /(?:credits?\s*used|credits?\s*spent|total\s*(?:credits?|amount|bill)?|debited|deducted|grand\s*total)\s*[:\-]?\s*(?:rs\.?|inr|₹)?\s*(\d{1,4})/i
+    /(?:credits?\s*used|credits?\s*spent|total\s*(?:credits?|amount|bill)?|debited|deducted|grand\s*total)\s*[:-]?\s*(?:rs\.?|inr|₹)?\s*(\d{1,4})/i
   );
   const leftMatch = rawText.match(
-    /(?:credits?\s*left|remaining\s*(?:credits?)?|balance|avail(?:able)?\s*(?:credits?)?)\s*[:\-]?\s*(?:rs\.?|inr|₹)?\s*(\d{1,4})/i
+    /(?:credits?\s*left|remaining\s*(?:credits?)?|balance|avail(?:able)?\s*(?:credits?)?)\s*[:-]?\s*(?:rs\.?|inr|₹)?\s*(\d{1,4})/i
   );
 
   const items: string[] = [];
@@ -693,41 +710,38 @@ function currentMonthKey(date: Date = new Date()): string {
 export async function getMonthlyCreditSummary(userId: string) {
   const prisma = getPrisma();
   const monthKey = currentMonthKey();
-  const user = await prisma.userProfile.findUniqueOrThrow({
+  const select = {
+    monthlyCreditsTotal: true,
+    monthlyCreditsRemaining: true,
+    monthlyCreditsMonth: true,
+  } as const;
+  let user = await prisma.userProfile.findUniqueOrThrow({
     where: { id: userId },
-    select: {
-      monthlyCreditsTotal: true,
-      monthlyCreditsRemaining: true,
-      monthlyCreditsMonth: true,
-    },
+    select,
   });
 
+  let renewed = false;
   if (user.monthlyCreditsTotal > 0 && user.monthlyCreditsMonth !== monthKey) {
-    const updated = await prisma.userProfile.update({
-      where: { id: userId },
+    const updated = await prisma.userProfile.updateMany({
+      where: {
+        id: userId,
+        monthlyCreditsMonth: user.monthlyCreditsMonth,
+        monthlyCreditsTotal: user.monthlyCreditsTotal,
+      },
       data: {
         monthlyCreditsRemaining: user.monthlyCreditsTotal,
         monthlyCreditsMonth: monthKey,
       },
-      select: {
-        monthlyCreditsTotal: true,
-        monthlyCreditsRemaining: true,
-        monthlyCreditsMonth: true,
-      },
     });
-    return {
-      totalCredits: updated.monthlyCreditsTotal,
-      remainingCredits: updated.monthlyCreditsRemaining,
-      currentMonth: updated.monthlyCreditsMonth ?? monthKey,
-      renewed: true,
-    };
+    renewed = updated.count > 0;
+    user = await prisma.userProfile.findUniqueOrThrow({ where: { id: userId }, select });
   }
 
   return {
     totalCredits: user.monthlyCreditsTotal,
     remainingCredits: user.monthlyCreditsRemaining,
     currentMonth: user.monthlyCreditsMonth ?? monthKey,
-    renewed: false,
+    renewed,
   };
 }
 
@@ -766,6 +780,7 @@ export async function recordMessCreditUsage(params: {
   const monthKey = currentMonthKey();
 
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM user_profiles WHERE id = ${params.userId}::uuid FOR NO KEY UPDATE`;
     const user = await tx.userProfile.findUniqueOrThrow({
       where: { id: params.userId },
       select: {

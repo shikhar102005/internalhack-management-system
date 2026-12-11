@@ -36,7 +36,10 @@ function json(data: object, status = 200) {
   return new Response(JSON.stringify(data), { status });
 }
 
-afterEach(() => saveStoredSession(null));
+afterEach(() => {
+  saveStoredSession(null);
+  vi.unstubAllGlobals();
+});
 
 describe('Student Utilities', () => {
   it('reviews a match and confirms the return from the report card', async () => {
@@ -65,6 +68,62 @@ describe('Student Utilities', () => {
       expect.objectContaining({ method: 'PATCH', body: '{"status":"CONFIRMED"}' }));
   });
 
+  it('shows the other reporter’s name, email and message in Review matches and lets the student reply', async () => {
+    const thread = [{ id: 'message-1', senderId: other.id, senderName: other.fullName, senderEmail: 'peer@vitstudent.ac.in',
+      message: 'Does your notebook have a blue cover?', createdAt: '2026-12-11T08:00:00Z' }];
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path, opts) => {
+      if (path === api + '/lost-found/matches/match-1/contact') {
+        thread.push({ id: 'message-2', senderId: own.id, senderName: own.fullName, senderEmail: 'test@vitstudent.ac.in',
+          message: JSON.parse(String(opts?.body)).message, createdAt: '2026-12-11T08:01:00Z' });
+        return json({ sent: true }, 201);
+      }
+      if (path === api + '/lost-found/lost-1/matches') return json({ matches: [{
+        id: 'match-1', status: 'PENDING', score: 0.88, lostItem: report,
+        foundItem: { ...report, id: 'found-1', title: 'Found notebook', reporter: other }, messages: thread,
+      }] });
+      return json({ items: [report] });
+    });
+    renderUtilities();
+    fireEvent.click(await screen.findByRole('button', { name: 'Review matches (1)' }));
+    const messages = await screen.findByRole('list', { name: 'Private match messages' });
+    expect(within(messages).getByText(other.fullName)).toBeInTheDocument();
+    expect(within(messages).getByRole('link', { name: 'peer@vitstudent.ac.in' })).toHaveAttribute('href', 'mailto:peer@vitstudent.ac.in');
+    expect(within(messages).getByText('Does your notebook have a blue cover?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    const form = screen.getByRole('form', { name: 'Send reply' });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Message' }), { target: { value: 'Yes, that sounds like mine.' } });
+    fireEvent.submit(form);
+    expect(await within(messages).findByText('Yes, that sounds like mine.')).toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledWith(api + '/lost-found/matches/match-1/contact',
+      expect.objectContaining({ method: 'POST', body: expect.stringContaining('"message":"Yes, that sounds like mine."') }));
+  });
+
+  it('shows a direct claim inside Review matches even without an automatic match', async () => {
+    const found = { ...report, kind: 'FOUND', status: 'OPEN', pendingMatches: 0 };
+    const claim = {
+      id: 'claim-1', senderId: other.id, senderName: other.fullName, senderEmail: 'peer@vitstudent.ac.in',
+      message: 'There is a blue sticker inside.', createdAt: '2026-12-11T08:00:00Z',
+    };
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path, opts) => {
+      if (path === api + '/lost-found/lost-1/contact') return opts?.method === 'POST' ? json({ sent: true }, 201)
+        : json({ conversations: [{ claimantId: other.id, name: other.fullName, messages: [claim] }] });
+      if (path === api + '/lost-found/lost-1/matches') return json({ matches: [] });
+      return json({ items: [found] });
+    });
+    renderUtilities();
+    fireEvent.click(await screen.findByRole('button', { name: 'Review matches' }));
+    const messages = await screen.findByRole('list', { name: 'Private claim messages' });
+    expect(within(messages).getByText(other.fullName)).toBeInTheDocument();
+    expect(within(messages).getByText(claim.message)).toBeInTheDocument();
+    expect(within(messages).getByRole('link', { name: claim.senderEmail })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    const form = screen.getByRole('form', { name: 'Send reply' });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Message' }), { target: { value: 'I can meet you in the library.' } });
+    fireEvent.submit(form);
+    expect(fetcher).toHaveBeenCalledWith(api + '/lost-found/lost-1/contact',
+      expect.objectContaining({ method: 'POST', body: expect.stringContaining('"claimantId":"peer"') }));
+  });
+
   it('opens the contact form on another student’s Lost & Found report and sends a message', async () => {
     const openReport = {
       id: 'lost-2', kind: 'LOST', title: 'JBL Live Pro 2 TWS', description: 'Black charging case near TT',
@@ -78,13 +137,31 @@ describe('Student Utilities', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Contact reporter' }));
 
     const form = screen.getByRole('form', { name: 'Send message' });
-    expect(within(form).getByText(`Your message and VIT email go privately to ${other.fullName} in Alerts & Account.`)).toBeInTheDocument();
+    expect(within(form).getByText(`Your name, VIT email, and message go privately to ${other.fullName} in Review matches.`)).toBeInTheDocument();
     fireEvent.change(within(form).getByRole('textbox', { name: 'Message' }), { target: { value: 'Found near TT block.' } });
     fireEvent.submit(form);
 
     expect(await screen.findByText('Message sent', { exact: true })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found/lost-2/contact',
-      expect.objectContaining({ method: 'POST', body: '{"message":"Found near TT block."}' }));
+      expect.objectContaining({ method: 'POST', body: expect.stringContaining('"message":"Found near TT block."') }));
+  });
+
+  it('copies the reporter’s phone without rendering it and provides a private claim action', async () => {
+    const phone = '+12025550101';
+    const found = { ...report, id: 'found-2', kind: 'FOUND', status: 'OPEN', reporter: other, hasContactPhone: true };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) =>
+      path === api + '/lost-found/found-2/phone' ? json({ phone }) : json({ items: [found] }));
+    renderUtilities();
+    const action = await screen.findByRole('button', { name: 'Copy phone number' });
+    expect(fetcher).not.toHaveBeenCalledWith(api + '/lost-found/found-2/phone', expect.anything());
+    fireEvent.click(action);
+    expect(await screen.findByText('Phone number copied.')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(phone);
+    expect(document.body.textContent).not.toContain(phone);
+    fireEvent.click(screen.getByRole('button', { name: 'This is my item' }));
+    expect(screen.getByRole('form', { name: 'Send message' })).toBeInTheDocument();
   });
 
   it('opens match details from an alert link', async () => {
@@ -132,6 +209,7 @@ describe('Student Utilities', () => {
     fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'Blue notebook' } });
     fireEvent.change(within(form).getByLabelText('Description'), { target: { value: 'Blue notebook with grid paper' } });
     fireEvent.change(within(form).getByLabelText('Category'), { target: { value: 'BOOKS' } });
+    fireEvent.change(within(form).getByRole('textbox', { name: /Contact phone number/ }), { target: { value: '+1 (202) 555-0101' } });
     const photo = new File(['photo'], 'notebook.jpg', { type: 'image/jpeg' });
     fireEvent.change(within(form).getByLabelText(/Photo \(optional\)/), { target: { files: [photo] } });
     fireEvent.submit(form);
@@ -140,6 +218,9 @@ describe('Student Utilities', () => {
     expect(fetchMock).toHaveBeenCalledWith(signedUrl, expect.objectContaining({ method: 'PUT', body: photo }));
     expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found', expect.objectContaining({
       method: 'POST', body: expect.stringContaining(`"imagePath":"${imagePath}"`),
+    }));
+    expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found', expect.objectContaining({
+      method: 'POST', body: expect.stringContaining('"reporterPhone":"+12025550101"'),
     }));
   });
 

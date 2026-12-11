@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiRequest, type CollaboratorRecord, type LostFoundRecord } from '../../lib/api.ts';
+import { ApiRequestError, apiRequest, type CollaboratorRecord, type LostFoundRecord } from '../../lib/api.ts';
 
 export const utilityApi = '/api/v1/utilities';
 export type RunUtilityAction = (action: () => Promise<string>, finish?: () => void, onError?: (message: string) => void) => void;
@@ -19,12 +19,21 @@ export const directoryCategories = [
   ['STUDENT_SERVICES', 'Student services'], ['HOSTEL', 'Hostels'],
 ] as const;
 
-export type Report = LostFoundRecord & { occurredAt?: string; imageUrl?: string | null; pendingMatches?: number };
+export type Report = LostFoundRecord & { occurredAt?: string; imageUrl?: string | null; pendingMatches?: number; hasContactPhone?: boolean };
 export type Project = CollaboratorRecord & { isOpen: boolean; hasApplied?: boolean };
 export type Match = {
   id: string; score: number; status: 'PENDING' | 'CONFIRMED' | 'DISMISSED';
   lostItem: Report; foundItem: Report;
+  messages?: MatchMessage[];
 };
+export interface MatchMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderEmail: string;
+  message: string;
+  createdAt: string;
+}
 export interface Application { id: string; message: string; user: { id: string; fullName: string } }
 
 const labels = new Map<string, string>([...categories, ...directoryCategories]);
@@ -64,20 +73,31 @@ interface RequestState<T> {
   failed?: boolean;
 }
 
-export function useUtilityRequest<T>(path: string | null, token: string | undefined, revision: number) {
+export function useUtilityRequest<T>(path: string | null, token: string | undefined, revision: number, pollMs?: number) {
   const key = JSON.stringify([path, token]);
   const [state, setState] = useState<RequestState<T>>();
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void apiRequest<T>(path, { signal, token }).then((data) => {
-      if (!signal.aborted) setState({ key, data });
-    }).catch(() => {
-      if (!signal.aborted) setState({ key, failed: true });
-    });
-    return () => controller.abort();
-  }, [path, token, revision, key]);
+    let timer: number | undefined;
+    async function read(isRefresh = false) {
+      try {
+        const data = await apiRequest<T>(path!, { signal, token, renewSession: Boolean(pollMs) });
+        if (!signal.aborted) setState({ key, data });
+      } catch (error) {
+        const accessDenied = error instanceof ApiRequestError && [401, 403, 404].includes(error.status);
+        if (!signal.aborted && (!isRefresh || accessDenied)) setState({ key, failed: true });
+        if (accessDenied) return;
+      }
+      if (pollMs && !signal.aborted) timer = window.setTimeout(() => void read(true), pollMs);
+    }
+    void read();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [path, token, revision, key, pollMs]);
   const current = state?.key === key ? state : undefined;
   return { ...current, loading: path !== null && !current };
 }

@@ -1,12 +1,13 @@
-import { useState } from 'react';
-import { ArrowUpRight, Building2, CalendarDays, Clock3, MapPin, MessageSquare, PackageSearch, UsersRound } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowUpRight, Building2, CalendarDays, Clipboard, Clock3, MapPin, MessageSquare, PackageSearch, UsersRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { resolveApiUrl, type CampusFacilityRecord, type StoredSession } from '../../lib/api.ts';
+import { apiRequest, resolveApiUrl, type CampusFacilityRecord, type StoredSession } from '../../lib/api.ts';
+import { lostFoundPhoneError, normalizeLostFoundPhone } from '../../../../shared/lost-found-phone.ts';
 import {
-  label, reportDate, safeLink, useUtilityRequest, utilityApi, writeUtility,
-  type Application, type Match, type Project, type Report, type RunUtilityAction,
+  label, reportDate, safeLink, textField, useUtilityRequest, utilityApi, writeUtility,
+  type Application, type Match, type MatchMessage, type Project, type Report, type RunUtilityAction,
 } from './data.ts';
-import { UtilityMessageForm } from './UtilityForms.tsx';
+import { ReportPhoneField, UtilityMessageForm } from './UtilityForms.tsx';
 
 interface CardControls {
   session: StoredSession | null;
@@ -22,10 +23,93 @@ function PhotoLink({ url }: { url?: string | null }) {
   return href ? <a className="utility-link" href={href} target="_blank" rel="noopener noreferrer">View photo <ArrowUpRight aria-hidden="true" /></a> : null;
 }
 
-function MatchCard({ match, itemId, busy, run }: { match: Match; itemId: string; busy: boolean; run: RunUtilityAction }) {
-  const [contacting, setContacting] = useState(false);
+function CopyReportPhone({ id }: { id: string }) {
+  const [copying, setCopying] = useState(false);
+  const [status, setStatus] = useState('');
+
+  async function copy() {
+    const clipboard = navigator.clipboard;
+    if (!clipboard) {
+      setStatus('Clipboard access is unavailable. You can message the reporter instead.');
+      return;
+    }
+    setCopying(true);
+    setStatus('');
+    try {
+      const contact = apiRequest<{ phone: string }>(`${utilityApi}/lost-found/${id}/phone`);
+      if (typeof ClipboardItem === 'function' && typeof clipboard.write === 'function') {
+        await clipboard.write([new ClipboardItem({
+          'text/plain': contact.then(({ phone }) => new Blob([phone], { type: 'text/plain' })),
+        })]);
+      } else {
+        await clipboard.writeText((await contact).phone);
+      }
+      setStatus('Phone number copied.');
+    } catch {
+      setStatus('Couldn’t copy the number. Try again or send a private message.');
+    } finally {
+      setCopying(false);
+    }
+  }
+
+  return <div className="utility-row">
+    <button type="button" className="utility-button utility-white" disabled={copying} onClick={() => void copy()}>
+      <Clipboard aria-hidden="true" /> {copying ? 'Copying…' : 'Copy phone number'}
+    </button>
+    {status && <span className="utility-muted" role="status">{status}</span>}
+  </div>;
+}
+
+function PrivateConversation({ messages, userId, busy, run, path, claimantId, disclosure, allowReply = true,
+  openComposer = false, onSent }: {
+  messages: MatchMessage[]; userId: string; busy: boolean; run: RunUtilityAction; path: string; claimantId?: string;
+  disclosure: string; allowReply?: boolean; openComposer?: boolean; onSent?: () => void;
+}) {
+  const [contacting, setContacting] = useState(openComposer);
+  const [sendError, setSendError] = useState('');
+  const attempt = useRef<{ message: string; requestId?: string }>(undefined);
+  return <>
+      {messages.length > 0 && (
+        <ol className="utility-match-messages" aria-label={claimantId ? "Private claim messages" : "Private match messages"} aria-live="polite">
+          {messages.map(({ id, senderId, senderName, senderEmail, message }) => (
+            <li key={id}>
+              <strong>{senderName}{senderId === userId ? ' (you)' : ''}</strong>
+              <span><a className="utility-link" href={`mailto:${encodeURIComponent(senderEmail).replace('%40', '@')}`}>{senderEmail}</a></span>
+              <p>{message}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+      {sendError && <p className="utility-error" role="alert">{sendError}</p>}
+      {allowReply && (contacting ? (
+        <UtilityMessageForm title={messages.length ? 'Send reply' : 'Send message'} disclosure={disclosure}
+          pending={busy} cancel={() => setContacting(false)}
+          submit={(message) => {
+            setSendError('');
+            const submission = attempt.current?.message === message ? attempt.current
+              : { message, requestId: globalThis.crypto?.randomUUID?.() };
+            attempt.current = submission;
+            run(async () => {
+              await writeUtility(path, 'POST', { ...submission, claimantId });
+              return 'Private message sent.';
+            }, () => {
+              attempt.current = undefined;
+              setContacting(false);
+              onSent?.();
+            }, setSendError);
+          }} />
+      ) : (
+        <button className="utility-link-button" type="button" disabled={busy} onClick={() => setContacting(true)}>
+          {messages.length ? 'Reply' : 'Contact reporter'}
+        </button>
+      ))}
+  </>;
+}
+
+function MatchCard({ match, itemId, userId, busy, run }: { match: Match; itemId: string; userId: string; busy: boolean; run: RunUtilityAction }) {
   const other = match.lostItem.id === itemId ? match.foundItem : match.lostItem;
   const path = `/lost-found/matches/${match.id}`;
+  const messages = match.messages ?? [];
 
   return (
     <li className="utility-detail">
@@ -36,6 +120,7 @@ function MatchCard({ match, itemId, busy, run }: { match: Match; itemId: string;
       <p>{other.description}</p>
       <p className="utility-muted">{other.reporter.fullName}{other.locationNote ? ` · ${other.locationNote}` : ''}</p>
       <PhotoLink url={other.imageUrl} />
+      {other.hasContactPhone && other.status !== 'RESOLVED' && match.status === 'PENDING' && <CopyReportPhone id={other.id} />}
       {match.status === 'PENDING' ? (
         <div className="utility-row">
           <button className="utility-button utility-white" type="button" disabled={busy}
@@ -50,30 +135,31 @@ function MatchCard({ match, itemId, busy, run }: { match: Match; itemId: string;
             })}>Dismiss match</button>
         </div>
       ) : <span className="utility-muted">{label(match.status)}</span>}
-      {match.status !== 'DISMISSED' && (contacting ? (
-        <UtilityMessageForm title="Send message" disclosure="Your message and VIT email go privately to the other reporter."
-          pending={busy} cancel={() => setContacting(false)}
-          submit={(message) => run(async () => {
-            const result = await writeUtility<{ alreadySent: boolean }>(path + '/contact', 'POST', { message });
-            return result.alreadySent ? 'You already contacted this reporter about the match.' : 'Message sent to the reporter.';
-          }, () => setContacting(false))} />
-      ) : (
-        <button className="utility-link-button" type="button" disabled={busy} onClick={() => setContacting(true)}>Contact reporter</button>
-      ))}
+      <PrivateConversation messages={messages} userId={userId} busy={busy} run={run}
+        path={path + '/contact'} allowReply={match.status !== 'DISMISSED'}
+        disclosure="Your name, VIT email, and message go privately to the other reporter." />
     </li>
   );
 }
 
-export function ReportCard({ item, session, busy, revision, run, openMatches = false }: CardControls & { item: Report; openMatches?: boolean }) {
-  const [showMatches, setShowMatches] = useState(openMatches);
+export function ReportCard({ item, session, busy, revision, run, focusMatch }: CardControls & { item: Report; focusMatch?: string | null }) {
+  const [showMatches, setShowMatches] = useState(Boolean(focusMatch));
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [contacting, setContacting] = useState(false);
+  const [editingPhone, setEditingPhone] = useState(false);
+  const [phoneError, setPhoneError] = useState('');
   const [sentTo, setSentTo] = useState<string>();
   const [reload, setReload] = useState(0);
   const own = item.reporter.id === session?.user.id;
   const path = `/lost-found/${item.id}`;
   const matches = useUtilityRequest<{ matches: Match[] }>(own && showMatches ? utilityApi + path + '/matches' : null,
-    session?.accessToken, revision + reload);
+    session?.accessToken, revision + reload, 4000);
+  const contacts = useUtilityRequest<{ conversations: { claimantId: string; name: string; messages: MatchMessage[] }[] }>(
+    session && (own ? showMatches : contacting) ? utilityApi + path + '/contact' : null,
+    session?.accessToken, revision + reload, 4000,
+  );
+  const conversations = contacts.data?.conversations ?? [];
+  const visibleMatches = focusMatch ? matches.data?.matches.filter(({ id }) => id === focusMatch) : matches.data?.matches;
   const location = item.locationNote || item.building?.name;
   const date = reportDate(item.occurredAt ?? item.createdAt);
 
@@ -101,6 +187,12 @@ export function ReportCard({ item, session, busy, revision, run, openMatches = f
             {showMatches ? 'Hide matches' : `Review matches${item.pendingMatches ? ` (${item.pendingMatches})` : ''}`}
           </button>
           {item.status !== 'RESOLVED' && (
+            <button type="button" className="utility-link-button" disabled={busy} aria-expanded={editingPhone}
+              onClick={() => { setPhoneError(''); setEditingPhone(!editingPhone); }}>
+              {item.hasContactPhone ? 'Change contact phone' : 'Add contact phone'}
+            </button>
+          )}
+          {item.status !== 'RESOLVED' && (
             <button type="button" className="utility-link-button" disabled={busy}
               onClick={() => run(async () => {
                 await writeUtility(path + '/status', 'PATCH', { status: 'RESOLVED' });
@@ -112,14 +204,36 @@ export function ReportCard({ item, session, busy, revision, run, openMatches = f
               onClick={() => setConfirmRemoval(true)}>Remove report</button>
           )}
         </div> : item.status !== 'RESOLVED' && (session ? (
-          sentTo === session.user.id ? <span className="utility-chip utility-chip-good">Message sent</span> : (
-            <button type="button" className="utility-button" aria-expanded={contacting}
-              onClick={() => setContacting(!contacting)}>
-              <MessageSquare aria-hidden="true" /> {contacting ? 'Close' : 'Contact reporter'}
-            </button>
-          )
+          <button type="button" className="utility-button" aria-expanded={contacting}
+            onClick={() => setContacting(!contacting)}>
+            <MessageSquare aria-hidden="true" />
+            {contacting ? 'Close' : sentTo === session.user.id ? 'Review matches' : item.kind === 'FOUND' ? 'This is my item' : 'Contact reporter'}
+          </button>
         ) : <Link className="utility-button" to="/login">Sign in to contact</Link>)}
       </footer>
+      {!own && session && item.hasContactPhone && item.status !== 'RESOLVED' && <CopyReportPhone key={session.user.id} id={item.id} />}
+      {own && editingPhone && item.status !== 'RESOLVED' && (
+        <form className="utility-message" aria-label="Update contact phone" onSubmit={(event) => {
+          event.preventDefault();
+          const reporterPhone = normalizeLostFoundPhone(textField(new FormData(event.currentTarget), 'reporterPhone'));
+          if (!reporterPhone) {
+            setPhoneError(lostFoundPhoneError);
+            return;
+          }
+          setPhoneError('');
+          run(async () => {
+            await writeUtility(path + '/phone', 'PATCH', { reporterPhone });
+            return 'Contact phone updated.';
+          }, () => setEditingPhone(false), setPhoneError);
+        }}>
+          <ReportPhoneField />
+          {phoneError && <p className="utility-error" role="alert">{phoneError}</p>}
+          <div className="utility-row">
+            <button className="utility-button" type="submit" disabled={busy}>Save contact phone</button>
+            <button className="utility-link-button" type="button" disabled={busy} onClick={() => setEditingPhone(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
       {own && item.status === 'RESOLVED' && confirmRemoval && <div className="utility-detail utility-row">
         <p>Remove this resolved report from Lost &amp; Found?</p>
         <button className="utility-button utility-white" type="button" disabled={busy} onClick={() => run(async () => {
@@ -130,32 +244,38 @@ export function ReportCard({ item, session, busy, revision, run, openMatches = f
       </div>}
       {contacting && session && !own && item.status !== 'RESOLVED' && (
         <div className="utility-detail-stack">
-          <UtilityMessageForm
-            title="Send message"
-            disclosure={`Your message and VIT email go privately to ${item.reporter.fullName} in Alerts & Account.`}
-            pending={busy}
-            cancel={() => setContacting(false)}
-            submit={(message) => run(async () => {
-              const result = await writeUtility<{ alreadySent: boolean }>(path + '/contact', 'POST', { message });
-              return result.alreadySent
-                ? 'You already contacted this reporter.'
-                : `Message sent to ${item.reporter.fullName}.`;
-            }, () => { setSentTo(session.user.id); setContacting(false); })}
-          />
+          {sentTo === session.user.id && <span className="utility-chip utility-chip-good">Message sent</span>}
+          <PrivateConversation messages={conversations[0]?.messages ?? []} userId={session.user.id} busy={busy} run={run}
+            path={path + '/contact'} openComposer onSent={() => setSentTo(session.user.id)}
+            disclosure={`Your name, VIT email, and message go privately to ${item.reporter.fullName} in Review matches.`} />
         </div>
       )}
       {own && showMatches && (
         <div className="utility-detail-stack">
+          {contacts.failed && <button className="utility-link-button" type="button" onClick={() => setReload(reload + 1)}>Retry loading private messages</button>}
+          {conversations.length > 0 && (
+            <section className="utility-detail-stack" aria-label="Claims on your report">
+              <h3>Claims on your report</h3>
+              {conversations.map(({ claimantId, name, messages }) => (
+                <div className="utility-detail" key={claimantId}>
+                  <h4>{name}</h4>
+                  <PrivateConversation messages={messages} userId={item.reporter.id} busy={busy} run={run}
+                    path={path + '/contact'} claimantId={claimantId} allowReply={item.status !== 'RESOLVED'}
+                    disclosure={`Your reply goes privately to ${name}.`} />
+                </div>
+              ))}
+            </section>
+          )}
           {matches.loading ? <p role="status">Loading matches…</p> :
             matches.failed ? <button className="utility-link-button" type="button" onClick={() => setReload(reload + 1)}>Retry loading matches</button> :
-              matches.data?.matches.length ? (
+              visibleMatches?.length ? (
                 <>
                   <p className="utility-muted">Confirm a return after the item has been handed back. This resolves both reports.</p>
                   <ul className="utility-detail-stack">
-                    {matches.data.matches.map((match) => <MatchCard key={match.id} match={match} itemId={item.id} busy={busy} run={run} />)}
+                    {visibleMatches.map((match) => <MatchCard key={match.id} match={match} itemId={item.id} userId={item.reporter.id} busy={busy} run={run} />)}
                   </ul>
                 </>
-              ) : <p role="status">No possible matches yet.</p>}
+              ) : !conversations.length && <p role="status">No possible matches yet.</p>}
         </div>
       )}
     </article>

@@ -59,7 +59,7 @@ describe('Landing notification priority', () => {
     prisma.notification.findMany.mockResolvedValue([]);
     expect(await getRankedNotifications('a', { view: 'landing', unreadOnly: true })).toEqual([]);
     expect(prisma.notification.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { userId: 'a', isRead: false, NOT: [
+      where: { userId: 'a', isRead: false, eventType: { not: 'LOST_FOUND_CONTACT' }, NOT: [
         { eventType: { in: expect.arrayContaining(['VTOP_SYNCED', 'NS_AUTOFILL_FAILED']) } },
         { eventType: 'EVENT_REGISTERED', title: { startsWith: 'Registered on VTOP:' } },
       ] },
@@ -67,6 +67,8 @@ describe('Landing notification priority', () => {
     expect(isPortalLog({ eventType: 'EVENT_REGISTERED', title: 'Registered on VTOP: VIT Fest' })).toBe(true);
     expect(isPortalLog({ eventType: 'EVENT_REGISTERED', title: 'Registration confirmed' })).toBe(false);
     await getRankedNotifications('a');
-    expect(prisma.notification.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { userId: 'a' }, take: 50 }));
+    expect(prisma.notification.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { userId: 'a', eventType: { not: 'LOST_FOUND_CONTACT' } }, take: 50,
+    }));
   });
 });

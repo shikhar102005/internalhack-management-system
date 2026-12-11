@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import express from 'express';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -42,8 +42,13 @@ const client = new Client({
   },
 });
 let ready = false;
+let authenticated = false;
 let latestQr = '';
 let groupConfigWrite = Promise.resolve();
+let pairingInProgress = false;
+let pairingRequestedAt = 0;
+let pairingExpiry;
+const pairingNonce = randomBytes(32).toString('hex');
 const require = createRequire(import.meta.url);
 const QRCode = require('qrcode-terminal/vendor/QRCode');
 const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel');
@@ -136,14 +141,20 @@ client.on('ready', async () => {
     }
   }
 });
-client.on('authenticated', () => console.info('WhatsApp account authenticated.'));
+client.on('authenticated', () => {
+  authenticated = true;
+  clearTimeout(pairingExpiry);
+  console.info('WhatsApp account authenticated.');
+});
 client.on('auth_failure', () => {
   ready = false;
+  authenticated = false;
   latestQr = '';
   console.error('WhatsApp authentication failed; remove the persisted session and pair again.');
 });
 client.on('disconnected', () => {
   ready = false;
+  authenticated = false;
   latestQr = '';
   console.error('WhatsApp sender disconnected.');
 });
@@ -195,9 +206,10 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
 app.get('/health', (_request, response) => response.json({ status: 'ok' }));
 
-app.get('/qr', (request, response) => {
+function requirePairingAuthorization(request, response, next) {
   response.setHeader('cache-control', 'no-store');
   response.setHeader('x-frame-options', 'DENY');
+  response.setHeader('referrer-policy', 'no-referrer');
   const authorization = request.get('authorization') ?? '';
   const credentials = authorization.startsWith('Basic ')
     ? Buffer.from(authorization.slice(6), 'base64').toString('utf8')
@@ -206,6 +218,10 @@ app.get('/qr', (request, response) => {
     response.setHeader('www-authenticate', 'Basic realm="WhatsApp pairing"');
     return response.status(401).send('Pairing authentication required.');
   }
+  next();
+}
+
+app.get('/qr', requirePairingAuthorization, (_request, response) => {
   response.setHeader('content-type', 'text/html; charset=utf-8');
   if (ready) {
     return response.send(
@@ -220,6 +236,70 @@ app.get('/qr', (request, response) => {
   return response.send(
     `<!doctype html><html><head><meta http-equiv="refresh" content="5"></head><body style="font-family:sans-serif;background:#111;color:#fff;display:grid;place-items:center;min-height:100vh;margin:0"><div style="text-align:center"><h3 style="margin:0 0 12px">Scan with WhatsApp</h3>${renderQrSvg(latestQr)}<p style="color:#aaa;font-size:12px">Linked Devices &rarr; Link a Device (auto-refreshes)</p></div></body></html>`
   );
+});
+
+function renderPhonePairing({ code, message } = {}) {
+  const form = `<form method="post">
+    <input type="hidden" name="nonce" value="${pairingNonce}">
+    <label for="pair-phone">WhatsApp number with country code</label>
+    <input type="tel" id="pair-phone" name="phone" autocomplete="tel" placeholder="+91 98765 43210" maxlength="24" required>
+    <button type="submit">Get linking code</button>
+  </form>`;
+  const content = ready
+    ? '<h1>WhatsApp connected</h1><p>The production sender has finished linking.</p>'
+    : code
+      ? `<h1>Enter this code in WhatsApp</h1><p><strong class="code">${code}</strong></p>
+        <p>On your phone, go to <b>Linked Devices → Link a Device → Link with phone number instead</b>. Enter the code within three minutes.</p>
+        <p><a href="">Check connection or request another code</a></p>`
+      : `<h1>Link WhatsApp with your phone number</h1>
+        <p>This links the account you enter to the production hostel notification sender.</p>
+        ${message ? `<p role="alert">${message}</p>` : ''}${form}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>VITSY WhatsApp pairing</title>
+  <style>body{margin:0;background:#101814;color:#f0f7f3;font:1rem/1.5 system-ui,sans-serif}main{max-width:32rem;margin:auto;padding:2rem 1.25rem}form{display:grid;gap:.75rem}input,button{font:inherit;padding:.7rem .85rem;border-radius:.35rem}button{background:#a5ebbd;color:#10261a;font-weight:700;border:0;cursor:pointer}a{color:#a5ebbd}.code{font:700 2rem/1.4 monospace;letter-spacing:.12em}</style></head><body><main>${content}</main></body></html>`;
+}
+
+app.get('/pair', requirePairingAuthorization, (_request, response) => {
+  response.type('html').send(renderPhonePairing());
+});
+
+app.post('/pair', requirePairingAuthorization, express.urlencoded({ limit: '1kb', extended: false }), async (request, response) => {
+  response.type('html');
+  if (request.body?.nonce !== pairingNonce) {
+    return response.status(400).send(renderPhonePairing({ message: 'Reload this page before requesting a code.' }));
+  }
+  if (ready) return response.send(renderPhonePairing());
+  if (authenticated) {
+    return response.status(409).send(renderPhonePairing({ message: 'WhatsApp is finishing the connection. Reload this page in a moment.' }));
+  }
+  const value = typeof request.body.phone === 'string' ? request.body.phone.trim() : '';
+  const phone = value.replace(/[\s()-]/g, '');
+  if (!/^\+?[1-9]\d{7,14}$/.test(phone) || (!phone.startsWith('+') && phone.length === 10)) {
+    return response.status(400).send(renderPhonePairing({ message: 'Enter the full phone number with its country code.' }));
+  }
+  if (!latestQr) {
+    return response.status(503).send(renderPhonePairing({ message: 'The sender is still starting. Try again in a moment.' }));
+  }
+  if (pairingInProgress || Date.now() - pairingRequestedAt < 30_000) {
+    return response.status(429).send(renderPhonePairing({ message: 'Wait 30 seconds before requesting another code.' }));
+  }
+
+  pairingInProgress = true;
+  pairingRequestedAt = Date.now();
+  clearTimeout(pairingExpiry);
+  try {
+    const code = await client.requestPairingCode(phone.replace(/^\+/, ''), false, 600_000);
+    if (typeof code !== 'string' || !/^[A-Z0-9]{8}$/.test(code)) {
+      throw new Error('WhatsApp did not return a linking code.');
+    }
+    pairingExpiry = setTimeout(() => {
+      if (!ready && !authenticated) void client.cancelPairingCode().catch(() => {});
+    }, 180_000);
+    return response.send(renderPhonePairing({ code: `${code.slice(0, 4)}-${code.slice(4)}` }));
+  } catch {
+    return response.status(502).send(renderPhonePairing({ message: 'WhatsApp could not issue a code. Check the number and try again.' }));
+  } finally {
+    pairingInProgress = false;
+  }
 });
 
 app.get('/groups/status', (request, response) => {

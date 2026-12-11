@@ -26,6 +26,8 @@ npm start
 
 Open `/qr` over localhost or an HTTPS connection. Sign in as `pairing` with `WHATSAPP_SENDER_SECRET` as the password and scan the QR with the dedicated account. The LocalAuth data path must be preserved across restarts. For Docker, mount a persistent volume at `/data`; never bake the session directory into an image or commit it.
 
+If scanning fails, open `/pair` through the same private connection and enter the sender account's number with its country code. Enter the linking code in WhatsApp under **Linked Devices → Link a Device → Link with phone number instead**. Use the account intended for hostel notifications.
+
 To find a group's ID, stop the sender first, then run:
 
 ```shell

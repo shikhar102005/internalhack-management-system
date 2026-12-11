@@ -7,6 +7,7 @@ import type {
 } from '../../generated/prisma/enums.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { Errors } from '../../lib/errors.js';
+export { parseMessBillText, scanMessBillImage } from './bill-ocr.js';
 import { dispatchNotification, publishNotification, saveNotification } from '../notifications/notification.service.js';
 
 export const PAID_MESS_CODES = ['L-PAID', 'K-PAID', 'F-PAID', 'T-PAID'] as const;
@@ -578,129 +579,6 @@ export async function listMessCreditTransactions(userId: string) {
     orderBy: { createdAt: 'desc' },
     take: 50,
   });
-}
-
-const MONTH_INDEX: Record<string, number> = {
-  jan: 0, january: 0,
-  feb: 1, february: 1,
-  mar: 2, march: 2,
-  apr: 3, april: 3,
-  may: 4,
-  jun: 5, june: 5,
-  jul: 6, july: 6,
-  aug: 7, august: 7,
-  sep: 8, sept: 8, september: 8,
-  oct: 9, october: 9,
-  nov: 10, november: 10,
-  dec: 11, december: 11,
-};
-
-function formatIsoDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-function extractBillDate(rawText: string): string {
-  const isoMatch = rawText.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
-  if (isoMatch) {
-    const [, y, m, d] = isoMatch;
-    return `${y}-${m!.padStart(2, '0')}-${d!.padStart(2, '0')}`;
-  }
-  const dmyMatch = rawText.match(/\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b/);
-  if (dmyMatch) {
-    const [, d, m, y] = dmyMatch;
-    return `${y}-${m!.padStart(2, '0')}-${d!.padStart(2, '0')}`;
-  }
-  const textDateMatch = rawText.match(
-    /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*,?\s*(20\d{2})?\b/i
-  );
-  if (textDateMatch) {
-    const day = Number(textDateMatch[1]);
-    const month = MONTH_INDEX[textDateMatch[2]!.toLowerCase()];
-    const year = textDateMatch[3] ? Number(textDateMatch[3]) : new Date().getFullYear();
-    if (month !== undefined && day >= 1 && day <= 31) {
-      return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    }
-  }
-  return formatIsoDate(new Date());
-}
-
-const SKIP_LINE_REGEX =
-  /\b(total|subtotal|sub-total|credits?\s*left|remaining|balance|avail(?:able)?|date|time|tax|gst|cgst|sgst|bill|receipt|invoice|thank\s*you|cashier|order|paid\s*mess|vit\s*vellore|qty|item|price|amount|debited|spent|used)\b/i;
-
-export function parseMessBillText(rawText: string): {
-  items: string[];
-  creditsUsed: number | null;
-  creditsLeft: number | null;
-  consumedDate: string;
-} {
-  const lines = rawText
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  const usedMatch = rawText.match(
-    /(?:credits?\s*used|credits?\s*spent|total\s*(?:credits?|amount|bill)?|debited|deducted|grand\s*total)\s*[:-]?\s*(?:rs\.?|inr|₹)?\s*(\d{1,4})/i
-  );
-  const leftMatch = rawText.match(
-    /(?:credits?\s*left|remaining\s*(?:credits?)?|balance|avail(?:able)?\s*(?:credits?)?)\s*[:-]?\s*(?:rs\.?|inr|₹)?\s*(\d{1,4})/i
-  );
-
-  const items: string[] = [];
-  let summedItemPrices = 0;
-
-  for (const line of lines) {
-    if (SKIP_LINE_REGEX.test(line)) continue;
-    // Strip leading index/bullet and trailing price/qty
-    const priceMatch = line.match(/(?:rs\.?|inr|₹)?\s*(\d{1,4})(?:\.\d{1,2})?\s*$/i);
-    const cleaned = line
-      .replace(/^\d+[.)]\s*/, '')
-      .replace(/[-–—:]\s*(?:rs\.?|inr|₹)?\s*\d+(?:\.\d{1,2})?\s*$/i, '')
-      .replace(/\s+(?:rs\.?|inr|₹)?\s*\d+(?:\.\d{1,2})?\s*$/i, '')
-      .trim();
-
-    if (cleaned.length >= 2 && /[a-zA-Z]/.test(cleaned)) {
-      items.push(cleaned);
-      if (priceMatch) {
-        summedItemPrices += Number(priceMatch[1]);
-      }
-    }
-  }
-
-  const creditsUsed = usedMatch
-    ? Number(usedMatch[1])
-    : summedItemPrices > 0
-      ? summedItemPrices
-      : null;
-  const creditsLeft = leftMatch ? Number(leftMatch[1]) : null;
-
-  return {
-    items,
-    creditsUsed,
-    creditsLeft,
-    consumedDate: extractBillDate(rawText),
-  };
-}
-
-export async function scanMessBillImage(imageBase64: string) {
-  const base64Payload = imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
-  const buffer = Buffer.from(base64Payload, 'base64');
-  if (!buffer.length || buffer.length > 5 * 1024 * 1024) {
-    throw Errors.badRequest('Bill photo must be a valid image up to 5 MB.');
-  }
-
-  const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker('eng');
-  try {
-    const {
-      data: { text },
-    } = await worker.recognize(buffer);
-    return {
-      rawText: text.trim(),
-      ...parseMessBillText(text),
-    };
-  } finally {
-    await worker.terminate();
-  }
 }
 
 function currentMonthKey(date: Date = new Date()): string {

@@ -681,6 +681,16 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       if (url.includes('/api/v1/dining/mess-credits/summary')) {
         return okJson({ totalCredits, remainingCredits, currentMonth: '2026-12', renewed: false });
       }
+      if (url.includes('/api/v1/dining/mess-credits/usage/scan-bill')) {
+        return okJson({
+          rawText: 'Paneer Roll 80',
+          items: ['Paneer Roll'],
+          creditsUsed: null,
+          creditsLeft: 1280,
+          consumedDate: null,
+          warnings: ['Credits used could not be confirmed. Check the printed total.'],
+        });
+      }
       if (url.includes('/api/v1/dining/mess-credits/usage') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as {
           consumedDate: string;
@@ -722,7 +732,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
 
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/set total credits/i), { target: { value: '1500' } });
+    fireEvent.change(await screen.findByLabelText(/set total credits/i), { target: { value: '1500' } });
     fireEvent.click(screen.getByRole('button', { name: /save total credits/i }));
     expect(await screen.findByText(/1500 \/ 1500 credits left/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/set total credits/i)).not.toBeInTheDocument();
@@ -739,6 +749,25 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(await screen.findByText(/1360 \/ 1500 credits left/i)).toBeInTheDocument();
     expect(screen.getByText(/Masala Dosa, Cold Coffee, Idli/i)).toBeInTheDocument();
     expect(screen.getByText(/-140 credits/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/credits used/i), { target: { value: '999' } });
+    fireEvent.click(screen.getByRole('button', { name: /upload bill photo/i }));
+    fireEvent.change(screen.getByLabelText(/upload paid mess bill photo/i), {
+      target: { files: [new File(['synthetic receipt'], 'bill.png', { type: 'image/png' })] },
+    });
+    expect(await screen.findByRole('list', { name: 'Bill scan checks' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/items eaten/i)).toHaveValue('Paneer Roll');
+    expect(screen.getByLabelText(/credits used/i)).toHaveValue(null);
+    expect(screen.getByLabelText(/consumption date/i)).toHaveValue('');
+    fireEvent.change(screen.getByLabelText(/credits used/i), { target: { value: '80' } });
+    fireEvent.change(screen.getByLabelText(/consumption date/i), { target: { value: '2026-12-10' } });
+    fireEvent.click(screen.getByRole('button', { name: /save & deduct credits/i }));
+    expect(await screen.findByText(/1280 \/ 1500 credits left/i)).toBeInTheDocument();
+    expect(screen.getByText('Bill Scan')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    const diningLog = screen.getByRole('dialog', { name: 'Page log' });
+    expect(within(diningLog).getByText(/bill scanned/i)).toBeInTheDocument();
+    expect(within(diningLog).getByText(/deducted 80 credits/i)).toBeInTheDocument();
 
     localStorage.removeItem('vit_campus_session');
   });

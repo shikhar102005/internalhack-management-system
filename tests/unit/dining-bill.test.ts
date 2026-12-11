@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMessBillText } from '../../src/modules/dining/dining.service.js';
+import { parseMessBillText, scanMessBillImage } from '../../src/modules/dining/dining.service.js';
 
 describe('Paid mess bill OCR parser', () => {
   it('extracts eaten items, credits used, credits left, and bill date', () => {
@@ -29,5 +29,48 @@ describe('Paid mess bill OCR parser', () => {
     const parsed = parseMessBillText(sample);
     expect(parsed.items).toEqual(['Paneer Roll', 'Lemonade']);
     expect(parsed.creditsUsed).toBe(110);
+    expect(parsed.consumedDate).toBeNull();
+    expect(parsed.warnings).toContain('Credits used were estimated from the item prices. Check the printed total.');
+  });
+
+  it('ignores the food-mall header, token, date, quantity subtotal and balance as item rows', () => {
+    const parsed = parseMessBillText(`
+      SRRC |
+      FOOD MALL \\
+      1 rs Mall >
+      ILL
+      Token No
+      Tok No 1 B242395 10 / 12 / 2026
+      Counter 22
+      Items   Qty   Rate   Amount
+      1. Paneer Roll   2   80.00   160.00
+      Cold Coffee      1   45.00    45.00
+      Total Qty 3
+      Grand Total: Rs. 205.00
+      Credits Left: 4,100
+      Thank You
+    `);
+    expect(parsed).toMatchObject({
+      items: ['Paneer Roll', 'Cold Coffee'], creditsUsed: 205, creditsLeft: 4100, consumedDate: '2026-12-10', warnings: [],
+    });
+  });
+
+  it('leaves invalid dates, ambiguous totals and unpriced noise for manual review', () => {
+    const parsed = parseMessBillText(`
+      SRRC
+      Token 474
+      Food Mall 191
+      31/02/2026
+      Grand Total 100
+      Net Payable 95
+      Balance 4,100
+    `);
+    expect(parsed).toMatchObject({ items: [], consumedDate: null, creditsUsed: null, creditsLeft: 4100 });
+    expect(parsed.warnings).toHaveLength(3);
+  });
+
+  it('rejects non-image input before starting an OCR worker', async () => {
+    await expect(scanMessBillImage(Buffer.from('not an image').toString('base64')))
+      .rejects.toMatchObject({ statusCode: 400 });
   });
 });

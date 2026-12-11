@@ -171,9 +171,9 @@ export function DiningPage() {
           <CreditManagementPanel
             session={session}
             revision={revision}
-            onUpdated={(text, isError) => {
+            onUpdated={(text, isError, refresh) => {
               log({ text, error: isError });
-              if (!isError) setRevision((v) => v + 1);
+              if (refresh) setRevision((v) => v + 1);
             }}
           />
         )}

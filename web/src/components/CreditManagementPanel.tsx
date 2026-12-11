@@ -14,7 +14,7 @@ import { dashboardError } from './DashboardPage.tsx';
 interface CreditManagementPanelProps {
   session: StoredSession | null;
   revision: number;
-  onUpdated: (message: string, isError?: boolean) => void;
+  onUpdated: (message: string, isError?: boolean, refresh?: boolean) => void;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -52,6 +52,7 @@ export function CreditManagementPanel({
   const [itemsText, setItemsText] = useState('');
   const [creditsUsedInput, setCreditsUsedInput] = useState('');
   const [scannedInfo, setScannedInfo] = useState<ScannedMessBillResult | null>(null);
+  const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>();
 
   const summaryResource = useDashboardResource<MonthlyCreditSummary>(
     session ? '/api/v1/dining/mess-credits/summary' : '',
@@ -65,6 +66,12 @@ export function CreditManagementPanel({
   const totalCredits = summaryResource.data?.totalCredits ?? 0;
   const remainingCredits = summaryResource.data?.remainingCredits ?? 0;
   const logs = session ? (usageResource.data?.logs ?? []) : [];
+  const setupRequired = Boolean(summaryResource.data && totalCredits === 0);
+
+  function report(message: string, error = false, refresh = false) {
+    setFeedback({ message, error });
+    onUpdated(message, error, refresh);
+  }
 
   if (!session) {
     return (
@@ -88,7 +95,7 @@ export function CreditManagementPanel({
     if (savingTotal) return;
     const parsed = Number(totalCreditsInput);
     if (!Number.isInteger(parsed) || parsed < 1 || parsed > 9000) {
-      onUpdated('Total credits must be a whole number between 1 and 9000.', true);
+      report('Total credits must be a whole number between 1 and 9000.', true);
       return;
     }
     setSavingTotal(true);
@@ -98,22 +105,26 @@ export function CreditManagementPanel({
         body: JSON.stringify({ totalCredits: parsed }),
       });
       setTotalCreditsInput('');
-      onUpdated(`Monthly total credits saved (${parsed}). It will renew on the 1st of every month.`);
+      report(`Monthly total credits saved (${parsed}). It will renew on the 1st of every month.`, false, true);
     } catch (err) {
-      onUpdated(dashboardError(err, 'Unable to save monthly total credits.'), true);
+      report(dashboardError(err, 'Unable to save monthly total credits.'), true);
     } finally {
       setSavingTotal(false);
     }
   }
 
   async function handleBillPhotoSelected(file: File | null) {
-    if (!file || scanning) return;
+    if (!file || scanning || savingUsage) return;
     if (file.size < 1 || file.size > 5 * 1024 * 1024) {
-      onUpdated('Bill photo must be a valid image up to 5 MB.', true);
+      report('Bill photo must be a valid image up to 5 MB.', true);
       return;
     }
     setScanning(true);
     setScannedInfo(null);
+    setItemsText('');
+    setCreditsUsedInput('');
+    setConsumedDate('');
+    setFeedback(undefined);
     try {
       const imageBase64 = await readFileAsDataUrl(file);
       const scanned = await apiRequest<ScannedMessBillResult>(
@@ -124,18 +135,14 @@ export function CreditManagementPanel({
         }
       );
       setScannedInfo(scanned);
-      if (scanned.items.length > 0) {
-        setItemsText(scanned.items.join(', '));
-      }
-      if (scanned.creditsUsed !== null) {
-        setCreditsUsedInput(String(scanned.creditsUsed));
-      }
-      if (scanned.consumedDate) {
-        setConsumedDate(scanned.consumedDate);
-      }
-      onUpdated('Bill scanned. Review the extracted items and click Save & Deduct Credits.');
+      setItemsText(scanned.items.join('\n'));
+      setCreditsUsedInput(scanned.creditsUsed === null ? '' : String(scanned.creditsUsed));
+      setConsumedDate(scanned.consumedDate ?? '');
+      report(scanned.items.length
+        ? `Bill scanned. Review the ${scanned.items.length} detected items before saving.`
+        : 'Bill scanned. Enter the food items from the receipt before saving.');
     } catch (err) {
-      onUpdated(dashboardError(err, 'Could not scan bill photo.'), true);
+      report(dashboardError(err, 'Could not scan bill photo.'), true);
     } finally {
       setScanning(false);
     }
@@ -143,18 +150,22 @@ export function CreditManagementPanel({
 
   async function handleSaveUsage(e: React.FormEvent) {
     e.preventDefault();
-    if (savingUsage) return;
+    if (savingUsage || scanning || totalCredits === 0) return;
     const items = itemsText
       .split(/[\n,]+/)
       .map((item) => item.trim())
       .filter(Boolean);
     const creditsUsed = Number(creditsUsedInput);
     if (items.length === 0) {
-      onUpdated('Enter at least one food item eaten.', true);
+      report('Enter at least one food item eaten.', true);
+      return;
+    }
+    if (items.length > 30 || items.some(item => item.length > 120)) {
+      report('Enter up to 30 food items, with 120 characters or fewer per item.', true);
       return;
     }
     if (!Number.isInteger(creditsUsed) || creditsUsed < 1 || creditsUsed > 9000) {
-      onUpdated('Credits used must be at least 1.', true);
+      report('Credits used must be a whole number between 1 and 9000.', true);
       return;
     }
 
@@ -176,11 +187,9 @@ export function CreditManagementPanel({
       setItemsText('');
       setCreditsUsedInput('');
       setScannedInfo(null);
-      onUpdated(
-        `Deducted ${creditsUsed} credits. Remaining balance: ${result.summary.remainingCredits} credits.`
-      );
+      report(`Deducted ${creditsUsed} credits. Remaining balance: ${result.summary.remainingCredits} credits.`, false, true);
     } catch (err) {
-      onUpdated(dashboardError(err, 'Unable to save meal usage.'), true);
+      report(dashboardError(err, 'Unable to save meal usage.'), true);
     } finally {
       setSavingUsage(false);
     }
@@ -188,7 +197,12 @@ export function CreditManagementPanel({
 
   return (
     <div className="space-y-4">
-      {totalCredits === 0 ? (
+      {feedback && <p role={feedback.error ? 'alert' : 'status'} className={`dash-card dash-feedback${feedback.error ? ' dash-error' : ''}`}>
+        {feedback.message}
+      </p>}
+      {summaryResource.failed ? <p className="dash-card dash-error" role="alert">Could not load your credit balance.</p> :
+        summaryResource.loading ? <p className="dash-card dash-meta" role="status">Loading credit balance…</p> :
+        setupRequired ? (
         <form className="dash-card dash-form" onSubmit={(e) => void handleSaveTotalCredits(e)}>
           <div className="dash-row">
             <Wallet aria-hidden="true" />
@@ -247,6 +261,7 @@ export function CreditManagementPanel({
             <button
               type="button"
               onClick={() => setEntryMode('scan')}
+              disabled={scanning || savingUsage}
               className={`dash-button${entryMode === 'scan' ? ' dash-primary' : ''}`}
             >
               <Camera aria-hidden="true" />
@@ -255,6 +270,7 @@ export function CreditManagementPanel({
             <button
               type="button"
               onClick={() => setEntryMode('manual')}
+              disabled={scanning || savingUsage}
               className={`dash-button${entryMode === 'manual' ? ' dash-primary' : ''}`}
             >
               <FileText aria-hidden="true" />
@@ -273,7 +289,7 @@ export function CreditManagementPanel({
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   aria-label="Upload paid mess bill photo"
-                  disabled={scanning}
+                  disabled={scanning || savingUsage}
                   onChange={(e) => {
                     const file = e.target.files?.[0] ?? null;
                     e.target.value = '';
@@ -288,11 +304,9 @@ export function CreditManagementPanel({
                 </span>
               )}
             </div>
-            {scannedInfo?.rawText && (
-              <p className="dash-meta">
-                OCR detected {scannedInfo.items.length} item(s). Review or edit below before saving.
-              </p>
-            )}
+            {scannedInfo?.warnings?.length ? <ul className="dash-meta" aria-label="Bill scan checks">
+              {scannedInfo.warnings.map(warning => <li key={warning}>{warning}</li>)}
+            </ul> : null}
           </div>
         )}
 
@@ -304,6 +318,7 @@ export function CreditManagementPanel({
               value={consumedDate}
               onChange={(e) => setConsumedDate(e.target.value)}
               aria-label="Consumption date"
+              disabled={scanning || savingUsage}
               required
             />
           </label>
@@ -317,17 +332,19 @@ export function CreditManagementPanel({
               onChange={(e) => setCreditsUsedInput(e.target.value)}
               placeholder="e.g. 120"
               aria-label="Credits used"
+              disabled={scanning || savingUsage}
               required
             />
           </label>
           <label>
-            <span>Items Eaten (comma-separated)</span>
-            <input
-              type="text"
+            <span>Items Eaten (one per line or comma-separated)</span>
+            <textarea
+              rows={3}
               value={itemsText}
               onChange={(e) => setItemsText(e.target.value)}
               placeholder="e.g. Masala Dosa, Cold Coffee, Idli"
               aria-label="Items eaten"
+              disabled={scanning || savingUsage}
               required
             />
           </label>
@@ -346,6 +363,7 @@ export function CreditManagementPanel({
                 : 'Deduct & Save Entry'}
           </button>
         </div>
+        {setupRequired && <p className="dash-meta">Set your monthly total above to save this meal and deduct its credits.</p>}
       </form>
 
       <div className="dash-card space-y-3">
@@ -359,6 +377,8 @@ export function CreditManagementPanel({
 
         {usageResource.loading ? (
           <p className="dash-meta">Loading credit history...</p>
+        ) : usageResource.failed ? (
+          <p className="dash-meta" role="alert">Could not load meal and credit history.</p>
         ) : logs.length === 0 ? (
           <p className="dash-meta">No meal bills logged yet.</p>
         ) : (

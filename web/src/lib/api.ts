@@ -404,7 +404,8 @@ export interface ScannedMessBillResult {
   items: string[];
   creditsUsed: number | null;
   creditsLeft: number | null;
-  consumedDate: string;
+  consumedDate: string | null;
+  warnings?: string[];
 }
 
 export interface SharedNoteRecord {

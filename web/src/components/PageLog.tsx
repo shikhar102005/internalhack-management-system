@@ -29,18 +29,23 @@ function subscribeToAccount(listener: () => void) {
 
 function readScope(scope: string) {
   if (!scope) return '';
+  const inMemory = fallback.get(scope);
+  if (inMemory !== undefined) return inMemory;
   try {
-    return sessionStorage.getItem(scope) ?? fallback.get(scope) ?? '';
+    return sessionStorage.getItem(scope) ?? '';
   } catch {
-    return fallback.get(scope) ?? '';
+    return '';
   }
 }
 
 function parseLog(raw: string): LogState {
   if (!raw) return empty;
   try {
-    const value = JSON.parse(raw) as LogState;
-    return Array.isArray(value.entries) ? value : empty;
+    const value = JSON.parse(raw) as LogState | null;
+    if (!Array.isArray(value?.entries)) return empty;
+    const entries = value.entries.filter(entry => entry && typeof entry.id === 'string' &&
+      typeof entry.text === 'string' && typeof entry.timestamp === 'string' && Number.isFinite(Date.parse(entry.timestamp)));
+    return { entries, lastRead: typeof value.lastRead === 'string' ? value.lastRead : undefined };
   } catch {
     return empty;
   }
@@ -50,6 +55,7 @@ function saveLog(scope: string, state: LogState) {
   const serialized = JSON.stringify(state);
   try {
     sessionStorage.setItem(scope, serialized);
+    fallback.delete(scope);
   } catch {
     fallback.set(scope, serialized);
   }
@@ -72,7 +78,7 @@ export function usePageLog() {
     const state = parseLog(readScope(scope));
     if (key && state.entries.find((entry) => entry.key === key)?.text === clean) return;
     const date = timestamp ? new Date(timestamp) : new Date();
-    const entry = { id: window.crypto.randomUUID(), text: clean, error, key,
+    const entry = { id: window.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`, text: clean, error, key,
       timestamp: Number.isFinite(date.getTime()) ? date.toISOString() : new Date().toISOString() };
     saveLog(scope, { ...state, entries: [entry, ...state.entries].slice(0, maxEntries) });
   }, [scope]);

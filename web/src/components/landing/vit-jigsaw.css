@@ -1,0 +1,246 @@
+.vit-jigsaw-zone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9cqw;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.vit-jigsaw-board {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1360 / 1260;
+  overflow: visible;
+}
+
+.vit-jigsaw-target {
+  position: absolute;
+  pointer-events: none;
+  border: 1.5px dashed rgba(255, 255, 255, 0.2);
+  background:
+    linear-gradient(to right, rgba(255, 255, 255, 0.55) 2px, transparent 2px) 0 0 / 14px 14px no-repeat,
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.55) 2px, transparent 2px) 0 0 / 14px 14px no-repeat,
+    linear-gradient(to left, rgba(255, 255, 255, 0.55) 2px, transparent 2px) 100% 0 / 14px 14px no-repeat,
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.55) 2px, transparent 2px) 100% 0 / 14px 14px no-repeat,
+    linear-gradient(to right, rgba(255, 255, 255, 0.55) 2px, transparent 2px) 0 100% / 14px 14px no-repeat,
+    linear-gradient(to top, rgba(255, 255, 255, 0.55) 2px, transparent 2px) 0 100% / 14px 14px no-repeat,
+    linear-gradient(to left, rgba(255, 255, 255, 0.55) 2px, transparent 2px) 100% 100% / 14px 14px no-repeat,
+    linear-gradient(to top, rgba(255, 255, 255, 0.55) 2px, transparent 2px) 100% 100% / 14px 14px no-repeat;
+  transition: border-color 150ms ease, opacity 200ms ease;
+}
+
+.vit-jigsaw-board.has-near-target .vit-jigsaw-target {
+  border-color: rgba(85, 216, 154, 0.65);
+}
+
+.vit-jigsaw-board.is-complete .vit-jigsaw-target {
+  opacity: 0;
+}
+
+.vit-jigsaw-piece {
+  position: absolute;
+  pointer-events: none;
+  transition: left 180ms cubic-bezier(0.22, 1, 0.36, 1), top 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vit-jigsaw-piece[data-dragging='true'] {
+  transition: none;
+}
+
+.vit-jigsaw-piece:focus-visible {
+  outline: 3px solid #fdd633;
+  outline-offset: 2px;
+}
+
+.vit-jigsaw-float {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  animation: vit-jigsaw-idle-float var(--float-duration, 4.6s) ease-in-out var(--float-delay, 0s) infinite;
+}
+
+.vit-jigsaw-piece[data-dragging='true'] .vit-jigsaw-float,
+.vit-jigsaw-piece[data-locked='true'] .vit-jigsaw-float {
+  animation: none;
+  transform: none;
+}
+
+@keyframes vit-jigsaw-idle-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(var(--tilt, 0deg));
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotate(calc(var(--tilt, 0deg) + 1.1deg));
+  }
+}
+
+.vit-jigsaw-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(3px 4px 0 rgba(0, 0, 0, 0.92));
+}
+
+.vit-jigsaw-piece[data-dragging='true'] .vit-jigsaw-svg {
+  filter: drop-shadow(7px 9px 0 rgba(0, 0, 0, 0.95));
+  transform: scale(1.03);
+  transition: transform 120ms ease;
+}
+
+.vit-jigsaw-piece[data-locked='true'] .vit-jigsaw-svg {
+  filter: none;
+}
+
+.vit-jigsaw-outline {
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 5.5;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.vit-jigsaw-piece[data-dragging='true'] .vit-jigsaw-outline {
+  stroke: #fdd633;
+  stroke-width: 7;
+}
+
+.vit-jigsaw-piece[data-locked='true'] .vit-jigsaw-outline {
+  stroke: rgba(85, 216, 154, 0.55);
+  stroke-width: 3;
+}
+
+.vit-jigsaw-hit {
+  pointer-events: all;
+  cursor: grab;
+  touch-action: none;
+}
+
+.vit-jigsaw-piece[data-dragging='true'] .vit-jigsaw-hit {
+  cursor: grabbing;
+}
+
+.vit-jigsaw-completed-wrap {
+  position: absolute;
+  overflow: hidden;
+  border: 2.5px solid #000;
+  box-shadow: 6px 6px 0 #55d89a;
+  pointer-events: none;
+  animation: vit-jigsaw-complete 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vit-jigsaw-completed-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.36) 48%,
+    rgba(253, 214, 51, 0.25) 54%,
+    transparent 76%
+  );
+  transform: translateX(-120%);
+  animation: vit-jigsaw-sheen 650ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+}
+
+.vit-jigsaw-completed-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@keyframes vit-jigsaw-complete {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.975);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.025);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes vit-jigsaw-sheen {
+  to {
+    transform: translateX(120%);
+  }
+}
+
+.vit-jigsaw-footer {
+  display: flex;
+  justify-content: center;
+}
+
+.vit-jigsaw-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42em;
+  padding: 0.36em 0.9em;
+  border: max(1.5px, 0.16cqw) solid #000;
+  background: #fdd633;
+  color: #000;
+  box-shadow: 3px 3px 0 #000;
+  font-family: Anton, sans-serif;
+  font-size: clamp(0.85rem, 1.35cqw, 1.15rem);
+  line-height: 1.2;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.vit-jigsaw-reset svg {
+  width: 1em;
+  height: 1em;
+  stroke-width: 2.3;
+}
+
+.vit-jigsaw-reset:hover {
+  background: #ffe46b;
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 #000;
+}
+
+.vit-jigsaw-reset:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 #000;
+}
+
+.vit-jigsaw-reset:focus-visible {
+  outline: 3px solid #4ca1fe;
+  outline-offset: 3px;
+}
+
+@media (max-width: 720px) {
+  .vit-jigsaw-zone {
+    gap: 0.65rem;
+  }
+
+  .vit-jigsaw-reset {
+    font-size: 0.95rem;
+    padding: 0.42rem 0.95rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vit-jigsaw-float,
+  .vit-jigsaw-completed-wrap,
+  .vit-jigsaw-completed-wrap::after {
+    animation: none;
+  }
+
+  .vit-jigsaw-piece,
+  .vit-jigsaw-piece[data-dragging='true'] .vit-jigsaw-svg,
+  .vit-jigsaw-reset {
+    transition: none;
+  }
+}

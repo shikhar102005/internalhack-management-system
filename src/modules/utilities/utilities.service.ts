@@ -23,6 +23,7 @@ export async function createLostFoundReport(params: {
   category: string;
   buildingId?: string;
   locationNote?: string;
+  reporterPhone: string;
   imageUrl?: string;
   occurredAt?: Date;
 }) {
@@ -125,7 +126,10 @@ async function resolveReports(tx: Prisma.TransactionClient, itemIds: string[]) {
 async function getReporterMatch(tx: Prisma.TransactionClient, matchId: string, userId: string) {
   const match = await tx.lostFoundMatch.findUnique({
     where: { id: matchId },
-    include: { lostItem: true, foundItem: true },
+    include: {
+      lostItem: { omit: { reporterPhone: true } },
+      foundItem: { omit: { reporterPhone: true } },
+    },
   });
   if (!match) throw Errors.notFound('Lost & Found match');
   if (match.lostItem.reporterId !== userId && match.foundItem.reporterId !== userId) {

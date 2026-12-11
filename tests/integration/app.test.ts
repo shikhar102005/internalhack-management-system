@@ -870,6 +870,7 @@ describe('Fastify App Integration & Contracts', () => {
         title: 'Sony WH-1000XM4 Black Headphone Case',
         description: 'Found matte black Sony headphone case near PRP 214',
         category: 'ELECTRONICS',
+        reporterPhone: '+12025550101',
       },
     });
     expect(res.statusCode).toBe(201);

@@ -19,7 +19,7 @@ export const directoryCategories = [
   ['STUDENT_SERVICES', 'Student services'], ['HOSTEL', 'Hostels'],
 ] as const;
 
-export type Report = LostFoundRecord & { occurredAt?: string; imageUrl?: string | null; pendingMatches?: number };
+export type Report = LostFoundRecord & { occurredAt?: string; imageUrl?: string | null; pendingMatches?: number; hasContactPhone?: boolean };
 export type Project = CollaboratorRecord & { isOpen: boolean; hasApplied?: boolean };
 export type Match = {
   id: string; score: number; status: 'PENDING' | 'CONFIRMED' | 'DISMISSED';

@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { lostFoundPhoneError, normalizeLostFoundPhone } from '../../../../shared/lost-found-phone.ts';
 import { categories, textField } from './data.ts';
 
 export type UtilitySection = 'lost-found' | 'collaborators';
@@ -30,7 +31,15 @@ function ReportFields() {
     <CategorySelect />
     <label>Where on campus? (optional) <input name="locationNote" maxLength={200} /></label>
     <label>When? (IST, optional) <input name="occurredAt" type="datetime-local" /></label>
+    <ReportPhoneField />
   </>;
+}
+
+export function ReportPhoneField() {
+  return <label className="utility-wide">Contact phone number
+    <input name="reporterPhone" type="tel" autoComplete="tel" required maxLength={32} />
+    <small>Signed-in VITSY users can copy this number. It’s hidden on the report.</small>
+  </label>;
 }
 
 function ProjectFields() {
@@ -77,6 +86,11 @@ export function UtilityCreateForm({ section, pending, requestFailure, submit, ca
     }
 
     const item = { ...common, category: textField(form, 'category') };
+    const reporterPhone = normalizeLostFoundPhone(textField(form, 'reporterPhone'));
+    if (!reporterPhone) {
+      setError(lostFoundPhoneError);
+      return;
+    }
     const campusTime = textField(form, 'occurredAt');
     const date = campusTime ? new Date(campusTime + '+05:30') : null;
     if (date && !Number.isFinite(date.getTime())) {
@@ -84,7 +98,7 @@ export function UtilityCreateForm({ section, pending, requestFailure, submit, ca
       return;
     }
     submit(
-      { ...item, kind: textField(form, 'kind'), locationNote: textField(form, 'locationNote') || undefined, occurredAt: date?.toISOString() },
+      { ...item, reporterPhone, kind: textField(form, 'kind'), locationNote: textField(form, 'locationNote') || undefined, occurredAt: date?.toISOString() },
       photo,
     );
   }

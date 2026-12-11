@@ -36,7 +36,10 @@ function json(data: object, status = 200) {
   return new Response(JSON.stringify(data), { status });
 }
 
-afterEach(() => saveStoredSession(null));
+afterEach(() => {
+  saveStoredSession(null);
+  vi.unstubAllGlobals();
+});
 
 describe('Student Utilities', () => {
   it('reviews a match and confirms the return from the report card', async () => {
@@ -78,13 +81,31 @@ describe('Student Utilities', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Contact reporter' }));
 
     const form = screen.getByRole('form', { name: 'Send message' });
-    expect(within(form).getByText(`Your message and VIT email go privately to ${other.fullName} in Alerts & Account.`)).toBeInTheDocument();
+    expect(within(form).getByText(`Your name, VIT email, and message go privately to ${other.fullName} in Alerts & Account.`)).toBeInTheDocument();
     fireEvent.change(within(form).getByRole('textbox', { name: 'Message' }), { target: { value: 'Found near TT block.' } });
     fireEvent.submit(form);
 
     expect(await screen.findByText('Message sent', { exact: true })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found/lost-2/contact',
       expect.objectContaining({ method: 'POST', body: '{"message":"Found near TT block."}' }));
+  });
+
+  it('copies the reporter’s phone without rendering it and provides a private claim action', async () => {
+    const phone = '+12025550101';
+    const found = { ...report, id: 'found-2', kind: 'FOUND', status: 'OPEN', reporter: other, hasContactPhone: true };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) =>
+      path === api + '/lost-found/found-2/phone' ? json({ phone }) : json({ items: [found] }));
+    renderUtilities();
+    const action = await screen.findByRole('button', { name: 'Copy phone number' });
+    expect(fetcher).not.toHaveBeenCalledWith(api + '/lost-found/found-2/phone', expect.anything());
+    fireEvent.click(action);
+    expect(await screen.findByText('Phone number copied.')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(phone);
+    expect(document.body.textContent).not.toContain(phone);
+    fireEvent.click(screen.getByRole('button', { name: 'This is my item' }));
+    expect(screen.getByRole('form', { name: 'Send message' })).toBeInTheDocument();
   });
 
   it('opens match details from an alert link', async () => {
@@ -132,6 +153,7 @@ describe('Student Utilities', () => {
     fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'Blue notebook' } });
     fireEvent.change(within(form).getByLabelText('Description'), { target: { value: 'Blue notebook with grid paper' } });
     fireEvent.change(within(form).getByLabelText('Category'), { target: { value: 'BOOKS' } });
+    fireEvent.change(within(form).getByRole('textbox', { name: /Contact phone number/ }), { target: { value: '+1 (202) 555-0101' } });
     const photo = new File(['photo'], 'notebook.jpg', { type: 'image/jpeg' });
     fireEvent.change(within(form).getByLabelText(/Photo \(optional\)/), { target: { files: [photo] } });
     fireEvent.submit(form);
@@ -140,6 +162,9 @@ describe('Student Utilities', () => {
     expect(fetchMock).toHaveBeenCalledWith(signedUrl, expect.objectContaining({ method: 'PUT', body: photo }));
     expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found', expect.objectContaining({
       method: 'POST', body: expect.stringContaining(`"imagePath":"${imagePath}"`),
+    }));
+    expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found', expect.objectContaining({
+      method: 'POST', body: expect.stringContaining('"reporterPhone":"+12025550101"'),
     }));
   });
 

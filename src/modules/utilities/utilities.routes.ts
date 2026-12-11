@@ -7,6 +7,7 @@ import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAdmin } from '../../lib/supabase.js';
 import { Errors } from '../../lib/errors.js';
 import { createOptionalAuth, createRequireAuth } from '../../plugins/auth.js';
+import { lostFoundPhoneError, normalizeLostFoundPhone } from '../../../shared/lost-found-phone.js';
 import { registerCollaboratorRoutes } from './collaborators.routes.js';
 import { registerMarketplaceRoutes } from './marketplace.routes.js';
 import { contactLostFoundReporter, contactMatchedReporter, createLostFoundReport, removeLostFoundReport, resolveLostFoundReport, updateLostFoundMatchStatus } from './utilities.service.js';
@@ -14,6 +15,12 @@ import { contactLostFoundReporter, contactMatchedReporter, createLostFoundReport
 const lostFoundPath = '/api/v1/utilities/lost-found';
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const maxPhotoBytes = 5 * 1024 * 1024;
+const contactPhone = z.string().max(32).transform((input, ctx) => {
+  const phone = normalizeLostFoundPhone(input);
+  if (phone) return phone;
+  ctx.addIssue({ code: 'custom', message: lostFoundPhoneError });
+  return z.NEVER;
+});
 
 function photoStorage() {
   return getSupabaseAdmin().storage.from(env.SUPABASE_STORAGE_BUCKET);
@@ -24,10 +31,13 @@ function isReportPhoto(path: string | null, userId: string): path is string {
   return Boolean(path?.startsWith(prefix) && /^[a-zA-Z0-9_-]+\.(jpe?g|png|webp)$/i.test(path.slice(prefix.length)));
 }
 
-function withPhotoLink<T extends { id: string; reporterId: string; imageUrl: string | null }>(item: T): T {
-  return isReportPhoto(item.imageUrl, item.reporterId)
-    ? { ...item, imageUrl: `${lostFoundPath}/${item.id}/photo` }
-    : item;
+function publicReport<T extends { id: string; reporterId: string; imageUrl: string | null; reporterPhone: string | null }>(item: T) {
+  const { reporterPhone, ...report } = item;
+  return {
+    ...report,
+    imageUrl: isReportPhoto(item.imageUrl, item.reporterId) ? `${lostFoundPath}/${item.id}/photo` : item.imageUrl,
+    hasContactPhone: Boolean(reporterPhone),
+  };
 }
 
 export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<void> {
@@ -91,7 +101,7 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
       });
       return {
         items: items.map(({ _count, ...item }) => ({
-          ...withPhotoLink(item), ...(item.reporterId === userId ? { pendingMatches: _count.lostMatches + _count.foundMatches } : {}),
+          ...publicReport(item), ...(item.reporterId === userId ? { pendingMatches: _count.lostMatches + _count.foundMatches } : {}),
         })),
       };
     },
@@ -111,6 +121,7 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         category: z.string().trim().min(2).max(50),
         buildingId: z.string().uuid().optional(),
         locationNote: z.string().trim().max(200).optional(),
+        reporterPhone: contactPhone,
         imageUrl: z.url({ protocol: /^https?$/ }).optional(),
         imagePath: z.string().max(220).optional(),
         occurredAt: z.string().datetime().optional(),
@@ -137,7 +148,49 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         occurredAt: occurredAt ? new Date(occurredAt) : undefined,
       });
       reply.code(201);
-      return { ...result, item: withPhotoLink(result.item) };
+      return { ...result, item: publicReport(result.item) };
+    },
+  });
+
+  typed.route({
+    method: 'GET',
+    url: lostFoundPath + '/:id/phone',
+    preHandler: [requireAuth],
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+    schema: {
+      tags: ['Utilities'],
+      summary: 'Copy a contact number from an active Lost & Found report',
+      params: z.object({ id: z.uuid() }),
+    },
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const report = await getPrisma().lostFoundItem.findUnique({
+        where: { id: request.params.id },
+        select: { status: true, reporterPhone: true },
+      });
+      if (!report?.reporterPhone || report.status === 'RESOLVED') throw Errors.notFound('Report contact number');
+      return { phone: report.reporterPhone };
+    },
+  });
+
+  typed.route({
+    method: 'PATCH',
+    url: lostFoundPath + '/:id/phone',
+    preHandler: [requireAuth],
+    schema: {
+      tags: ['Utilities'],
+      summary: 'Set the contact phone for your own active Lost & Found report',
+      params: z.object({ id: z.uuid() }),
+      body: z.object({ reporterPhone: contactPhone }),
+    },
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const result = await getPrisma().lostFoundItem.updateMany({
+        where: { id: request.params.id, reporterId: request.currentUser!.id, status: { in: ['OPEN', 'MATCHED'] } },
+        data: { reporterPhone: request.body.reporterPhone },
+      });
+      if (!result.count) throw Errors.notFound('Your active Lost & Found report');
+      return { hasContactPhone: true };
     },
   });
 
@@ -187,7 +240,7 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         orderBy: { score: 'desc' },
       });
       return { matches: matches.map((match) => ({
-        ...match, lostItem: withPhotoLink(match.lostItem), foundItem: withPhotoLink(match.foundItem),
+        ...match, lostItem: publicReport(match.lostItem), foundItem: publicReport(match.foundItem),
       })) };
     },
   });
@@ -256,7 +309,7 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
       body: z.object({ status: z.literal('RESOLVED') }),
     },
     handler: async (request) => ({
-      item: withPhotoLink(await resolveLostFoundReport(request.params.id, request.currentUser!.id)),
+      item: publicReport(await resolveLostFoundReport(request.params.id, request.currentUser!.id)),
     }),
   });
 

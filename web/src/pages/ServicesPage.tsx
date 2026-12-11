@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { DashboardPage, dashboardError } from '../components/DashboardPage.tsx';
-import { apiRequest, getStoredSession } from '../lib/api.ts';
+import { ApiRequestError, apiRequest, getStoredSession } from '../lib/api.ts';
 
 interface ChotaDhobiWashRecord {
   id: string;
@@ -79,6 +79,7 @@ export function ServicesPage() {
 
   const [dhobi, setDhobi] = useState<ChotaDhobiStatusResponse | null>(null);
   const [dhobiBusy, setDhobiBusy] = useState(false);
+  const [reconnect, setReconnect] = useState(false);
   const [appNumber, setAppNumber] = useState(session?.user.regNo ?? '');
   const [password, setPassword] = useState('');
   const [saveCredentials, setSaveCredentials] = useState(true);
@@ -155,6 +156,7 @@ export function ServicesPage() {
       });
     } catch (err: unknown) {
       setActiveQr(null);
+      if (err instanceof ApiRequestError && err.status === 409) setReconnect(true);
       setFeedback({ text: dashboardError(err, 'Could not load QR code for this order.'), error: true });
     }
   }
@@ -175,7 +177,8 @@ export function ServicesPage() {
       });
       setDhobi(res);
       setPassword('');
-      setFeedback({ text: 'Chota Dhobi connected and credentials saved encrypted to your profile.' });
+      setReconnect(false);
+      setFeedback({ text: res.savedCredentials ? 'Chota Dhobi connected. Credentials saved.' : 'Chota Dhobi connected.' });
     } catch (err: unknown) {
       setFeedback({ text: dashboardError(err, 'Could not sign in to Chota Dhobi.'), error: true });
     } finally {
@@ -195,6 +198,7 @@ export function ServicesPage() {
       setDhobi(res);
       setFeedback({ text: 'Chota Dhobi dashboard, counts, and wash lists refreshed.' });
     } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 409) setReconnect(true);
       setFeedback({ text: dashboardError(err, 'Could not refresh Chota Dhobi.'), error: true });
     } finally {
       setDhobiBusy(false);
@@ -246,6 +250,7 @@ export function ServicesPage() {
         }
       }
     } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 409) setReconnect(true);
       setFeedback({ text: dashboardError(err, 'Could not submit wash request.'), error: true });
     } finally {
       setDhobiBusy(false);
@@ -434,7 +439,7 @@ export function ServicesPage() {
                   <div className="dash-row">
                     <KeyRound aria-hidden="true" />
                     <h2>Chota Dhobi Portal</h2>
-                    {dhobi?.connected ? (
+                    {dhobi?.connected && !reconnect ? (
                       <span className="dash-chip dash-chip-good">
                         {dhobi.savedCredentials ? 'Saved & Connected' : 'Connected'}
                       </span>
@@ -446,9 +451,12 @@ export function ServicesPage() {
 
                   {dhobi?.connected && (
                     <div className="dash-row" style={{ flexWrap: 'wrap' }}>
+                      {!reconnect && <button type="button" className="dash-button" onClick={() => setReconnect(true)}>
+                        <KeyRound aria-hidden="true" /> Reconnect
+                      </button>}
                       <button
                         type="button"
-                        disabled={dhobiBusy}
+                        disabled={dhobiBusy || reconnect}
                         onClick={() => void handleDhobiSync()}
                         className="dash-button dash-primary"
                       >
@@ -468,12 +476,10 @@ export function ServicesPage() {
                   )}
                 </header>
 
-                {!dhobi?.connected ? (
+                {!dhobi?.connected || reconnect ? (
                   <form onSubmit={(e) => void handleDhobiConnect(e)} className="dash-form">
                     <p className="dash-meta">
-                      Enter your Chota Dhobi (vitvellore.reussis.com) Roll Number and Admission
-                      Number once. They are stored AES-256 encrypted on your profile so you never
-                      have to re-enter them.
+                      Enter your Chota Dhobi roll number and admission number. You can save these credentials to refresh future sessions.
                     </p>
                     <div className="dash-form-fields">
                       <label>

@@ -19,9 +19,14 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const log = usePageLog();
+  const agent = navigator.userAgent;
+  const mobile = /Android|iPhone|iPad|iPod/i.test(agent);
+  const embedded = /WhatsApp|Instagram|FBAN|FBAV|; wv\)/i.test(agent) ||
+    (/iPhone|iPad|iPod/i.test(agent) && /AppleWebKit/i.test(agent) && !/Safari\//i.test(agent));
+  const [copied, setCopied] = useState(false);
 
   async function signIn() {
-    if (busy) return;
+    if (busy || embedded) return;
     setBusy(true);
     setError(null);
     try {
@@ -42,6 +47,15 @@ export function LoginPage() {
       log({ text: message, error: true });
       setError(message);
       setBusy(false);
+    }
+  }
+
+  async function copySignInLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.origin + window.location.pathname + window.location.search);
+      setCopied(true);
+    } catch {
+      setError('Use the browser menu to copy this page’s address.');
     }
   }
 
@@ -109,12 +123,24 @@ export function LoginPage() {
                 </button>
               </div>
             </div>
+          ) : embedded ? (
+            <>
+              <button className="google-login" type="button" onClick={() => void copySignInLink()}>
+                {copied ? 'Link copied' : 'Copy sign-in link'}
+              </button>
+              <p className="login-error login-browser-help" role="status">
+                {error ?? 'Open this page in Safari or Chrome to sign in with Google.'}
+              </p>
+            </>
           ) : (
             <>
               <button type="button" onClick={() => void signIn()} disabled={busy} className="google-login">
                 <img src="/login/google.png" alt="" />
                 {busy ? 'Opening Google…' : 'Sign in with Google'}
               </button>
+              {mobile && !error && (
+                <p className="login-error login-browser-help">If Google shows an error, open this page directly in Safari or Chrome.</p>
+              )}
               {error && (
                 <p
                   className="login-error"

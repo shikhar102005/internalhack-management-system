@@ -30,10 +30,22 @@ try {
   if (error?.code !== 'ENOENT') throw error;
 }
 
-const client = new Client({
+class SenderClient extends Client {
+  async initWebVersionCache() {
+    // WhatsApp's readiness checks must keep polling if Chromium stops painting.
+    const page = this.pupPage;
+    const waitForFunction = page.waitForFunction.bind(page);
+    page.waitForFunction = (predicate, options, ...args) =>
+      waitForFunction(predicate, { polling: 250, ...options }, ...args);
+    return super.initWebVersionCache();
+  }
+}
+
+const client = new SenderClient({
   authStrategy: new LocalAuth({
     dataPath: authDataPath,
   }),
+  authTimeoutMs: 75_000,
   puppeteer: {
     ...(process.env.PUPPETEER_EXECUTABLE_PATH
       ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH }
@@ -42,9 +54,8 @@ const client = new Client({
       '--no-sandbox',
       '--disable-setuid-sandbox',
       '--disable-gpu',
-      '--disable-software-rasterizer',
       '--renderer-process-limit=2',
-      '--js-flags=--max-old-space-size=384',
+      '--js-flags=--max-old-space-size=448',
       '--blink-settings=imagesEnabled=false',
     ],
   },
@@ -156,8 +167,8 @@ client.on('authenticated', () => {
   authenticated = true;
   clearTimeout(pairingExpiry);
   clearTimeout(readinessDeadline);
-  client.pupPage?.once('error', () => void restartBrowser('Chromium page crashed'));
-  readinessDeadline = setTimeout(() => void restartBrowser('WhatsApp initialization timed out'), 90_000);
+  client.pupPage?.off('error', handleBrowserCrash).once('error', handleBrowserCrash);
+  readinessDeadline = setTimeout(() => void restartBrowser('WhatsApp initialization timed out'), 120_000);
   console.info('WhatsApp account authenticated.');
 });
 client.on('auth_failure', () => {
@@ -462,6 +473,10 @@ async function restartBrowser(reason) {
   await shutdown(1);
 }
 
+function handleBrowserCrash() {
+  void restartBrowser('Chromium page crashed');
+}
+
 async function checkBrowser() {
   if (!ready || stopping) return;
   let timeout;
@@ -483,4 +498,9 @@ setInterval(() => void checkBrowser(), 20_000).unref();
 process.on('SIGINT', () => void shutdown(0));
 process.on('SIGTERM', () => void shutdown(0));
 
-void client.initialize().catch(() => restartBrowser('Chromium initialization failed'));
+void client.initialize().catch((error) => {
+  const kind = error instanceof Error ? error.name : 'UnknownError';
+  const detail = error === 'auth timeout' || (error instanceof Error && /Navigation timeout|ProtocolError|timeout/i.test(error.message))
+    ? ' (browser timed out)' : '';
+  return restartBrowser(`Chromium initialization failed: ${kind}${detail}`);
+});

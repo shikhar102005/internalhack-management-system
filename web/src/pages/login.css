@@ -22,6 +22,7 @@
 .google-login:hover { background: #f1f5ff; }
 .google-login:disabled { cursor: wait; }
 .login-error { position: absolute; top: 61%; left: 13%; width: 74%; text-align: center; font: 600 max(13px, 1.15cqw)/1.4 var(--font-sans); }
+.login-browser-help { color: #171217; margin: 0; text-wrap: balance; }
 .login-stage .domino-run.vertical-run {
   position: absolute; margin: 0; left: 14.72%; right: auto; top: 2.889%; width: 6.528%; aspect-ratio: 94 / 340.5;
   --tile-edge: #fb6600; --tile-face: #ffcaa6;

@@ -38,5 +38,11 @@
 - Configured both WhatsApp destinations to use the same approved group for now. The production outbox sent one labeled test message and WhatsApp acknowledged it. Chromium recorded zero out-of-memory kills during this verification.
 - Removed a credential file from tracking on the recovery branch and kept credentials out of deployment uploads. Previously exposed credentials require rotation separately.
 
+## Follow-up website repairs
+
+- Styled the route-loading state and kept dashboard controls visible while a module loads. The grid reacts to mobile taps and returns to rest. Reduced-motion mode keeps it static.
+- Added browser handoff guidance for Google sign-in in embedded browsers. Verified the public Google account chooser and campus login policy. A real student sign-in remains an account-owner check.
+- Kept Events feeds usable when a stored row is malformed and allowed expired campus sessions to refresh. Added Laundry reconnect handling for expired saved sessions and prevented duplicate wash submissions after an ambiguous portal response.
+
 ---
 *Last updated: 2026-12-11*

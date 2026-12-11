@@ -7,6 +7,8 @@ import {
   setChotaDhobiAdapterForTest,
   submitChotaDhobiWashForUser,
 } from '../../src/modules/services/chota-dhobi.service.js';
+import { encryptVtopSecret } from '../../src/modules/integration/vtop-crypto.js';
+import { Errors } from '../../src/lib/errors.js';
 
 const mockUpdate = vi.fn();
 const mockDispatchNotification = vi.fn().mockResolvedValue(undefined);
@@ -33,6 +35,35 @@ describe('Chota Dhobi Integration Service', () => {
     await expect(getChotaDhobiQrForUser({} as never, {
       qrUrl: 'https://example.com/qr',
     })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('asks the student to reconnect when a saved laundry password cannot be recovered', async () => {
+    const user = { autofillData: { chotaDhobi: { applicationNumber: '25BBS0123', passwordEncrypted: 'invalid' } } };
+    await expect(getChotaDhobiForUser(user as never, true)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'LAUNDRY_SESSION_EXPIRED',
+    });
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not submit a second wash if Chota Dhobi failed to confirm the first', async () => {
+    const cookies = [{ name: 'session', value: 'example' }];
+    const submitWash = vi.fn().mockRejectedValue(Errors.serviceUnavailable('No confirmation received.'));
+    const loginAndFetch = vi.fn();
+    setChotaDhobiAdapterForTest({
+      loginAndFetch, submitWash, fetchDashboard: async () => null,
+      fetchQrCode: async () => ({ qrImageDataUrl: null, cookies: [] }),
+    });
+    const user = { autofillData: { chotaDhobi: {
+      applicationNumber: '25BBS0123',
+      passwordEncrypted: encryptVtopSecret('test-password'),
+      cookiesEncrypted: encryptVtopSecret(JSON.stringify(cookies)),
+    } } };
+    await expect(submitChotaDhobiWashForUser(user as never, { clothesCount: 8 })).rejects.toMatchObject({
+      statusCode: 503,
+    });
+    expect(submitWash).toHaveBeenCalledTimes(1);
+    expect(loginAndFetch).not.toHaveBeenCalled();
   });
 
   it('parses student wash balance, room, and My Wash Orders table from Chota Dhobi HTML', () => {

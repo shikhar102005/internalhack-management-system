@@ -47,12 +47,19 @@ export function decryptVtopSecret(payload: string, secretOverride?: string): str
     throw new Error('Invalid encrypted VTOP secret format');
   }
   const [ivB64, tagB64, dataB64] = parts as [string, string, string];
-  const key = deriveKey(secretOverride);
-  const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(ivB64, 'base64'));
-  decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
-  const decrypted = Buffer.concat([
-    decipher.update(Buffer.from(dataB64, 'base64')),
-    decipher.final(),
-  ]);
-  return decrypted.toString('utf8');
+  function decode(key: Buffer): string {
+    const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(ivB64, 'base64'));
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
+    return Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]).toString('utf8');
+  }
+
+  try {
+    return decode(deriveKey(secretOverride));
+  } catch (error) {
+    // Older deployments used the configured JWT secret before a dedicated key was set.
+    const legacy = env.SUPABASE_JWT_SECRET;
+    if (secretOverride !== undefined || !env.VTOP_CREDENTIALS_SECRET || legacy.length < 8 ||
+        legacy === env.VTOP_CREDENTIALS_SECRET) throw error;
+    return decode(deriveKey(legacy));
+  }
 }

@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react
 import { DashboardLayout } from './components/DashboardLayout.tsx';
 import { PageLogProvider } from './components/PageLog.tsx';
 import { LandingPage } from './pages/LandingPage.tsx';
+import { RouteLoading } from './components/RouteLoading.tsx';
 
 const AcademicsPage = lazy(() => import('./pages/AcademicsPage.tsx').then(m => ({ default: m.AcademicsPage })));
 const DiningPage = lazy(() => import('./pages/DiningPage.tsx').then(m => ({ default: m.DiningPage })));
@@ -44,7 +45,7 @@ export function AppRoutes() {
   return (
     <PageLogProvider page={page}>
     <RouteErrorBoundary key={pathname}>
-    <Suspense fallback={<div className="p-6" role="status">Loading page…</div>}>
+    <Suspense fallback={<RouteLoading standalone />}>
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />

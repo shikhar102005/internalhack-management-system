@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio';
 import type { UserProfile } from '../../generated/prisma/client.js';
-import { Errors } from '../../lib/errors.js';
+import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { decryptVtopSecret, encryptVtopSecret } from '../integration/vtop-crypto.js';
@@ -9,6 +9,7 @@ import type { VtopCookie } from '../integration/vtop-live.service.js';
 const CHOTA_DHOBI_BASE = 'https://vitvellore.reussis.com';
 const CHOTA_DHOBI_LOGIN_URL = `${CHOTA_DHOBI_BASE}/student/login`;
 const CHOTA_DHOBI_AUTH_URL = `${CHOTA_DHOBI_BASE}/student/authenticate`;
+const SESSION_EXPIRED = 'LAUNDRY_SESSION_EXPIRED';
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -148,6 +149,10 @@ async function fetchChotaDhobiWithJar(
       body: method === 'GET' || method === 'HEAD' ? undefined : body,
       redirect: 'manual',
       signal,
+    }).catch(() => {
+      throw Errors.serviceUnavailable(method === 'POST'
+        ? 'Chota Dhobi did not confirm the operation. Check your orders before submitting again.'
+        : 'Chota Dhobi is temporarily unreachable. Please try again shortly.');
     });
 
     jar = mergeSetCookies(jar, res.headers.getSetCookie?.() ?? []);
@@ -621,7 +626,7 @@ const defaultChotaDhobiAdapter: ChotaDhobiAdapter = {
       const errMsg =
         $err('.alert-danger, .text-danger, .error').first().text().replace(/\s+/g, ' ').trim() ||
         'Chota Dhobi rejected your Roll Number or Admission Number.';
-      throw Errors.unauthorized(errMsg);
+      throw Errors.badRequest(errMsg);
     }
 
     return await hydrateAllChotaDhobiSections(
@@ -782,7 +787,7 @@ const defaultChotaDhobiAdapter: ChotaDhobiAdapter = {
   async submitWash({ applicationNumber, cookies, clothesCount, washType, remarks, extraFields }) {
     const dash = await defaultChotaDhobiAdapter.fetchDashboard({ applicationNumber, cookies });
     if (!dash) {
-      throw Errors.unauthorized('Chota Dhobi session expired.');
+      throw new AppError(409, SESSION_EXPIRED, 'Your Chota Dhobi session expired. Please reconnect your laundry account.');
     }
 
     const formPageUrl = dash.dashboard.createWashUrl || `${CHOTA_DHOBI_BASE}/student/dashboard`;
@@ -931,6 +936,14 @@ function decryptCookies(encrypted?: string | null): VtopCookie[] {
   }
 }
 
+function readLaundryPassword(encrypted: string): string {
+  try {
+    return decryptVtopSecret(encrypted);
+  } catch {
+    throw new AppError(409, SESSION_EXPIRED, 'Your saved Chota Dhobi connection expired. Reconnect with your laundry credentials.');
+  }
+}
+
 export async function getChotaDhobiForUser(user: UserProfile, refresh = false) {
   const stored = readStoredChotaDhobi(user);
   if (!stored) {
@@ -962,11 +975,13 @@ export async function getChotaDhobiForUser(user: UserProfile, refresh = false) {
       : null;
 
     if (!live && stored.passwordEncrypted) {
-      const password = decryptVtopSecret(stored.passwordEncrypted);
+      const password = readLaundryPassword(stored.passwordEncrypted);
       live = await activeChotaDhobiAdapter.loginAndFetch({
         applicationNumber: stored.applicationNumber,
         password,
       });
+    } else if (!live) {
+      throw new AppError(409, SESSION_EXPIRED, 'Your Chota Dhobi session expired. Please reconnect your laundry account.');
     }
 
     if (live) {
@@ -1035,14 +1050,15 @@ export async function getChotaDhobiQrForUser(
   }
   const stored = readStoredChotaDhobi(user);
   if (!stored) {
-    throw Errors.unauthorized('Connect your Chota Dhobi account first.');
+    throw Errors.conflict('Connect your Chota Dhobi account first.');
   }
 
   let cookies = decryptCookies(stored.cookiesEncrypted);
-  if (!cookies.length && stored.passwordEncrypted) {
+  const hadCookies = cookies.length > 0;
+  if (!hadCookies && stored.passwordEncrypted) {
     const login = await activeChotaDhobiAdapter.loginAndFetch({
       applicationNumber: stored.applicationNumber,
-      password: decryptVtopSecret(stored.passwordEncrypted),
+      password: readLaundryPassword(stored.passwordEncrypted),
     });
     cookies = login.cookies;
   }
@@ -1054,10 +1070,10 @@ export async function getChotaDhobiQrForUser(
     createdWashUrl: stored.snapshot?.createdWashUrl ?? undefined,
   });
 
-  if (!res.qrImageDataUrl && stored.passwordEncrypted) {
+  if (hadCookies && !res.qrImageDataUrl && stored.passwordEncrypted) {
     const login = await activeChotaDhobiAdapter.loginAndFetch({
       applicationNumber: stored.applicationNumber,
-      password: decryptVtopSecret(stored.passwordEncrypted),
+      password: readLaundryPassword(stored.passwordEncrypted),
     });
     res = await activeChotaDhobiAdapter.fetchQrCode({
       cookies: login.cookies,
@@ -1079,14 +1095,14 @@ export async function submitChotaDhobiWashForUser(
 ) {
   const stored = readStoredChotaDhobi(user);
   if (!stored) {
-    throw Errors.unauthorized('Connect your Chota Dhobi account first.');
+    throw Errors.conflict('Connect your Chota Dhobi account first.');
   }
 
   let cookies = decryptCookies(stored.cookiesEncrypted);
   if (!cookies.length && stored.passwordEncrypted) {
     const login = await activeChotaDhobiAdapter.loginAndFetch({
       applicationNumber: stored.applicationNumber,
-      password: decryptVtopSecret(stored.passwordEncrypted),
+      password: readLaundryPassword(stored.passwordEncrypted),
     });
     cookies = login.cookies;
   }
@@ -1099,10 +1115,10 @@ export async function submitChotaDhobiWashForUser(
       ...input,
     });
   } catch (err) {
-    if (stored.passwordEncrypted) {
+    if (err instanceof AppError && err.code === SESSION_EXPIRED && stored.passwordEncrypted) {
       const login = await activeChotaDhobiAdapter.loginAndFetch({
         applicationNumber: stored.applicationNumber,
-        password: decryptVtopSecret(stored.passwordEncrypted),
+        password: readLaundryPassword(stored.passwordEncrypted),
       });
       res = await activeChotaDhobiAdapter.submitWash({
         applicationNumber: stored.applicationNumber,

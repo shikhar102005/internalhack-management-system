@@ -108,6 +108,10 @@ export function CreditManagementPanel({
 
   async function handleBillPhotoSelected(file: File | null) {
     if (!file || scanning) return;
+    if (file.size < 1 || file.size > 5 * 1024 * 1024) {
+      onUpdated('Bill photo must be a valid image up to 5 MB.', true);
+      return;
+    }
     setScanning(true);
     setScannedInfo(null);
     try {
@@ -166,7 +170,7 @@ export function CreditManagementPanel({
           items,
           creditsUsed,
           source: entryMode === 'scan' && scannedInfo ? 'BILL_SCAN' : 'MANUAL',
-          ...(scannedInfo?.rawText ? { rawBillText: scannedInfo.rawText } : {}),
+          ...(scannedInfo?.rawText ? { rawBillText: scannedInfo.rawText.slice(0, 4000) } : {}),
         }),
       });
       setItemsText('');
@@ -270,7 +274,11 @@ export function CreditManagementPanel({
                   accept="image/jpeg,image/png,image/webp"
                   aria-label="Upload paid mess bill photo"
                   disabled={scanning}
-                  onChange={(e) => void handleBillPhotoSelected(e.target.files?.[0] ?? null)}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    e.target.value = '';
+                    void handleBillPhotoSelected(file);
+                  }}
                   className="sr-only"
                 />
               </label>

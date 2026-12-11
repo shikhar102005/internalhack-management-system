@@ -52,12 +52,6 @@ const lostFound = [
   { id: 'preview-report-2', kind: 'FOUND', title: 'Black headphone case', description: 'Found beside the benches outside PRP 214.',
     category: 'ELECTRONICS', locationNote: 'PRP Auditorium', status: 'MATCHED', reporter: student, building: null },
 ];
-const marketplace = [
-  { id: 'preview-listing-1', title: 'Data structures textbook', description: 'Used textbook with a few notes in the margins.',
-    category: 'BOOKS', condition: 'GOOD', priceInr: 450, status: 'AVAILABLE', isExchange: false, seller: student },
-  { id: 'preview-listing-2', title: 'Arduino starter kit', description: 'Happy to swap for a smaller electronics kit.',
-    category: 'ELECTRONICS', condition: 'LIKE_NEW', priceInr: 0, status: 'AVAILABLE', isExchange: true, seller: student },
-];
 const projects = [
   { id: 'preview-project-1', title: 'Campus accessibility map', description: 'Help map accessible entrances and routes between academic blocks.',
     domain: 'DESIGN', skillsNeeded: ['Figma', 'Mapping'], teamSizeMax: 4, author: student, isOpen: true, _count: { interests: 2 } },
@@ -118,9 +112,6 @@ export function dashboardPreviewResponse(path: string, options: RequestInit): ob
     };
     case '/api/v1/utilities/lost-found': return { items: params.get('mine') ? [] :
       filterItems(lostFound, params).filter((item) => (!params.get('kind') || item.kind === params.get('kind')) && (!params.get('status') || item.status === params.get('status'))) };
-    case '/api/v1/utilities/marketplace': return { items: params.get('mine') ? [] :
-      filterItems(marketplace, params).filter((item) => (!params.get('kind') || item.isExchange === (params.get('kind') === 'EXCHANGE')) &&
-        (!params.get('status') || item.status === params.get('status'))) };
     case '/api/v1/utilities/collaborators': return { posts: params.get('mine') ? [] : projects };
     case '/api/v1/events/clubs': return { clubs };
     case '/api/v1/events/meetups': return { meetups: [

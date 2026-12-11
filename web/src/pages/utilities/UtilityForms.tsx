@@ -1,11 +1,10 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { categories, conditions, textField } from './data.ts';
+import { categories, textField } from './data.ts';
 
-export type UtilitySection = 'lost-found' | 'marketplace' | 'collaborators';
+export type UtilitySection = 'lost-found' | 'collaborators';
 
 export const createLabels = {
   'lost-found': 'Report an item',
-  marketplace: 'Post a listing',
   collaborators: 'Post a project',
 } as const;
 
@@ -34,24 +33,6 @@ function ReportFields() {
   </>;
 }
 
-function ListingFields({ exchange, setExchange }: { exchange: boolean; setExchange: (value: boolean) => void }) {
-  return <>
-    <label>Listing type
-      <select name="listingKind" value={exchange ? 'exchange' : 'sale'} onChange={(event) => setExchange(event.target.value === 'exchange')}>
-        <option value="sale">Sell or give away</option>
-        <option value="exchange">Exchange</option>
-      </select>
-    </label>
-    <CategorySelect />
-    {!exchange && <label>Asking price (₹) <input type="number" name="priceInr" min={0} max={200000} step={1} required /></label>}
-    <label>Condition
-      <select name="condition" defaultValue="GOOD">
-        {conditions.map(([key, title]) => <option value={key} key={key}>{title}</option>)}
-      </select>
-    </label>
-  </>;
-}
-
 function ProjectFields() {
   return <>
     <label>Project domain <input name="domain" placeholder="e.g. Robotics" required minLength={2} maxLength={50} /></label>
@@ -72,7 +53,6 @@ interface CreateProps {
 
 export function UtilityCreateForm({ section, pending, requestFailure, submit, cancel }: CreateProps) {
   const [error, setError] = useState('');
-  const [exchange, setExchange] = useState(false);
   const [photo, setPhoto] = useState<File>();
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -96,11 +76,7 @@ export function UtilityCreateForm({ section, pending, requestFailure, submit, ca
       return;
     }
 
-    const item = { ...common, category: textField(form, 'category'), imageUrl: textField(form, 'imageUrl') || undefined };
-    if (section === 'marketplace') {
-      submit({ ...item, priceInr: exchange ? 0 : Number(textField(form, 'priceInr')), condition: textField(form, 'condition'), isExchange: exchange });
-      return;
-    }
+    const item = { ...common, category: textField(form, 'category') };
     const campusTime = textField(form, 'occurredAt');
     const date = campusTime ? new Date(campusTime + '+05:30') : null;
     if (date && !Number.isFinite(date.getTime())) {
@@ -122,10 +98,8 @@ export function UtilityCreateForm({ section, pending, requestFailure, submit, ca
       <fieldset className="utility-fields" disabled={pending}>
         <label className="utility-wide">Title <input name="title" required minLength={3} maxLength={120} /></label>
         {section === 'lost-found' && <ReportFields />}
-        {section === 'marketplace' && <ListingFields exchange={exchange} setExchange={setExchange} />}
         {section === 'collaborators' && <ProjectFields />}
         <label className="utility-wide">Description <textarea name="description" required rows={3} minLength={5} maxLength={800} /></label>
-        {section === 'marketplace' && <label className="utility-wide">Photo link (optional) <input name="imageUrl" type="url" /></label>}
         {section === 'lost-found' && <label className="utility-wide">
           Photo (optional)
           <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhoto(event.target.files?.[0])} />

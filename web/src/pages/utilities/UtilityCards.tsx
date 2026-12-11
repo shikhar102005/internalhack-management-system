@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { ArrowUpRight, Building2, CalendarDays, Clock3, MapPin, MessageSquare, PackageSearch, ShoppingBag, UsersRound } from 'lucide-react';
+import { ArrowUpRight, Building2, CalendarDays, Clock3, MapPin, MessageSquare, PackageSearch, UsersRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { resolveApiUrl, type CampusFacilityRecord, type StoredSession } from '../../lib/api.ts';
 import {
-  label, marketStatuses, price, reportDate, safeLink, useUtilityRequest, utilityApi, writeUtility,
-  type Application, type Listing, type Match, type Project, type Report, type RunUtilityAction,
+  label, reportDate, safeLink, useUtilityRequest, utilityApi, writeUtility,
+  type Application, type Match, type Project, type Report, type RunUtilityAction,
 } from './data.ts';
 import { UtilityMessageForm } from './UtilityForms.tsx';
 
@@ -157,60 +157,6 @@ export function ReportCard({ item, session, busy, revision, run, openMatches = f
                 </>
               ) : <p role="status">No possible matches yet.</p>}
         </div>
-      )}
-    </article>
-  );
-}
-
-export function ListingCard({ item, session, busy, run }: CardControls & { item: Listing }) {
-  const [contacting, setContacting] = useState(false);
-  const [sentTo, setSentTo] = useState<string>();
-  const own = item.seller.id === session?.user.id;
-  const path = `/marketplace/${item.id}`;
-
-  return (
-    <article className="utility-card">
-      <div className="utility-card-head">
-        <span className="utility-icon utility-icon-market"><ShoppingBag aria-hidden="true" /></span>
-        <div>
-          <span className="utility-kicker">{label(item.category)} · {label(item.condition)}</span>
-          <h2>{item.title}</h2>
-        </div>
-      </div>
-      <p>{item.description}</p>
-      <p className="utility-muted">Listed by {item.seller.fullName}</p>
-      <PhotoLink url={item.imageUrl} />
-      <footer className="utility-row utility-spread">
-        <div className="utility-row">
-          <strong className="utility-price">{item.isExchange ? (item.priceInr > 0 ? `${price(item.priceInr)} or exchange` : 'Exchange') : price(item.priceInr)}</strong>
-          <span className="utility-chip">{label(item.status)}</span>
-        </div>
-        {own ? (
-          <label className="utility-select">
-            <span className="sr-only">Status for {item.title}</span>
-            <select value={item.status} disabled={busy} onChange={(event) => {
-              const status = event.target.value;
-              run(async () => {
-                await writeUtility(path + '/status', 'PATCH', { status });
-                return 'Listing status updated.';
-              });
-            }}>
-              {marketStatuses.map(([status, title]) => <option key={status} value={status}>{title}</option>)}
-            </select>
-          </label>
-        ) : item.status === 'AVAILABLE' && (session ? (
-          sentTo === session.user.id ? <span className="utility-chip">Inquiry sent</span> :
-            <button type="button" className="utility-button" aria-expanded={contacting}
-              onClick={() => setContacting(!contacting)}>Contact seller</button>
-        ) : <Link className="utility-button" to="/login">Sign in to contact</Link>)}
-      </footer>
-      {contacting && session && !own && item.status === 'AVAILABLE' && (
-        <UtilityMessageForm title="Send inquiry" disclosure="Your message and VIT email go privately to the seller."
-          pending={busy} cancel={() => setContacting(false)}
-          submit={(message) => run(async () => {
-            const result = await writeUtility<{ alreadySent: boolean }>(path + '/inquire', 'POST', { message });
-            return result.alreadySent ? 'You already sent an inquiry about this listing.' : 'Inquiry sent to the seller.';
-          }, () => { setSentTo(session.user.id); setContacting(false); })} />
       )}
     </article>
   );

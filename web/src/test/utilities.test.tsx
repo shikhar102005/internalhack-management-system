@@ -13,10 +13,6 @@ const report = {
   id: 'lost-1', kind: 'LOST', title: 'Blue notebook', description: 'Notebook near the library',
   category: 'BOOKS', status: 'MATCHED', locationNote: 'Library', reporter: own, pendingMatches: 1,
 };
-const item = {
-  id: 'listing-1', title: 'Arduino kit', description: 'A starter kit for exchange',
-  priceInr: 0, isExchange: true, category: 'ELECTRONICS', condition: 'LIKE_NEW', status: 'AVAILABLE', seller: other,
-};
 const project = {
   id: 'project-1', title: 'Accessibility map', description: 'Mapping campus entrances', domain: 'DESIGN',
   skillsNeeded: ['Figma', 'Mapping'], teamSizeMax: 4, isOpen: true, author: other, _count: { interests: 0 },
@@ -165,21 +161,12 @@ describe('Student Utilities', () => {
     expect(fetchMock).toHaveBeenCalledWith(api + '/lost-found/lost-1', expect.objectContaining({ method: 'DELETE' }));
   });
 
-  it('sends an inquiry from an exchange listing and updates the card', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) =>
-      path === api + '/marketplace/listing-1/inquire' ? json({ sent: true }, 201) : json({ items: [item] }));
-
+  it('omits the removed Marketplace tab even when ?view=marketplace is requested', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json({ items: [] }));
     renderUtilities('?view=marketplace');
-    expect(await screen.findByText('Exchange', { exact: true, selector: 'strong' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Contact seller' }));
-    const form = screen.getByRole('form', { name: 'Send inquiry' });
-    expect(within(form).getByText('Your message and VIT email go privately to the seller.')).toBeInTheDocument();
-    fireEvent.change(within(form).getByRole('textbox', { name: 'Message' }), { target: { value: 'Interested in a swap.' } });
-    fireEvent.submit(form);
-
-    expect(await screen.findByText('Inquiry sent', { exact: true })).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(api + '/marketplace/listing-1/inquire',
-      expect.objectContaining({ method: 'POST', body: '{"message":"Interested in a swap."}' }));
+    expect(await screen.findByRole('button', { name: 'Lost & Found' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Marketplace' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Lost & Found' })).toBeInTheDocument();
   });
 
   it('finds a project by skill and prevents duplicate applications in the UI', async () => {

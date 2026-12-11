@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, Building2, PackageSearch, Search, ShoppingBag, UsersRound } from 'lucide-react';
+import { ArrowDown, Building2, PackageSearch, Search, UsersRound } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardPages } from '../components/DashboardPage.tsx';
 import { usePageLog } from '../components/PageLog.tsx';
 import { getStoredSession, uploadUtilityPhoto, type CampusFacilityRecord } from '../lib/api.ts';
-import { DirectoryCard, ListingCard, ProjectCard, ReportCard } from './utilities/UtilityCards.tsx';
+import { DirectoryCard, ProjectCard, ReportCard } from './utilities/UtilityCards.tsx';
 import { createLabels, UtilityCreateForm } from './utilities/UtilityForms.tsx';
 import {
-  categories, directoryCategories, label, marketStatuses, requestError, useUtilityRequest, utilityApi, writeUtility,
-  type Listing, type Project, type Report, type RunUtilityAction,
+  categories, directoryCategories, label, requestError, useUtilityRequest, utilityApi, writeUtility,
+  type Project, type Report, type RunUtilityAction,
 } from './utilities/data.ts';
 import './utilities/utilities.css';
 
 const sections = [
   { id: 'lost-found', name: 'Lost & Found', icon: PackageSearch, about: 'Report a missing or found item and get alerts when a report looks like a match.' },
-  { id: 'marketplace', name: 'Marketplace', icon: ShoppingBag, about: 'List an item for sale, exchange, or giveaway on campus.' },
   { id: 'collaborators', name: 'Collaborators', icon: UsersRound, about: 'Find teammates by project interests and skills.' },
   { id: 'directory', name: 'Campus directory', icon: Building2, about: 'Find VIT Vellore landmarks, published hours, and walking directions.' },
 ] as const;
@@ -61,7 +60,7 @@ export function UtilitiesPage() {
   if (mine && session) filters.set('mine', 'true');
   if (linkedMatch) filters.set('match', linkedMatch);
   if (linkedReport) filters.set('report', linkedReport);
-  if (!fromAlert && (view === 'lost-found' || view === 'marketplace')) {
+  if (!fromAlert && view === 'lost-found') {
     if (query) filters.set('q', query);
     if (category) filters.set('category', category);
     if (kind) filters.set('kind', kind);
@@ -71,14 +70,11 @@ export function UtilitiesPage() {
   const directoryEndpoint = '/api/v1/services/directory?source=vit' + (category ? '&category=' + encodeURIComponent(category) : '');
   const token = session?.accessToken;
   const reports = useUtilityRequest<{ items: Report[] }>(view === 'lost-found' ? endpoint : null, token, revision);
-  const listings = useUtilityRequest<{ items: Listing[] }>(view === 'marketplace' ? endpoint : null, token, revision);
   const projects = useUtilityRequest<{ posts: Project[] }>(view === 'collaborators' ? endpoint : null, token, revision);
   const directory = useUtilityRequest<{ facilities: CampusFacilityRecord[] }>(
     view === 'directory' ? directoryEndpoint : null, token, revision,
   );
-  const feed = view === 'lost-found' ? reports :
-    view === 'marketplace' ? listings :
-      view === 'collaborators' ? projects : directory;
+  const feed = view === 'lost-found' ? reports : view === 'collaborators' ? projects : directory;
 
   function clearFilters() {
     setSearch('');
@@ -120,7 +116,7 @@ export function UtilitiesPage() {
           ? `Report posted. Found ${count} possible ${count === 1 ? 'match' : 'matches'} to review.`
           : 'Report posted. We’ll alert you when a possible match is found.';
       }
-      return view === 'marketplace' ? 'Your listing is live.' : 'Your project is open for applications.';
+      return 'Your project is open for applications.';
     }, () => {
       clearFilters();
       setMine(true);
@@ -135,8 +131,7 @@ export function UtilitiesPage() {
     !query || [place.name, place.locationText, place.openHours, label(place.category), place.building?.name, place.building?.code, ...(place.aliases ?? [])]
       .some((part) => part?.toLowerCase().includes(query.toLowerCase())));
   const hasResults = view === 'lost-found' ? reports.data?.items.length :
-    view === 'marketplace' ? listings.data?.items.length :
-      view === 'collaborators' ? visibleProjects.length : visibleFacilities.length;
+    view === 'collaborators' ? visibleProjects.length : visibleFacilities.length;
   const cardControls = { session, busy, revision, run };
 
   return (
@@ -193,14 +188,12 @@ export function UtilitiesPage() {
                   </select>
                 </label>
               )}
-              {(view === 'lost-found' || view === 'marketplace') && (
+              {view === 'lost-found' && (
                 <label className="utility-select">
-                  <span className="sr-only">{view === 'lost-found' ? 'Report type' : 'Listing type'}</span>
+                  <span className="sr-only">Report type</span>
                   <select value={kind} onChange={(event) => setKind(event.target.value)}>
                     <option value="">All types</option>
-                    {view === 'lost-found' ? <>
-                      <option value="LOST">Lost</option><option value="FOUND">Found</option>
-                    </> : <><option value="SALE">Sale or giveaway</option><option value="EXCHANGE">Exchange</option></>}
+                    <option value="LOST">Lost</option><option value="FOUND">Found</option>
                   </select>
                 </label>
               )}
@@ -211,16 +204,9 @@ export function UtilitiesPage() {
                   <option value="MATCHED">Matched</option><option value="RESOLVED">Resolved</option>
                 </select>
               </label>}
-              {view === 'marketplace' && mine && <label className="utility-select">
-                <span className="sr-only">Listing status</span>
-                <select value={status} onChange={(event) => setStatus(event.target.value)}>
-                  <option value="">All statuses</option>
-                  {marketStatuses.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-                </select>
-              </label>}
               {session && view !== 'directory' && <label className="utility-own">
                 <input type="checkbox" checked={mine} onChange={(event) => { setMine(event.target.checked); setStatus(''); }} />
-                {view === 'lost-found' ? 'My reports' : view === 'marketplace' ? 'My listings' : 'My projects'}
+                {view === 'lost-found' ? 'My reports' : 'My projects'}
               </label>}
             </form>}
 
@@ -238,7 +224,6 @@ export function UtilitiesPage() {
               ) : (
                 <div>
                   {!compose && view === 'lost-found' && <DashboardPages key={endpoint} items={reports.data?.items ?? []} label="Report" limit={2} renderItem={(item) => <ReportCard key={item.id} item={item} openMatches={Boolean(linkedMatch)} {...cardControls} />} />}
-                  {!compose && view === 'marketplace' && <DashboardPages key={endpoint} items={listings.data?.items ?? []} label="Listing" limit={2} renderItem={(item) => <ListingCard key={item.id} item={item} {...cardControls} />} />}
                   {!compose && view === 'collaborators' && <DashboardPages key={endpoint + query} items={visibleProjects} label="Project" limit={2} renderItem={(post) => <ProjectCard key={post.id} post={post} {...cardControls} />} />}
                   {!compose && view === 'directory' && <DashboardPages key={directoryEndpoint + query} items={visibleFacilities} label="Directory" desktopSize={4} renderItem={(place) => <DirectoryCard key={place.id} place={place} />} />}
                 </div>

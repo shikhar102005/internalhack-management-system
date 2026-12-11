@@ -427,18 +427,6 @@ export interface LostFoundRecord {
   reporter: { id: string; fullName: string };
 }
 
-export interface MarketplaceRecord {
-  id: string;
-  title: string;
-  description: string;
-  category: string;
-  priceInr: number;
-  isExchange: boolean;
-  condition: string;
-  status: string;
-  seller: { id: string; fullName: string; regNo: string | null };
-}
-
 export interface CollaboratorRecord {
   id: string;
   title: string;

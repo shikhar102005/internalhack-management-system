@@ -364,3 +364,13 @@
   .utility-tab svg { display: none; }
   .utility-fields { grid-template-columns: 1fr; }
 }
+.utility-match-messages {
+  display: grid; gap: .45rem; padding: 0; margin: .35rem 0;
+  list-style: none; max-height: 16rem; overflow: auto;
+}
+.utility-match-messages li {
+  display: grid; gap: .2rem; padding: .55rem;
+  border: 1px solid currentColor; background: #fffdf5;
+  overflow-wrap: anywhere;
+}
+.utility-match-messages p { margin: 0; white-space: pre-wrap; }

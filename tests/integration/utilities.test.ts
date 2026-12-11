@@ -12,7 +12,7 @@ const prisma = vi.hoisted(() => ({
   marketplaceItem: { findUnique: vi.fn() },
   collaboratorPost: { findUnique: vi.fn() },
   collaboratorInterest: { findUnique: vi.fn(), create: vi.fn() },
-  notification: { findFirst: vi.fn(), create: vi.fn() },
+  notification: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn() },
   notificationPreference: { findUnique: vi.fn() },
 }));
 
@@ -71,6 +71,55 @@ describe('Student Utilities API', () => {
     const result = await app.inject({ url: `${api}/lost-found/${id}/matches`, headers });
     expect(result.statusCode).toBe(403);
     expect(prisma.lostFoundMatch.findMany).not.toHaveBeenCalled();
+  });
+
+  it('shares both sides of a match conversation, including prior claims, only with the matched reporters', async () => {
+    const otherId = '24e2f702-f3b1-431f-9ec6-d31d331d8a57';
+    const lostItem = { id, reporterId: 'student', title: 'Lost notebook' };
+    const foundItem = { id: otherId, reporterId: 'peer', title: 'Found notebook' };
+    const match = { id: matchId, status: 'PENDING', lostItem, foundItem };
+    const route = `${api}/lost-found/matches/${matchId}/contact`;
+    const peer = { authorization: 'Bearer peer' };
+    const requestId = 'dea454bd-6077-406a-bc00-d1581445dd75';
+    const messages: Array<{ id: string; userId: string; body: string; payload: Record<string, string> }> = [{
+      id: 'legacy', userId: 'student', body: 'Test Reporter: Is this yours?\nReply to: peer@vitstudent.ac.in',
+      payload: { itemId: id, senderId: 'peer' },
+    }, {
+      id: 'unrelated', userId: 'student', body: 'Another student: My own claim.\nReply to: other@vitstudent.ac.in',
+      payload: { itemId: id, senderId: 'unrelated-user' },
+    }];
+    prisma.lostFoundMatch.findUnique.mockResolvedValue(match);
+    prisma.lostFoundMatch.findMany.mockResolvedValue([match]);
+    prisma.notification.create.mockImplementation(({ data }) => {
+      const alert = { ...data, id: String(messages.length) };
+      messages.push(alert);
+      return alert;
+    });
+    prisma.notification.findMany.mockImplementation(() => messages);
+    prisma.notification.findFirst.mockImplementation(() => messages.find(({ payload }) => payload.requestId === requestId));
+
+    const send = (authorization: typeof headers, message: string, clientId?: string) =>
+      app.inject({ method: 'POST', url: route, headers: authorization, payload: { message, requestId: clientId } });
+    expect((await send(headers, 'Yes. It has a blue cover.', requestId)).statusCode).toBe(201);
+    expect((await send(headers, 'Yes. It has a blue cover.', requestId)).statusCode).toBe(200);
+    expect((await send(peer, 'I can bring it to the library.')).statusCode).toBe(201);
+    expect((await send(headers, 'See you there.')).statusCode).toBe(201);
+    expect((await send({ authorization: 'Bearer outsider' }, 'Should be forbidden')).statusCode).toBe(403);
+
+    for (const [report, authorization] of [[lostItem, headers], [foundItem, peer]] as const) {
+      prisma.lostFoundItem.findUnique.mockResolvedValueOnce(report);
+      const result = await app.inject({ url: `${api}/lost-found/${report.id}/matches`, headers: authorization });
+      expect(result.statusCode).toBe(200);
+      expect(result.headers['cache-control']).toBe('private, no-store');
+      expect(result.json().matches[0].messages.map(({ senderId, senderName, senderEmail, message }: Record<string, string>) =>
+        [senderId, senderName, senderEmail, message])).toEqual([
+        ['peer', 'Test Reporter', 'peer@vitstudent.ac.in', 'Is this yours?'],
+        ['student', 'Test Student', 'test@vitstudent.ac.in', 'Yes. It has a blue cover.'],
+        ['peer', 'Test Student', 'test@vitstudent.ac.in', 'I can bring it to the library.'],
+        ['student', 'Test Student', 'test@vitstudent.ac.in', 'See you there.'],
+      ]);
+    }
+    expect(prisma.notification.create).toHaveBeenCalledTimes(3);
   });
 
   it('attaches an uploaded photo and saves a private alert for each reporter when a match is found', async () => {

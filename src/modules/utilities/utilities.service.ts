@@ -182,17 +182,36 @@ export async function removeLostFoundReport(itemId: string, userId: string) {
   }, transactionOptions);
 }
 
-export async function contactMatchedReporter(matchId: string, sender: UserProfile, message: string) {
+export async function contactMatchedReporter(matchId: string, sender: UserProfile, message: string, requestId?: string) {
   const alert = await getPrisma().$transaction(async (tx) => {
     await lockLostFound(tx);
     const match = await getReporterMatch(tx, matchId, sender.id);
     if (match.status === 'DISMISSED') throw Errors.conflict('This match was dismissed.');
     const other = match.lostItem.reporterId === sender.id ? match.foundItem : match.lostItem;
-    return saveContactAlert(tx, sender, message, { key: 'matchId', id: match.id }, {
+    if (requestId) {
+      const previous = await tx.notification.findFirst({
+        where: {
+          userId: other.reporterId, module: 'UTILITIES', eventType: 'LOST_FOUND_CONTACT',
+          AND: [
+            { payload: { path: ['matchId'], equals: match.id } },
+            { payload: { path: ['senderId'], equals: sender.id } },
+            { payload: { path: ['requestId'], equals: requestId } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (previous) return null;
+    }
+    return saveUtilityAlert(tx, {
       userId: other.reporterId,
       eventType: 'LOST_FOUND_CONTACT',
       title: `Message about ${other.title}`,
       reason: 'A reporter contacted you about a Lost & Found match',
+      body: `${sender.fullName}: ${message}\nReply to: ${sender.vitEmail}`,
+      payload: {
+        matchId: match.id, senderId: sender.id, senderName: sender.fullName, senderEmail: sender.vitEmail, message,
+        ...(requestId ? { requestId } : {}),
+      },
     });
   }, transactionOptions);
   if (alert) publishUtilityAlerts([alert]);

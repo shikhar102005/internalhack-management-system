@@ -225,7 +225,7 @@ export function UtilitiesPage() {
                 </div>
               ) : (
                 <div>
-                  {!compose && view === 'lost-found' && <DashboardPages key={endpoint} items={reports.data?.items ?? []} label="Report" limit={2} renderItem={(item) => <ReportCard key={item.id} item={item} openMatches={Boolean(linkedMatch)} {...cardControls} />} />}
+                  {!compose && view === 'lost-found' && <DashboardPages key={endpoint} items={reports.data?.items ?? []} label="Report" limit={2} renderItem={(item) => <ReportCard key={item.id} item={item} focusMatch={linkedMatch} {...cardControls} />} />}
                   {!compose && view === 'collaborators' && <DashboardPages key={endpoint + query} items={visibleProjects} label="Project" limit={2} renderItem={(post) => <ProjectCard key={post.id} post={post} {...cardControls} />} />}
                   {!compose && view === 'directory' && <DashboardPages key={directoryEndpoint + query} items={visibleFacilities} label="Directory" desktopSize={4} renderItem={(place) => <DirectoryCard key={place.id} place={place} />} />}
                 </div>

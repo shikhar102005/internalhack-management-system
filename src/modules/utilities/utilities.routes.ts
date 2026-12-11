@@ -10,6 +10,7 @@ import { createOptionalAuth, createRequireAuth } from '../../plugins/auth.js';
 import { lostFoundPhoneError, normalizeLostFoundPhone } from '../../../shared/lost-found-phone.js';
 import { registerCollaboratorRoutes } from './collaborators.routes.js';
 import { registerMarketplaceRoutes } from './marketplace.routes.js';
+import { getMatchMessages } from './match-messages.js';
 import { contactLostFoundReporter, contactMatchedReporter, createLostFoundReport, removeLostFoundReport, resolveLostFoundReport, updateLostFoundMatchStatus } from './utilities.service.js';
 
 const lostFoundPath = '/api/v1/utilities/lost-found';
@@ -239,8 +240,10 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
         },
         orderBy: { score: 'desc' },
       });
+      const messages = await getMatchMessages(matches);
       return { matches: matches.map((match) => ({
         ...match, lostItem: publicReport(match.lostItem), foundItem: publicReport(match.foundItem),
+        messages: messages.get(match.id) ?? [],
       })) };
     },
   });
@@ -270,12 +273,12 @@ export async function registerUtilitiesRoutes(app: FastifyInstance): Promise<voi
     preHandler: [requireAuth],
     schema: {
       tags: ['Utilities'],
-      summary: 'Send a message and your verified email privately to the other reporter',
+      summary: 'Send or reply privately in a Lost & Found match',
       params: z.object({ matchId: z.string().uuid() }),
-      body: z.object({ message: z.string().trim().min(2).max(500) }),
+      body: z.object({ message: z.string().trim().min(2).max(500), requestId: z.uuid().optional() }),
     },
     handler: async (request, reply) => {
-      const result = await contactMatchedReporter(request.params.matchId, request.currentUser!, request.body.message);
+      const result = await contactMatchedReporter(request.params.matchId, request.currentUser!, request.body.message, request.body.requestId);
       reply.code(result.alreadySent ? 200 : 201);
       return result;
     },

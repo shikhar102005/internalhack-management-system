@@ -116,6 +116,20 @@ import { Errors } from '../../lib/errors.js';
 const require = createRequire(import.meta.url);
 const englishData = join(dirname(require.resolve('@tesseract.js-data/eng')), '4.0.0_best_int');
 let scanRunning = false;
+type OcrWorker = Awaited<ReturnType<typeof import('tesseract.js')['createWorker']>>;
+let workerPromise: Promise<OcrWorker> | null = null;
+
+async function getOcrWorker(): Promise<OcrWorker> {
+  if (!workerPromise) {
+    workerPromise = import('tesseract.js').then(({ createWorker, OEM }) =>
+      createWorker('eng', OEM.LSTM_ONLY, { langPath: englishData, cacheMethod: 'none' })
+    ).catch((error: unknown) => {
+      workerPromise = null;
+      throw error;
+    });
+  }
+  return workerPromise;
+}
 
 async function prepareBillImage(imageBase64: string) {
   const payload = imageBase64.replace(/^data:image\/(?:png|jpeg|webp);base64,/i, '');
@@ -140,39 +154,46 @@ async function prepareBillImage(imageBase64: string) {
 export async function scanMessBillImage(imageBase64: string) {
   if (scanRunning) throw Errors.tooManyRequests('Another bill is being scanned. Try again in a moment.');
   scanRunning = true;
-  let worker: Awaited<ReturnType<typeof import('tesseract.js')['createWorker']>> | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
-    const image = await prepareBillImage(imageBase64);
-    const { createWorker, PSM, OEM } = await import('tesseract.js');
-    worker = await createWorker('eng', OEM.LSTM_ONLY, { langPath: englishData, cacheMethod: 'none' });
-    const recognizer = worker;
-    async function recognize(psm: typeof PSM.SINGLE_BLOCK | typeof PSM.AUTO) {
-      await recognizer.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1', user_defined_dpi: '300' });
-      const { data } = await recognizer.recognize(image, { rotateAuto: true });
-      const rawText = data.text.trim().slice(0, 4000);
-      return { rawText, ...parseMessBillText(rawText), confidence: data.confidence };
-    }
-    const score = (scan: Awaited<ReturnType<typeof recognize>>) =>
-      (scan.consumedDate ? 2 : 0) + (scan.creditsUsed !== null ? 3 : 0) +
-      (scan.creditsLeft !== null ? 1 : 0) + Math.min(scan.items.length, 8) - scan.warnings.length;
-    const job = (async () => {
+    const scan = async () => {
+      const image = await prepareBillImage(imageBase64);
+      const { PSM } = await import('tesseract.js');
+      const recognizer = await getOcrWorker();
+      async function recognize(psm: typeof PSM.SINGLE_BLOCK | typeof PSM.AUTO) {
+        await recognizer.setParameters({
+          tessedit_pageseg_mode: psm,
+          preserve_interword_spaces: '1',
+          user_defined_dpi: '300',
+        });
+        const { data } = await recognizer.recognize(image, { rotateAuto: true });
+        const rawText = data.text.trim().slice(0, 4000);
+        return { rawText, ...parseMessBillText(rawText), confidence: data.confidence };
+      }
+      const score = (result: Awaited<ReturnType<typeof recognize>>) =>
+        (result.consumedDate ? 2 : 0) + (result.creditsUsed !== null ? 3 : 0) +
+        (result.creditsLeft !== null ? 1 : 0) + Math.min(result.items.length, 8) - result.warnings.length;
       let result = await recognize(PSM.SINGLE_BLOCK);
       if (result.warnings.length || result.confidence < 70) {
         const alternative = await recognize(PSM.AUTO);
         if (score(alternative) > score(result) ||
             (score(alternative) === score(result) && alternative.confidence > result.confidence)) result = alternative;
       }
-      const { confidence: _confidence, ...scan } = result;
-      return scan;
-    })();
+      const { confidence: _confidence, ...scanResult } = result;
+      return scanResult;
+    };
+    const scanPromise = scan();
     const timeout = new Promise<never>((_, reject) => {
-      deadline = setTimeout(() => reject(Errors.serviceUnavailable('The bill scan timed out. Try a clearer photo or enter the bill manually.')), 25_000);
+      deadline = setTimeout(() => {
+        const activeWorker = workerPromise;
+        workerPromise = null;
+        void activeWorker?.then(worker => worker.terminate()).catch(() => undefined);
+        reject(Errors.serviceUnavailable('The bill scan timed out. Try a clearer photo or enter the bill manually.'));
+      }, 25_000);
     });
-    return await Promise.race([job, timeout]);
+    return await Promise.race([scanPromise, timeout]);
   } finally {
     clearTimeout(deadline);
-    await worker?.terminate().catch(() => undefined);
     scanRunning = false;
   }
 }

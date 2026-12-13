@@ -626,23 +626,21 @@ export async function getMonthlyCreditSummary(userId: string) {
 export async function setMonthlyCreditTotal(userId: string, totalCredits: number) {
   const prisma = getPrisma();
   const monthKey = currentMonthKey();
-  const updated = await prisma.userProfile.update({
-    where: { id: userId },
+  const updated = await prisma.userProfile.updateMany({
+    where: { id: userId, monthlyCreditsTotal: 0 },
     data: {
       monthlyCreditsTotal: totalCredits,
       monthlyCreditsRemaining: totalCredits,
       monthlyCreditsMonth: monthKey,
     },
-    select: {
-      monthlyCreditsTotal: true,
-      monthlyCreditsRemaining: true,
-      monthlyCreditsMonth: true,
-    },
   });
+  if (updated.count === 0) {
+    throw Errors.conflict('Your monthly credit total is already set.');
+  }
   return {
-    totalCredits: updated.monthlyCreditsTotal,
-    remainingCredits: updated.monthlyCreditsRemaining,
-    currentMonth: updated.monthlyCreditsMonth ?? monthKey,
+    totalCredits,
+    remainingCredits: totalCredits,
+    currentMonth: monthKey,
   };
 }
 

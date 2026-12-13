@@ -14,9 +14,11 @@ const storedNotifications: Array<Record<string, unknown>> = [];
 const mockPrisma = {
   userProfile: {
     findUnique: vi.fn(),
+    findUniqueOrThrow: vi.fn(),
     findMany: vi.fn(async (): Promise<Array<{ id: string; vtopCookiesEncrypted: string | null }>> => []),
     upsert: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
   },
   notificationPreference: {
     findUnique: vi.fn(),
@@ -76,6 +78,10 @@ const mockPrisma = {
     findFirst: vi.fn(),
   },
   messCreditInquiry: {
+    create: vi.fn(),
+    findMany: vi.fn(),
+  },
+  messCreditUsageLog: {
     create: vi.fn(),
     findMany: vi.fn(),
   },
@@ -218,6 +224,50 @@ describe('Fastify App Integration & Contracts', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe('ok');
   });
+
+  it('allows authenticated PUT requests through the production CORS preflight', async () => {
+    const response = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/dining/mess-credits/monthly-total',
+      headers: {
+        origin: 'http://localhost:5173',
+        'access-control-request-method': 'PUT',
+        'access-control-request-headers': 'authorization,content-type',
+      },
+    });
+    expect(response.statusCode).toBe(204);
+    expect(response.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+    expect(response.headers['access-control-allow-methods']).toContain('PUT');
+  });
+
+  it('scans an authenticated paid-mess bill through the Dining OCR endpoint', async () => {
+    const { default: sharp } = await import('sharp');
+    const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600">
+      <rect width="100%" height="100%" fill="white"/>
+      <g font-family="Arial, sans-serif" font-size="64" font-weight="700" fill="black">
+        <text x="50" y="120">Paid Mess Receipt</text>
+        <text x="50" y="220">Date: 12/12/2026</text>
+        <text x="50" y="320">Masala Dosa 250</text>
+        <text x="50" y="420">Credits Used: 250</text>
+        <text x="50" y="520">Credits Left: 8750</text>
+      </g>
+    </svg>`);
+    const imageBase64 = (await sharp(svg).png().toBuffer()).toString('base64');
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/dining/mess-credits/usage/scan-bill',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: { imageBase64 },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      items: expect.arrayContaining([expect.stringMatching(/masala dosa/i)]),
+      creditsUsed: 250,
+      creditsLeft: 8750,
+      consumedDate: '2026-12-12',
+    });
+    expect(response.json().rawText).toContain('Masala');
+  }, 35_000);
 
   it('provisions authenticated profiles by provider subject', async () => {
     mockPrisma.userProfile.findUnique.mockResolvedValueOnce(null);
@@ -1345,6 +1395,90 @@ describe('Fastify App Integration & Contracts', () => {
     expect(putRes.statusCode).toBe(200);
     expect(putRes.json().balance.messCode).toBe('K-PAID');
     expect(putRes.json().balance.remainingCredits).toBe(14);
+  });
+
+  it('stores monthly credits on the profile and serves usage history and OCR-backed logs', async () => {
+    mockPrisma.userProfile.updateMany.mockResolvedValueOnce({ count: 1 });
+    const saveTotal = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/dining/mess-credits/monthly-total',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: { totalCredits: 9000 },
+    });
+    expect(saveTotal.statusCode).toBe(200);
+    expect(saveTotal.json()).toMatchObject({ totalCredits: 9000, remainingCredits: 9000 });
+    expect(mockPrisma.userProfile.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: TEST_USER_ID, monthlyCreditsTotal: 0 },
+      data: expect.objectContaining({ monthlyCreditsTotal: 9000, monthlyCreditsRemaining: 9000 }),
+    }));
+    mockPrisma.userProfile.updateMany.mockResolvedValueOnce({ count: 0 });
+    const duplicateSetup = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/dining/mess-credits/monthly-total',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: { totalCredits: 8000 },
+    });
+    expect(duplicateSetup.statusCode).toBe(409);
+
+    mockPrisma.userProfile.findUniqueOrThrow.mockResolvedValueOnce({
+      monthlyCreditsTotal: 9000,
+      monthlyCreditsRemaining: 8750,
+      monthlyCreditsMonth: new Date().toISOString().slice(0, 7),
+    });
+    const summary = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dining/mess-credits/summary',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(summary.statusCode).toBe(200);
+    expect(summary.json()).toMatchObject({ totalCredits: 9000, remainingCredits: 8750 });
+
+    const savedLog = {
+      id: '77777777-7777-4777-8777-777777777777',
+      userId: TEST_USER_ID,
+      consumedDate: new Date('2026-12-12T00:00:00.000Z'),
+      items: ['Masala Dosa'],
+      creditsUsed: 250,
+      remainingCredits: 8750,
+      source: 'BILL_SCAN',
+      rawBillText: 'Masala Dosa 250\\nGrand Total 250',
+    };
+    mockPrisma.$queryRaw.mockResolvedValueOnce([]);
+    mockPrisma.userProfile.findUniqueOrThrow.mockResolvedValueOnce({
+      monthlyCreditsTotal: 9000,
+      monthlyCreditsRemaining: 9000,
+      monthlyCreditsMonth: new Date().toISOString().slice(0, 7),
+    });
+    mockPrisma.userProfile.update.mockResolvedValueOnce({});
+    mockPrisma.messCreditUsageLog.create.mockResolvedValueOnce(savedLog);
+    const saveUsage = await app.inject({
+      method: 'POST',
+      url: '/api/v1/dining/mess-credits/usage',
+      headers: { authorization: `Bearer ${studentToken}` },
+      payload: {
+        consumedDate: '2026-12-12',
+        items: savedLog.items,
+        creditsUsed: 250,
+        source: 'BILL_SCAN',
+        rawBillText: savedLog.rawBillText,
+      },
+    });
+    expect(saveUsage.statusCode).toBe(201);
+    expect(mockPrisma.messCreditUsageLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        userId: TEST_USER_ID,
+        source: 'BILL_SCAN',
+        rawBillText: savedLog.rawBillText,
+      }),
+    }));
+    mockPrisma.messCreditUsageLog.findMany.mockResolvedValueOnce([savedLog]);
+    const history = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dining/mess-credits/usage',
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(history.statusCode).toBe(200);
+    expect(history.json().logs[0]).toMatchObject({ source: 'BILL_SCAN', rawBillText: savedLog.rawBillText });
   });
 
   it('supports buying, completing, and listing mess credit transactions', async () => {

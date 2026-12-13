@@ -73,4 +73,25 @@ describe('Paid mess bill OCR parser', () => {
     await expect(scanMessBillImage(Buffer.from('not an image').toString('base64')))
       .rejects.toMatchObject({ statusCode: 400 });
   });
+
+  it('runs OCR on a clear receipt image and returns the text and credit fields for logging', async () => {
+    const { default: sharp } = await import('sharp');
+    const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600">
+      <rect width="100%" height="100%" fill="white"/>
+      <g font-family="Arial, sans-serif" font-size="64" font-weight="700" fill="black">
+        <text x="50" y="120">Paid Mess Receipt</text>
+        <text x="50" y="220">Date: 12/12/2026</text>
+        <text x="50" y="320">Masala Dosa 250</text>
+        <text x="50" y="420">Credits Used: 250</text>
+        <text x="50" y="520">Credits Left: 8750</text>
+      </g>
+    </svg>`);
+    const png = await sharp(svg).png().toBuffer();
+    const result = await scanMessBillImage(png.toString('base64'));
+    expect(result.rawText).toContain('Masala');
+    expect(result.items).toEqual(expect.arrayContaining([expect.stringMatching(/masala dosa/i)]));
+    expect(result.creditsUsed).toBe(250);
+    expect(result.creditsLeft).toBe(8750);
+    expect(result.consumedDate).toBe('2026-12-12');
+  }, 35_000);
 });

@@ -19,6 +19,8 @@ const MAX_ATTEMPTS = 3;
 const IDLE_DELAY_MS = 30_000;
 const MEMBERSHIP_RECHECK_DELAY_MS = 15_000;
 const RECEIPT_WINDOW_MS = 10 * 60_000;
+const FIRST_RECEIPT_CHECK_MS = 5_000;
+const EARLY_RECEIPT_RETRY_MS = 12_000;
 
 interface OutboxRecord {
   id: string;
@@ -72,9 +74,13 @@ export async function deliverOutboxRecord(
     } else if (record.receiptExpiresAt && record.receiptExpiresAt.getTime() <= Date.now()) {
       await updateOutbox(record.id, { status: 'FAILED', lastError: DELIVERY_UNCONFIRMED });
     } else {
+      const now = Date.now();
+      const expiresAt = record.receiptExpiresAt ?? new Date(now + RECEIPT_WINDOW_MS);
+      const early = expiresAt.getTime() - now > RECEIPT_WINDOW_MS - 60_000;
       await updateOutbox(record.id, {
-        status: 'PENDING', lastError: null, nextAttemptAt: new Date(Date.now() + 60_000),
-        receiptExpiresAt: record.receiptExpiresAt ?? new Date(Date.now() + RECEIPT_WINDOW_MS),
+        status: 'PENDING', lastError: null,
+        nextAttemptAt: new Date(Math.min(expiresAt.getTime(), now + (early ? EARLY_RECEIPT_RETRY_MS : 60_000))),
+        receiptExpiresAt: expiresAt,
       });
     }
     return;
@@ -114,7 +120,7 @@ export async function deliverOutboxRecord(
 
   const delivery = receipt.status === 'confirmed'
     ? { status: 'SENT' as const, sentAt: new Date() }
-    : { status: 'PENDING' as const, nextAttemptAt: new Date(Date.now() + 10_000), receiptExpiresAt: new Date(Date.now() + RECEIPT_WINDOW_MS) };
+    : { status: 'PENDING' as const, nextAttemptAt: new Date(Date.now() + FIRST_RECEIPT_CHECK_MS), receiptExpiresAt: new Date(Date.now() + RECEIPT_WINDOW_MS) };
   await updateOutbox(record.id, { ...delivery, attempts, lastError: null, whatsappMessageId: receipt.messageId });
 }
 
@@ -172,6 +178,7 @@ export function registerHostelOutboxWorker(app: FastifyInstance): void {
   let stopping = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let wakeWait: (() => void) | undefined;
+  let wakeCount = 0;
   let workerPromise: Promise<void> | undefined;
   let nextSenderCheck = 0;
   let senderReady = false;
@@ -184,6 +191,7 @@ export function registerHostelOutboxWorker(app: FastifyInstance): void {
     const route = request.routeOptions.url;
     if (reply.statusCode === 201 && (route === '/api/v1/hostel/cleaning' || route === '/api/v1/hostel/maintenance') &&
         (senderReady || Date.now() >= nextSenderCheck)) {
+      wakeCount++;
       wakeWait?.();
     }
     done();
@@ -196,21 +204,24 @@ export function registerHostelOutboxWorker(app: FastifyInstance): void {
 
   async function run() {
     while (!stopping) {
+      const wakeCountAtStart = wakeCount;
       let delay = IDLE_DELAY_MS;
       try {
         const now = Date.now();
         if (!senderReady && now < nextSenderCheck) {
           delay = nextSenderCheck - now;
         } else {
-          const due = await getPrisma().notificationOutbox.findFirst({
+          const next = await getPrisma().notificationOutbox.findFirst({
             where: {
               status: 'PENDING',
-              nextAttemptAt: { lte: new Date(now) },
               OR: [{ dispatchStartedAt: null }, { dispatchStartedAt: { lte: new Date(now - 120_000) } }],
             },
-            select: { id: true },
+            orderBy: { nextAttemptAt: 'asc' },
+            select: { nextAttemptAt: true },
           });
-          if (due && !stopping) {
+          if (next && next.nextAttemptAt.getTime() > now) {
+            delay = Math.min(delay, Math.max(1, next.nextAttemptAt.getTime() - Date.now()));
+          } else if (next && !stopping) {
             if (now >= nextSenderCheck) {
               const ready = await getWhatsAppGroupStatus()
                 .then(status => status.ready && status.deliveryReceipts === true &&
@@ -237,6 +248,7 @@ export function registerHostelOutboxWorker(app: FastifyInstance): void {
         app.log.error({ code: (error as { code?: string }).code }, 'Hostel notification outbox check failed.');
       }
       if (stopping) return;
+      if (wakeCount !== wakeCountAtStart) continue;
       await new Promise<void>((resolve) => {
         wakeWait = () => {
           clearTimeout(timer);

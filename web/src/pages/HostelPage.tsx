@@ -25,6 +25,7 @@ import { DashboardPage, DashboardPages, dashboardError } from '../components/Das
 import { usePageLog } from '../components/PageLog.tsx';
 
 type MaintenanceCategory = 'ELECTRICAL' | 'PLUMBING' | 'CARPENTRY' | 'INTERNET' | 'OTHER';
+const statusRefreshDelays = [5_000, 10_000, 20_000];
 
 export function HostelPage() {
   const [session, setSession] = useSyncedHostelSession();
@@ -57,7 +58,8 @@ function HostelWorkspace({ session, onSessionSaved }: {
   useEffect(() => {
     if (!userId) return;
     const controller = new AbortController();
-    queueMicrotask(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function loadHistory(attempt = 0) {
       if (controller.signal.aborted) return;
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
       void apiRequest<{ requests: HostelRequestRecord[] }>('/api/v1/hostel/requests', { signal })
@@ -72,6 +74,13 @@ function HostelWorkspace({ session, onSessionSaved }: {
           }
           records.current = requests;
           setHostelRequests(requests);
+          setHistoryError(false);
+          const delay = statusRefreshDelays[attempt];
+          if (delay !== undefined && requests.some(request => isHostelDeliveryPending(request.deliveryStatus))) {
+            timer = setTimeout(() => {
+              if (!document.hidden) loadHistory(attempt + 1);
+            }, delay);
+          }
         })
         .catch(() => {
           if (!controller.signal.aborted) setHistoryError(true);
@@ -79,14 +88,19 @@ function HostelWorkspace({ session, onSessionSaved }: {
         .finally(() => {
           if (!controller.signal.aborted) setLoading(false);
         });
-    });
-    return () => controller.abort();
+    }
+    queueMicrotask(loadHistory);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [userId, refresh]);
 
   function recordRequest(request: HostelRequestRecord, deliveryStatus: string) {
     const next = { ...request, deliveryStatus: request.deliveryStatus ?? deliveryStatus };
     records.current = [next, ...records.current.filter((item) => item.id !== request.id)].slice(0, 20);
     setHostelRequests(records.current);
+    if (isHostelDeliveryPending(next.deliveryStatus)) setRefresh(value => value + 1);
   }
 
   async function handleCleaningRequest() {
@@ -317,6 +331,7 @@ function HostelWorkspace({ session, onSessionSaved }: {
                     {req.type === 'CLEANING' ? 'Cleaning' : `Maintenance (${req.category ?? 'OTHER'})`}
                   </h3>
                   <span
+                    aria-live="polite"
                     className={`dash-chip ${
                       req.deliveryStatus === 'SENT'
                         ? 'dash-chip-good'
@@ -326,7 +341,8 @@ function HostelWorkspace({ session, onSessionSaved }: {
                     }`}
                   >
                     {req.deliveryStatus === 'SENT' ? 'Delivered'
-                      : req.deliveryStatus === 'AWAITING_CONFIRMATION' ? 'Awaiting WhatsApp'
+                      : req.deliveryStatus === 'PENDING' ? 'Queued for WhatsApp'
+                      : req.deliveryStatus === 'AWAITING_CONFIRMATION' ? 'Awaiting WhatsApp receipt'
                       : req.deliveryStatus === 'UNCONFIRMED' ? 'Unconfirmed'
                       : req.deliveryStatus}
                   </span>

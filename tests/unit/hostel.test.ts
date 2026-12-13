@@ -246,9 +246,11 @@ describe('Hostel requests and notification outbox', () => {
     const update = vi.fn();
     await deliverOutboxRecord(record, channel, update);
     expect(update).toHaveBeenLastCalledWith('job', expect.objectContaining({ status: 'PENDING', whatsappMessageId: 'outbound-1' }));
+    expect(update.mock.lastCall?.[1].nextAttemptAt.getTime() - Date.now()).toBeLessThanOrEqual(5_000);
     const pending = { ...record, whatsappMessageId: 'outbound-1', attempts: 1 };
     await deliverOutboxRecord(pending, channel, update);
     expect(update).toHaveBeenLastCalledWith('job', expect.objectContaining({ status: 'PENDING' }));
+    expect(update.mock.lastCall?.[1].nextAttemptAt.getTime() - Date.now()).toBeLessThanOrEqual(12_000);
     await deliverOutboxRecord(pending, channel, update);
     expect(update).toHaveBeenLastCalledWith('job', expect.objectContaining({ status: 'SENT' }));
     expect(channel.send).toHaveBeenCalledOnce();

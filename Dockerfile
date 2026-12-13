@@ -6,6 +6,7 @@ COPY package.json package-lock.json ./
 RUN npm ci && ./node_modules/.bin/playwright-core install --with-deps chromium && rm -rf /var/lib/apt/lists/*
 COPY prisma.config.ts tsconfig.json ./
 COPY prisma ./prisma
+COPY scripts/migrate-on-deploy.mjs ./scripts/
 COPY shared ./shared
 COPY src ./src
 COPY public ./public

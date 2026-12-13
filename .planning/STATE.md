@@ -88,7 +88,7 @@ The designated operator can now reconnect the sender directly from the Hostel pa
 
 ## API memory and concurrency
 
-Railway's 15:58 IST memory sample combined about 196 MiB from the outgoing API and 466 MiB from the replacement during migration checks and startup. The replacement dropped to about 186 MiB the following minute. OCR now shares one execution slot across Dining and NS and releases its worker after each scan. Portal, laundry, and fare lookups share one Chromium process with a limit of three contexts. The deployment invokes Prisma directly while keeping the migration and readiness gates.
+Railway's 15:58 IST memory sample combined about 196 MiB from the outgoing API and 466 MiB from the replacement during migration checks and startup. The replacement dropped to about 186 MiB the following minute. OCR now shares one execution slot across Dining and NS and releases its worker after each scan. Portal, laundry, and fare lookups share one Chromium process with a limit of three contexts. The deployment checks migration names and checksums with PostgreSQL and runs Prisma if any migration is pending or the check is inconclusive.
 
 ---
 *Last updated: 2026-12-13*

@@ -77,7 +77,9 @@ const client = new SenderClient({
       '--disable-setuid-sandbox',
       '--disable-gpu',
       '--renderer-process-limit=1',
-      '--js-flags=--max-old-space-size=416 --max-semi-space-size=4',
+      '--disk-cache-size=16777216',
+      '--media-cache-size=8388608',
+      '--js-flags=--optimize-for-size --max-old-space-size=416 --max-semi-space-size=4',
     ],
   },
 });
@@ -92,6 +94,9 @@ let readinessDeadline;
 let stopping = false;
 let sendInProgress = false;
 let readinessProbeRunning = false;
+let memoryCheckRunning = false;
+let lastMemoryCheck = 0;
+let lastMemoryReport = 0;
 const cachedInvites = new Map();
 const pendingInvites = new Map();
 const pairingNonce = randomBytes(32).toString('hex');
@@ -262,14 +267,49 @@ async function getMaintenanceMedia(imageUrl) {
   return new MessageMedia(mime, Buffer.concat(chunks, size).toString('base64'), `maintenance.${extension}`);
 }
 
-async function releaseBrowserMemory() {
-  if (!client.browserDiagnostics) return;
+const mib = 1024 * 1024;
+
+async function releaseBrowserMemory({ beforeSend = false } = {}) {
+  if (!client.browserDiagnostics || memoryCheckRunning) return;
+  const now = Date.now();
+  if (!beforeSend && now - lastMemoryCheck < 60_000) return;
+  if (!beforeSend) lastMemoryCheck = now;
+  memoryCheckRunning = true;
+  try {
+    await checkBrowserMemory(now, beforeSend);
+  } finally {
+    memoryCheckRunning = false;
+  }
+}
+
+async function checkBrowserMemory(now, beforeSend) {
   const [used, limit] = await Promise.all([
     readFile('/sys/fs/cgroup/memory.current', 'utf8'),
     readFile('/sys/fs/cgroup/memory.max', 'utf8'),
-  ]).catch(() => ['0', 'max']);
-  if (Number(used) > Number(limit) * 0.8) {
+  ]).catch(() => []);
+  if (used === undefined) return;
+  const current = Number(used);
+  const ceiling = Number.isFinite(Number(limit)) ? Number(limit) : 1024 * mib;
+  if (current >= ceiling * 0.8) {
     await client.browserDiagnostics.send('Memory.simulatePressureNotification', { level: 'critical' });
+  } else if (!beforeSend && current >= ceiling * 0.55) {
+    await client.browserDiagnostics.send('Memory.simulatePressureNotification', { level: 'moderate' });
+  }
+
+  if (!beforeSend && now - lastMemoryReport >= 5 * 60_000) {
+    const stats = await readFile('/sys/fs/cgroup/memory.stat', 'utf8');
+    const fields = Object.fromEntries(stats.trim().split('\n').map(row => row.split(' ')));
+    const heap = await client.browserDiagnostics.send('Runtime.getHeapUsage');
+    lastMemoryReport = now;
+    console.info(JSON.stringify({
+      message: 'WhatsApp sender memory',
+      totalMiB: Math.round(current / mib),
+      anonymousMiB: Math.round(Number(fields.anon) / mib),
+      fileMiB: Math.round(Number(fields.file) / mib),
+      inactiveFileMiB: Math.round(Number(fields.inactive_file) / mib),
+      nodeRssMiB: Math.round(process.memoryUsage.rss() / mib),
+      pageHeapMiB: Math.round(heap.usedSize / mib),
+    }));
   }
 }
 
@@ -554,7 +594,7 @@ app.post('/send', async (request, response) => {
   sendInProgress = true;
   let stage = 'whatsapp';
   try {
-    await releaseBrowserMemory().catch(() => undefined);
+    await releaseBrowserMemory({ beforeSend: true }).catch(() => undefined);
     stage = imageUrl ? 'photo-download' : 'whatsapp';
     const content = imageUrl ? await getMaintenanceMedia(imageUrl) : text;
     stage = imageUrl ? 'photo-send' : 'whatsapp';
@@ -657,11 +697,12 @@ async function checkBrowser() {
   let timeout;
   try {
     await Promise.race([
-      releaseBrowserMemory().catch(() => undefined).then(() => client.getState()),
+      client.getState(),
       new Promise((_, reject) => {
         timeout = setTimeout(() => reject(new Error('Chromium health check timed out')), 8_000);
       }),
     ]);
+    if (!sendInProgress) void releaseBrowserMemory().catch(() => undefined);
   } catch {
     await restartBrowser('Chromium stopped responding');
   } finally {

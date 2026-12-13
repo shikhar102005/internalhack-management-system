@@ -32,4 +32,4 @@ ENV PORT=3001
 ENV WWEBJS_DATA_PATH=/data/.wwebjs_auth
 EXPOSE 3001
 USER node
-CMD ["npm", "start"]
+CMD ["node", "src/server.js"]

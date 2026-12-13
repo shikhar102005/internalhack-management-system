@@ -43,7 +43,7 @@
 - [x] Module 4: Shared Notes, Study Groups, Timetable Free-Slot Detector + productive suggestions
 - [x] Module 5: Cab Fare Comparator + deep-links & static transport routes (no shuttle tracking)
 - [x] Module 6: Events (capacity-checked registration), Meetups, Clubs
-- [ ] Module 7: Hostel cleaning and maintenance requests with durable notification outbox
+- [x] Module 7: Hostel cleaning and maintenance requests with durable notification outbox
 - [x] Module 8: Laundry status (webhook + manual) & Campus Directory
 
 #### Phase 4: Tests, CI, Documentation & `/graphify`
@@ -53,5 +53,20 @@
 - [x] Add `.github/workflows/ci.yml` and update `README.md`
 - [x] Run `/graphify` across codebase and verify live Supabase DB/Auth/Storage end-to-end
 
+#### Phase 5: Production hardening and integration recovery
+
+- [x] Trace the hosted request loop and the NS and VTOP browser flows.
+- [x] Replace timer-based client reads, bound provider work, and add retry-safe Hostel writes.
+- [x] Bring student membership verification into Hostel setup and split operator routes from student routes.
+- [x] Run the local PostgreSQL migrations, write benchmark, and regression checks.
+- [ ] Measure sustained capacity under the target AWS instance, database, and traffic profile.
+
+#### Phase 6: VTOP connection recovery
+
+- [x] Check for an official VTOP sign-in handoff.
+- [x] Restore the local browser connector in Academics.
+- [x] Import class schedules from an already signed-in VTOP tab into the student's VITSY account.
+- [x] Keep live VTOP authorization independent of imported data.
+
 ---
-*Last updated: 2026-12-07*
+*Last updated: 2026-12-12*

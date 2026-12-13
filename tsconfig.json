@@ -16,6 +16,6 @@
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": false
   },
-  "include": ["src/**/*.ts", "src/modules/integration/vtop-portal-pages.mjs", "prisma/**/*.ts", "prisma.config.ts", "tests/**/*.ts"],
+  "include": ["src/**/*.ts", "src/modules/integration/vtop-portal-pages.mjs", "shared/vtop-timetable-grid.mjs", "prisma/**/*.ts", "prisma.config.ts", "tests/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

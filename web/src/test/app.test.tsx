@@ -309,7 +309,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(screen.getByLabelText(/vtop username/i)).toHaveValue('23BCE1042');
     expect(screen.getByLabelText(/vtop password/i)).toHaveAttribute('type', 'password');
     expect(screen.getByRole('checkbox', { name: /save vtop credentials/i })).not.toBeChecked();
-    expect(await screen.findByText('Saved & Connected')).toBeInTheDocument();
+    expect(await screen.findByText('Credentials saved')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sync Live Events' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Sync Timetable' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Disconnect' })).toBeEnabled();
@@ -354,45 +354,47 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     const password = await screen.findByLabelText('VTOP Password');
     expect(password).not.toHaveAttribute('readonly');
     fireEvent.change(password, { target: { value: 'test-password' } });
+    expect(password).toHaveAttribute('type', 'password');
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(password).toHaveAttribute('type', 'text');
+    expect(password).toHaveValue('test-password');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide password' }));
+    expect(password).toHaveAttribute('type', 'password');
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
     fireEvent.click(screen.getByRole('button', { name: 'Connect VTOP & Sync' }));
     expect(await screen.findByLabelText('Enter Portal CAPTCHA')).toBeInTheDocument();
     expect(screen.queryByLabelText('VTOP Password')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Start a new VTOP login' }));
     const newPassword = screen.getByLabelText('VTOP Password');
     expect(newPassword).not.toHaveAttribute('readonly');
+    expect(newPassword).toHaveAttribute('type', 'password');
     expect(newPassword).toHaveValue('');
     fireEvent.change(newPassword, { target: { value: 'different-test-password' } });
     expect(newPassword).toHaveValue('different-test-password');
     localStorage.removeItem('vit_campus_session');
   });
 
-  it('shows a retry prompt instead of technical VTOP failures and clears it after a successful retry', async () => {
+  it('shows the CAPTCHA type 2 notice and portal action without opening timetable import', async () => {
     localStorage.setItem('vit_campus_session', JSON.stringify({
       accessToken: 'tok', refreshToken: 'ref',
       user: { id: 'u1', vitEmail: 'student@vitstudent.ac.in', fullName: 'Test Student', role: 'STUDENT', regNo: '23BCE1042' },
     }));
     const legacyError = 'VTOP login blocked by Google reCAPTCHA (captchaType=2).';
-    let attempts = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       if (url === '/api/v1/integration/vtop/connect') {
-        attempts++;
-        return attempts === 1
-          ? Response.json({ error: { message: legacyError } }, { status: 503 })
-          : Response.json({ status: 'CONNECTED', message: 'Events synced (1).' });
+        return Response.json({ error: { message: legacyError } }, { status: 503 });
       }
-      if (url === '/api/v1/integration/vtop/status') return Response.json({ connected: attempts > 1, portal: 'VTOP' });
+      if (url === '/api/v1/integration/vtop/status') return Response.json({ connected: false, portal: 'VTOP' });
       return Response.json({ notifications: [] });
     });
     render(<MemoryRouter initialEntries={['/dashboard/notifications']}><AppRoutes /></MemoryRouter>);
 
     fireEvent.change(await screen.findByLabelText('VTOP Password'), { target: { value: 'test-password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Connect VTOP & Sync' }));
-    expect(await screen.findByText('VTOP is temporarily unavailable. Please try again.')).toBeInTheDocument();
-    expect(screen.queryByText(/recaptcha|captchatype/i)).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Connect VTOP & Sync' }));
-    expect(await screen.findByRole('button', { name: 'Sync Live Events' })).toBeEnabled();
-    expect(screen.queryByText(/please try again|events synced/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/VTOP requires Google reCAPTCHA \(captchaType=2\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Import from a signed-in VTOP tab').closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByLabelText('VTOP Password')).toHaveValue('');
+    expect(screen.getByRole('link', { name: 'Open VTOP Student Portal' })).toHaveAttribute('href', 'https://vtop.vit.ac.in/vtop/open/page');
   });
 
   it('scans an NS notice on upload and submits the reviewed application in one click', async () => {
@@ -416,7 +418,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
       if (url === '/api/v1/integration/ns/fill') {
         return ok({ ok: true, status: 'SENT' });
       }
-      if (url === '/api/v1/integration/forms/submissions') {
+      if (String(url).startsWith('/api/v1/integration/forms/submissions')) {
         return ok({ submissions: [{
           id: 'ns-history-1', status: 'SENT', createdAt: '2026-12-12T10:00:00Z',
           template: { code: 'NS_LATE_HOUR' }, filledData: { workRelatedTo: 'Clubs and Chapters', faculty: 'History fixture' },
@@ -658,6 +660,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     expect(await screen.findByText(/maintenance ticket queued/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close log' }));
     expect(maintenanceBodies[0]).toEqual({
+      requestId: expect.any(String),
       category: 'ELECTRICAL',
       description: 'Fan not working',
     });
@@ -672,6 +675,7 @@ describe('VIT Campus Hub Navigation & Dashboard Integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Log' }));
     await waitFor(() => expect(screen.getAllByText(/maintenance ticket queued/i)).toHaveLength(2));
     expect(maintenanceBodies[1]).toEqual({
+      requestId: expect.any(String),
       category: 'ELECTRICAL',
       description: 'Pipe leaking',
       photoPath: 'hostel/u1/123-leak.png',

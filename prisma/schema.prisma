@@ -195,6 +195,7 @@ model UserProfile {
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
   vtopImportLogs          VtopImportLog[]
+  vtopTimetableImport     VtopTimetableImport?
   formSubmissions         FormAutofillSubmission[]
   messReviews             MessReview[]
   messQueueReports        MessQueueSnapshot[]
@@ -226,6 +227,14 @@ model UserProfile {
   hostelRequests          HostelRequest[]
 
   @@map("user_profiles")
+}
+
+model VtopTimetableImport {
+  userId   String @id @map("user_id") @db.Uuid
+  snapshot Json
+  user     UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("vtop_timetable_imports")
 }
 
 model VtopImportLog {
@@ -976,6 +985,7 @@ model NotificationOutbox {
   nextAttemptAt   DateTime     @default(now()) @map("next_attempt_at")
   sentAt          DateTime?    @map("sent_at")
   whatsappMessageId String?    @map("whatsapp_message_id")
+  receiptExpiresAt DateTime?  @map("receipt_expires_at")
   dispatchStartedAt DateTime?  @map("dispatch_started_at")
 
   hostelRequest HostelRequest? @relation(fields: [hostelRequestId], references: [id], onDelete: Cascade)

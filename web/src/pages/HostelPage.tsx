@@ -1,22 +1,25 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BedDouble, Sparkles, Wrench } from 'lucide-react';
+import { BedDouble, RefreshCw, Sparkles, Wrench } from 'lucide-react';
 import {
   notifyHostelRequestError,
-  notifyHostelRequestQueued,
+  notifyHostelDeliveryUpdate,
 } from '../components/HostelDeliveryNotifier.tsx';
 import {
   apiRequest,
-  getStoredSession,
   isHostelDeliveryPending,
   uploadHostelMaintenancePhoto,
   type HostelRequestRecord,
+  type StoredSession,
 } from '../lib/api.ts';
 import {
   HostelRoomSetupCard,
   hasSavedHostelLocation,
+  hasSavedHostelRoom,
   useSyncedHostelSession,
 } from '../components/HostelRoomSetupCard.tsx';
+import { HostelWhatsAppVerification } from '../components/HostelWhatsAppVerification.tsx';
+import { HostelWhatsAppDevice } from '../components/HostelWhatsAppDevice.tsx';
 import { MaintenancePhotoPicker } from '../components/MaintenancePhotoPicker.tsx';
 import { DashboardPage, DashboardPages, dashboardError } from '../components/DashboardPage.tsx';
 import { usePageLog } from '../components/PageLog.tsx';
@@ -24,57 +27,74 @@ import { usePageLog } from '../components/PageLog.tsx';
 type MaintenanceCategory = 'ELECTRICAL' | 'PLUMBING' | 'CARPENTRY' | 'INTERNET' | 'OTHER';
 
 export function HostelPage() {
+  const [session, setSession] = useSyncedHostelSession();
+  return <HostelWorkspace key={session?.user.id ?? 'guest'} session={session} onSessionSaved={setSession} />;
+}
+
+function HostelWorkspace({ session, onSessionSaved }: {
+  session: StoredSession | null;
+  onSessionSaved: (session: StoredSession) => void;
+}) {
   const [hostelRequests, setHostelRequests] = useState<HostelRequestRecord[]>([]);
   const [maintCategory, setMaintCategory] = useState<MaintenanceCategory>('ELECTRICAL');
   const [maintDescription, setMaintDescription] = useState('');
   const [maintPhoto, setMaintPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [submissionNotice, setSubmissionNotice] = useState('');
-  const [loading, setLoading] = useState(Boolean(getStoredSession()));
+  const [loading, setLoading] = useState(Boolean(session));
   const log = usePageLog();
-  const [session, setSession] = useSyncedHostelSession();
   const hasHostelLocation = hasSavedHostelLocation(session);
+  const hasHostelRoom = hasSavedHostelRoom(session);
 
-  async function loadHostelRequests() {
-    if (!getStoredSession()) return;
-    try {
-      const res = await apiRequest<{ requests: HostelRequestRecord[] }>('/api/v1/hostel/requests');
-      setHostelRequests(Array.isArray(res.requests) ? res.requests : []);
-    } catch {
-      log({ text: 'Could not load hostel requests.', error: true, key: 'hostel-requests' });
-    } finally {
-      setLoading(false);
-    }
+  const [refresh, setRefresh] = useState(0);
+  const [historyError, setHistoryError] = useState(false);
+  const records = useRef<HostelRequestRecord[]>([]);
+  const cleaningId = useRef<{ id: string; location: string } | undefined>(undefined);
+  const maintenanceAttempt = useRef<{ id: string; body: string; photo: File | null; location: string; path?: string } | undefined>(undefined);
+  const writeInProgress = useRef(false);
+  const userId = session?.user.id;
+
+  useEffect(() => {
+    if (!userId) return;
+    const controller = new AbortController();
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+      void apiRequest<{ requests: HostelRequestRecord[] }>('/api/v1/hostel/requests', { signal })
+        .then(({ requests }) => {
+          if (controller.signal.aborted) return;
+          const previous = new Map(records.current.map((request) => [request.id, request.deliveryStatus]));
+          for (const request of requests) {
+            const status = previous.get(request.id);
+            if (status && isHostelDeliveryPending(status) && !isHostelDeliveryPending(request.deliveryStatus)) {
+              notifyHostelDeliveryUpdate(request);
+            }
+          }
+          records.current = requests;
+          setHostelRequests(requests);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setHistoryError(true);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    });
+    return () => controller.abort();
+  }, [userId, refresh]);
+
+  function recordRequest(request: HostelRequestRecord, deliveryStatus: string) {
+    const next = { ...request, deliveryStatus: request.deliveryStatus ?? deliveryStatus };
+    records.current = [next, ...records.current.filter((item) => item.id !== request.id)].slice(0, 20);
+    setHostelRequests(records.current);
   }
 
-  useEffect(() => {
-    let active = true;
-    if (!getStoredSession()) return;
-    void apiRequest<{ requests?: HostelRequestRecord[] }>('/api/v1/hostel/requests')
-      .then((res) => {
-        if (active) setHostelRequests(Array.isArray(res.requests) ? res.requests : []);
-      })
-      .catch(() => {
-        if (active) log({ text: 'Could not load hostel requests.', error: true, key: 'hostel-requests' });
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [log]);
-
-  useEffect(() => {
-    if (!session || !hostelRequests.some((r) => isHostelDeliveryPending(r.deliveryStatus))) return;
-    const timer = setTimeout(() => {
-      void loadHostelRequests();
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, [hostelRequests, session]);
-
   async function handleCleaningRequest() {
-    if (!session || busy) return;
+    if (!session || writeInProgress.current || !hasHostelLocation) return;
+    writeInProgress.current = true;
+    const location = `${session.user.hostelBlock?.trim()}\u0000${session.user.roomNumber?.trim()}`;
+    if (cleaningId.current?.location !== location) cleaningId.current = { id: crypto.randomUUID(), location };
+    const attempt = cleaningId.current;
     setBusy(true);
     setSubmissionNotice('');
     try {
@@ -84,31 +104,39 @@ export function HostelPage() {
         request?: HostelRequestRecord;
       }>(
         '/api/v1/hostel/cleaning',
-        { method: 'POST', body: JSON.stringify({}) }
+        { method: 'POST', body: JSON.stringify({ requestId: attempt.id }) }
       );
       const roomLabel = res.request?.roomNumber ?? res.request?.room ?? session.user.roomNumber ?? '';
-      if (res.request) notifyHostelRequestQueued(res.request);
+      cleaningId.current = undefined;
+      if (res.request) recordRequest(res.request, res.deliveryStatus);
       if (res.awaitingMembership) setSubmissionNotice('Cleaning request saved. WhatsApp verification will resume when the sender reconnects.');
       log({ text: `Cleaning requested for room ${roomLabel} (WhatsApp queue: ${res.deliveryStatus}).` });
-      await loadHostelRequests();
     } catch (err: unknown) {
       const message = dashboardError(err, 'Unable to submit cleaning request.');
       log({ text: message, error: true });
       notifyHostelRequestError(message);
     } finally {
+      writeInProgress.current = false;
       setBusy(false);
     }
   }
 
   async function handleMaintenanceSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!session || busy || !maintDescription.trim()) return;
+    if (!session || writeInProgress.current || !hasHostelLocation || !maintDescription.trim()) return;
+    writeInProgress.current = true;
+    const body = { category: maintCategory, description: maintDescription.trim() };
+    const fingerprint = JSON.stringify(body);
+    const location = `${session.user.hostelBlock?.trim()}\u0000${session.user.roomNumber?.trim()}`;
+    if (maintenanceAttempt.current?.body !== fingerprint || maintenanceAttempt.current?.photo !== maintPhoto ||
+        maintenanceAttempt.current?.location !== location) {
+      maintenanceAttempt.current = { id: crypto.randomUUID(), body: fingerprint, photo: maintPhoto, location };
+    }
+    const attempt = maintenanceAttempt.current;
     setBusy(true);
     setSubmissionNotice('');
     try {
-      const photoPath = maintPhoto
-        ? await uploadHostelMaintenancePhoto(maintPhoto)
-        : undefined;
+      if (maintPhoto && !attempt.path) attempt.path = await uploadHostelMaintenancePhoto(maintPhoto);
       const res = await apiRequest<{
         deliveryStatus: string;
         awaitingMembership?: boolean;
@@ -118,24 +146,25 @@ export function HostelPage() {
         {
           method: 'POST',
           body: JSON.stringify({
-            category: maintCategory,
-            description: maintDescription.trim(),
-            ...(photoPath ? { photoPath } : {}),
+            ...body,
+            requestId: attempt.id,
+            ...(attempt.path ? { photoPath: attempt.path } : {}),
           }),
         }
       );
       setMaintDescription('');
       setMaintPhoto(null);
       const roomLabel = res.request?.roomNumber ?? res.request?.room ?? session.user.roomNumber ?? '';
-      if (res.request) notifyHostelRequestQueued(res.request);
+      maintenanceAttempt.current = undefined;
+      if (res.request) recordRequest(res.request, res.deliveryStatus);
       if (res.awaitingMembership) setSubmissionNotice('Maintenance ticket saved. WhatsApp verification will resume when the sender reconnects.');
       log({ text: `Maintenance ticket queued for room ${roomLabel} (${res.deliveryStatus}).` });
-      await loadHostelRequests();
     } catch (err: unknown) {
       const message = dashboardError(err, 'Unable to submit maintenance request.');
       log({ text: message, error: true });
       notifyHostelRequestError(message);
     } finally {
+      writeInProgress.current = false;
       setBusy(false);
     }
   }
@@ -156,10 +185,13 @@ export function HostelPage() {
       <HostelRoomSetupCard
         session={session}
         onSaved={(next) => {
-          setSession(next);
+          onSessionSaved(next);
           log({ text: 'Saved hostel room details for future requests.' });
         }}
       />
+
+      {hasHostelRoom && session && <HostelWhatsAppVerification session={session} />}
+      {session && !hasHostelRoom && <HostelWhatsAppDevice />}
 
       {submissionNotice && <p role="status" className="dash-card dash-meta">{submissionNotice}</p>}
       <div className="dash-panel">
@@ -174,7 +206,7 @@ export function HostelPage() {
                 {hasHostelLocation
                   ? `${session?.user.hostelBlock} · Room ${session?.user.roomNumber}`
                   : session
-                    ? 'Setup Required'
+                    ? hasHostelRoom ? 'WhatsApp Number Required' : 'Setup Required'
                     : 'Sign in Required'}
               </span>
             </header>
@@ -194,7 +226,7 @@ export function HostelPage() {
                   {!session
                     ? 'Sign in to Request'
                     : !hasHostelLocation
-                      ? 'Save Block & Room Above'
+                      ? hasHostelRoom ? 'Save WhatsApp Number' : 'Save Block & Room Above'
                       : 'Request Room Cleaning'}
                 </span>
               </button>
@@ -243,7 +275,7 @@ export function HostelPage() {
                 {!session
                   ? 'Sign in to Submit'
                   : !hasHostelLocation
-                    ? 'Save Block & Room Above'
+                    ? hasHostelRoom ? 'Save WhatsApp Number' : 'Save Block & Room Above'
                     : 'Submit Maintenance Ticket'}
               </button>
             </div>
@@ -254,9 +286,19 @@ export function HostelPage() {
       <div className="dash-panel">
         <div className="dash-row dash-between">
           <h2>Recent Hostel Requests</h2>
-          <span className="dash-chip">{hostelRequests.length} ticket(s)</span>
+          {session && (
+            <button type="button" className="dash-button" disabled={loading || busy} onClick={() => {
+              setHistoryError(false);
+              setLoading(true);
+              setRefresh((value) => value + 1);
+            }}>
+              <RefreshCw aria-hidden="true" />
+              Refresh status
+            </button>
+          )}
         </div>
 
+        {historyError && session && <p className="dash-feedback dash-error" role="alert">Unable to load requests. Use Refresh status to try again.</p>}
         {!session ? (
           <div className="dash-empty">
             Sign in to view your hostel cleaning and maintenance tickets.

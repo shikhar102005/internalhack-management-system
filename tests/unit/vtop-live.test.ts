@@ -121,7 +121,7 @@ describe('VTOP Crypto & Events Parser', () => {
           };
         }
         if (selector === '#MG0001 a') {
-          return { filter: () => ({ press: vi.fn(async () => undefined) }) };
+          return { filter: () => ({ filter: () => ({ first: () => ({ click: vi.fn(async () => undefined) }) }) }) };
         }
         if (selector === '#semesterSubId') return semesterLocator;
         if (selector === '#timeTableStyle') return { waitFor: tableWaitFor };

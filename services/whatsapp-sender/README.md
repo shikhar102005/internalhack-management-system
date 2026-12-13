@@ -38,6 +38,8 @@ Scan the QR code if asked; the script prints group names and IDs for chats the a
 
 ## API
 
+`GET /groups/:target/invite` retrieves the invite code for the configured `cleaning` or `maintenance` group. It requires the shared `x-secret`, a linked sender, and permission from WhatsApp to retrieve the group's code. Concurrent requests for the same group share a lookup. Existing invite links stay valid until the group administrator changes them in WhatsApp.
+
 `POST /send` requires the shared secret in `x-secret` and accepts JSON:
 
 ```json

@@ -45,7 +45,7 @@ class SenderClient extends Client {
         } catch (error) {
           if (attempt >= 2 || !/target closed|session closed/i.test(error.message ?? '')) throw error;
           await new Promise(resolve => setTimeout(resolve, 250));
-          if (await page.evaluate(key => typeof window[key] === 'function', name).catch(() => false)) return;
+          if (await page.evaluate(key => typeof globalThis[key] === 'function', name).catch(() => false)) return;
         }
       }
     };
@@ -92,6 +92,8 @@ let readinessDeadline;
 let stopping = false;
 let sendInProgress = false;
 let readinessProbeRunning = false;
+const cachedInvites = new Map();
+const pendingInvites = new Map();
 const pairingNonce = randomBytes(32).toString('hex');
 const require = createRequire(import.meta.url);
 const QRCode = require('qrcode-terminal/vendor/QRCode');
@@ -157,6 +159,7 @@ async function joinAndSaveGroup(target, inviteCode) {
     await writeFile(tempPath, JSON.stringify(nextGroups), { mode: 0o600 });
     await rename(tempPath, groupConfigPath);
     groups[target] = groupId;
+    cachedInvites.clear();
   });
   groupConfigWrite = write.catch(() => {});
   await write;
@@ -194,7 +197,9 @@ client.on('ready', async () => {
 });
 client.on('authenticated', () => {
   authenticated = true;
+  latestQr = '';
   clearTimeout(pairingExpiry);
+  pairingExpiry = undefined;
   clearTimeout(readinessDeadline);
   client.pupPage?.off('error', handleBrowserCrash).once('error', handleBrowserCrash);
   readinessDeadline = setTimeout(() => void restartBrowser('WhatsApp initialization timed out'), 240_000);
@@ -329,44 +334,75 @@ app.get('/pair', requirePairingAuthorization, (_request, response) => {
   response.type('html').send(renderPhonePairing());
 });
 
-app.post('/pair', requirePairingAuthorization, express.urlencoded({ limit: '1kb', extended: false }), async (request, response) => {
-  response.type('html');
-  if (request.body?.nonce !== pairingNonce) {
-    return response.status(400).send(renderPhonePairing({ message: 'Reload this page before requesting a code.' }));
-  }
-  if (ready) return response.send(renderPhonePairing());
+async function requestPhonePairing(value) {
+  if (ready) return { status: 200, device: { state: 'ready' } };
   if (authenticated) {
-    return response.status(409).send(renderPhonePairing({ message: 'WhatsApp is finishing the connection. Reload this page in a moment.' }));
+    return { status: 200, device: { state: 'connecting' } };
   }
-  const value = typeof request.body.phone === 'string' ? request.body.phone.trim() : '';
-  const phone = value.replace(/[\s()-]/g, '');
+  const phone = typeof value === 'string' ? value.trim().replace(/[\s()-]/g, '') : '';
   if (!/^\+?[1-9]\d{7,14}$/.test(phone) || (!phone.startsWith('+') && phone.length === 10)) {
-    return response.status(400).send(renderPhonePairing({ message: 'Enter the full phone number with its country code.' }));
+    return { status: 400, message: 'Enter the full phone number with its country code.' };
   }
   if (!latestQr) {
-    return response.status(503).send(renderPhonePairing({ message: 'The sender is still starting. Try again in a moment.' }));
+    return { status: 503, message: 'The sender is still starting. Try again in a moment.' };
   }
   if (pairingInProgress || Date.now() - pairingRequestedAt < 30_000) {
-    return response.status(429).send(renderPhonePairing({ message: 'Wait 30 seconds before requesting another code.' }));
+    return { status: 429, message: 'Wait 30 seconds before requesting another code.' };
   }
 
   pairingInProgress = true;
   pairingRequestedAt = Date.now();
   clearTimeout(pairingExpiry);
+  pairingExpiry = undefined;
   try {
     const code = await client.requestPairingCode(phone.replace(/^\+/, ''), false, 600_000);
+    if (ready || authenticated) return { status: 200, device: { state: ready ? 'ready' : 'connecting' } };
     if (typeof code !== 'string' || !/^[A-Z0-9]{8}$/.test(code)) {
       throw new Error('WhatsApp did not return a linking code.');
     }
     pairingExpiry = setTimeout(() => {
+      pairingExpiry = undefined;
       if (!ready && !authenticated) void client.cancelPairingCode().catch(() => {});
     }, 180_000);
-    return response.send(renderPhonePairing({ code: `${code.slice(0, 4)}-${code.slice(4)}` }));
+    return { status: 200, device: { state: 'code', code } };
   } catch {
-    return response.status(502).send(renderPhonePairing({ message: 'WhatsApp could not issue a code. Check the number and try again.' }));
+    if (!ready && !authenticated) void client.cancelPairingCode().catch(() => {});
+    return { status: 502, message: 'WhatsApp could not issue a code. Check the number and try again.' };
   } finally {
     pairingInProgress = false;
   }
+}
+
+app.post('/pair', requirePairingAuthorization, express.urlencoded({ limit: '1kb', extended: false }), async (request, response) => {
+  response.type('html');
+  if (request.body?.nonce !== pairingNonce) {
+    return response.status(400).send(renderPhonePairing({ message: 'Reload this page before requesting a code.' }));
+  }
+  const { status, device, message } = await requestPhonePairing(request.body?.phone);
+  const code = device?.code;
+  return response.status(device?.state === 'connecting' ? 409 : status).send(renderPhonePairing({
+    code: code && `${code.slice(0, 4)}-${code.slice(4)}`,
+    message: device?.state === 'connecting' ? 'WhatsApp is finishing the connection. Reload this page in a moment.' : message,
+  }));
+});
+
+function requireDevicePairingSecret(request, response, next) {
+  response.set('cache-control', 'private, no-store');
+  if (!isAuthorized(request.get('x-secret'))) return response.status(401).json({ error: 'Unauthorized' });
+  next();
+}
+
+app.get('/device-pairing', requireDevicePairingSecret, (_request, response) => {
+  if (ready) return response.json({ state: 'ready' });
+  if (authenticated) return response.json({ state: 'connecting' });
+  if (pairingInProgress || pairingExpiry) return response.json({ state: 'code_pending' });
+  if (!latestQr) return response.json({ state: 'waiting' });
+  return response.json({ state: 'qr', image: Buffer.from(renderQrSvg(latestQr)).toString('base64') });
+});
+
+app.post('/device-pairing', requireDevicePairingSecret, async (request, response) => {
+  const { status, device, message } = await requestPhonePairing(request.body?.phone);
+  return response.status(status).json(device ?? { error: message });
 });
 
 app.get('/groups/status', (request, response) => {
@@ -379,6 +415,42 @@ app.get('/groups/status', (request, response) => {
     cleaningConfigured: Boolean(groups.cleaning),
     maintenanceConfigured: Boolean(groups.maintenance),
   });
+});
+
+app.get('/groups/:target/invite', async (request, response) => {
+  if (!isAuthorized(request.get('x-secret'))) return response.status(401).json({ error: 'Unauthorized' });
+  const { target } = request.params;
+  if (target !== 'cleaning' && target !== 'maintenance') {
+    return response.status(400).json({ error: 'Invalid group target' });
+  }
+  const groupId = groups[target];
+  if (!ready || !groupId) return response.status(503).json({ error: 'WhatsApp group is unavailable' });
+  response.set('cache-control', 'no-store');
+
+  let pending = pendingInvites.get(groupId);
+  const cached = cachedInvites.get(groupId);
+  if (cached && cached.expiresAt > Date.now()) return response.json({ inviteCode: cached.code });
+  if (!pending) {
+    if (pendingInvites.size >= 2) return response.status(503).json({ error: 'Invite lookup is busy' });
+    pending = (async () => {
+      const chat = await client.getChatById(groupId);
+      if (!chat?.isGroup) return null;
+      const code = await chat.getInviteCode();
+      if (typeof code !== 'string' || !/^[A-Za-z0-9]{8,128}$/.test(code)) return null;
+      cachedInvites.set(groupId, { code, expiresAt: Date.now() + 60_000 });
+      return code;
+    })().finally(() => pendingInvites.delete(groupId));
+    pendingInvites.set(groupId, pending);
+  }
+
+  try {
+    const inviteCode = await pending;
+    if (inviteCode) return response.json({ inviteCode });
+    return response.status(403).json({ error: 'No invite code is available for this group' });
+  } catch (error) {
+    const permissionDenied = /(?:403|forbidden|permission|admin)/i.test(error?.message ?? '');
+    return response.status(permissionDenied ? 403 : 503).json({ error: 'Unable to retrieve a group invite' });
+  }
 });
 
 app.post('/groups/:target/invite', async (request, response) => {
@@ -533,6 +605,11 @@ app.post('/delivery-status', async (request, response) => {
 
 const server = app.listen(port, () => {
   console.info(`WhatsApp sender listening on port ${port}.`);
+  console.info(JSON.stringify({
+    message: 'WhatsApp group configuration loaded',
+    cleaningConfigured: Boolean(groups.cleaning),
+    maintenanceConfigured: Boolean(groups.maintenance),
+  }));
 });
 
 async function shutdown(exitCode) {

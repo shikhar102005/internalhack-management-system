@@ -9,6 +9,7 @@ const AcademicsPage = lazy(() => import('./pages/AcademicsPage.tsx').then(m => (
 const DiningPage = lazy(() => import('./pages/DiningPage.tsx').then(m => ({ default: m.DiningPage })));
 const EventsPage = lazy(() => import('./pages/EventsPage.tsx').then(m => ({ default: m.EventsPage })));
 const HostelPage = lazy(() => import('./pages/HostelPage.tsx').then(m => ({ default: m.HostelPage })));
+const HostelReconnectPage = lazy(() => import('./pages/HostelReconnectPage.tsx').then(m => ({ default: m.HostelReconnectPage })));
 const LoginPage = lazy(() => import('./pages/LoginPage.tsx').then(m => ({ default: m.LoginPage })));
 const NavigationPage = lazy(() => import('./pages/NavigationPage.tsx').then(m => ({ default: m.NavigationPage })));
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage.tsx').then(m => ({ default: m.NotificationsPage })));
@@ -49,6 +50,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/hostel/reconnect" element={<HostelReconnectPage />} />
 
       {/* Both /navigation and /dashboard/navigation open the local campus map full-bleed */}
       <Route path="/navigation" element={<NavigationPage />} />

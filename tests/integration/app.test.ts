@@ -23,6 +23,10 @@ const mockPrisma = {
     findMany: vi.fn(),
     createMany: vi.fn(),
   },
+  vtopTimetableImport: {
+    findUnique: vi.fn(),
+    upsert: vi.fn(),
+  },
   notification: {
     create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
       const row = {
@@ -465,10 +469,229 @@ describe('Fastify App Integration & Contracts', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           channel: 'whatsappGroup',
-          payload: { target: 'cleaning', text: 'Room cleaning required: Block A, Room 312' },
+          payload: { target: 'cleaning', text: 'Room cleaning required: Block A, Room 312', verifyMembership: true },
         }),
       })
     );
+  });
+
+  it('saves and checks a normalized WhatsApp number for the signed-in student', async () => {
+    const { env } = await import('../../src/config/env.js');
+    const { resumeHostelMembershipChecks } = await import('../../src/modules/hostel/notification-channel.js');
+    const previousUrl = env.WHATSAPP_SENDER_URL;
+    const previousSecret = env.WHATSAPP_SENDER_SECRET;
+    env.WHATSAPP_SENDER_URL = 'https://sender.example';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    resumeHostelMembershipChecks();
+    mockPrisma.userProfile.findUnique.mockResolvedValue({
+      id: TEST_USER_ID, supabaseUserId: 'supa-student-1', role: 'STUDENT',
+      vitEmail: 'aarav@vitstudent.ac.in', phone: '+919000000001',
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+      expect(JSON.parse(String(options?.body))).toEqual({ phone: '+919000000014' });
+      return Response.json({ inGroup: String(url).includes('/cleaning/') });
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST', url: '/api/v1/hostel/verify-whatsapp',
+        headers: { authorization: 'Bearer ' + studentToken }, payload: { phone: '09000000014' },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        phone: '+919000000014', cleaning: { status: 'member' }, maintenance: { status: 'not_member' },
+      });
+      expect(mockPrisma.userProfile.update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        where: { id: TEST_USER_ID }, data: { phone: '+919000000014' },
+      }));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      fetchMock.mockRestore();
+      env.WHATSAPP_SENDER_URL = previousUrl;
+      env.WHATSAPP_SENDER_SECRET = previousSecret;
+      resumeHostelMembershipChecks();
+    }
+  });
+
+  it('requests a join link for the configured group and distinguishes permission failures', async () => {
+    const { env } = await import('../../src/config/env.js');
+    const previous = { url: env.WHATSAPP_SENDER_URL, secret: env.WHATSAPP_SENDER_SECRET, invite: env.HOSTEL_MAINTENANCE_INVITE_URL };
+    env.WHATSAPP_SENDER_URL = 'https://sender.example';
+    env.WHATSAPP_SENDER_SECRET = 'test-secret';
+    env.HOSTEL_MAINTENANCE_INVITE_URL = undefined;
+    mockPrisma.userProfile.findUnique.mockResolvedValue({
+      id: TEST_USER_ID, supabaseUserId: 'supa-student-1', role: 'STUDENT',
+      vitEmail: 'aarav@vitstudent.ac.in', hostelBlock: 'MH-Q', roomNumber: '412', phone: '+919000000001',
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ inviteCode: 'FixtureGroupLink123' }))
+      .mockResolvedValueOnce(Response.json({}, { status: 403 }));
+    try {
+      const path = '/api/v1/hostel/groups/maintenance/join-link';
+      expect((await app.inject({ method: 'POST', url: path })).statusCode).toBe(401);
+      const options = { method: 'POST' as const, url: path, headers: { authorization: 'Bearer ' + studentToken } };
+      const response = await app.inject(options);
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ inviteUrl: 'https://chat.whatsapp.com/FixtureGroupLink123' });
+      expect(fetchMock).toHaveBeenCalledWith('https://sender.example/groups/maintenance/invite', expect.objectContaining({
+        headers: { 'x-secret': 'test-secret' }, redirect: 'error',
+      }));
+      const forbidden = await app.inject(options);
+      expect(forbidden.statusCode).toBe(409);
+      expect(forbidden.json().error.code).toBe('HOSTEL_INVITE_PERMISSION');
+    } finally {
+      fetchMock.mockRestore();
+      env.WHATSAPP_SENDER_URL = previous.url;
+      env.WHATSAPP_SENDER_SECRET = previous.secret;
+      env.HOSTEL_MAINTENANCE_INVITE_URL = previous.invite;
+    }
+  });
+
+  it('restricts device pairing to admins and signed-in grant holders', async () => {
+    const { env } = await import('../../src/config/env.js');
+    const { signHostelPairingGrant, hostelPairingGrantLifetimeMs } = await import('../../src/modules/hostel/hostel-pairing-access.js');
+    const previous = { url: env.WHATSAPP_SENDER_URL, secret: env.WHATSAPP_SENDER_SECRET };
+    env.WHATSAPP_SENDER_URL = 'https://sender.example';
+    env.WHATSAPP_SENDER_SECRET = 'server-only-secret';
+    const path = '/api/v1/hostel/admin/whatsapp-device';
+    const adminHeaders = { authorization: 'Bearer ' + adminToken };
+    const studentHeaders = { authorization: 'Bearer ' + studentToken };
+    const grantHeader = 'x-hostel-pairing-grant';
+    const expiresAt = Date.now() + 60_000;
+    const grant = signHostelPairingGrant('server-only-secret', expiresAt);
+    const qrGrant = signHostelPairingGrant('server-only-secret', expiresAt, 'qr');
+    const qrPath = '/api/v1/hostel/operator/whatsapp-qr';
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    try {
+      expect((await app.inject({ method: 'GET', url: path })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'GET', url: path, headers: { [grantHeader]: grant } })).statusCode).toBe(401);
+      for (const token of [undefined, grant, signHostelPairingGrant('server-only-secret', Date.now() - 1, 'qr')]) {
+        expect((await app.inject({
+          method: 'GET', url: qrPath, ...(token ? { headers: { authorization: 'Bearer ' + token } } : {}),
+        })).statusCode).toBe(403);
+      }
+      expect((await app.inject({
+        method: 'POST', url: qrPath, headers: { authorization: 'Bearer ' + qrGrant },
+      })).statusCode).toBe(404);
+      mockPrisma.userProfile.findUnique.mockResolvedValue({ id: TEST_USER_ID, role: 'STUDENT' });
+      for (const method of ['GET', 'POST'] as const) {
+        expect((await app.inject({
+          method, url: path, headers: studentHeaders,
+          ...(method === 'POST' ? { payload: { phone: '+919000000001' } } : {}),
+        })).statusCode).toBe(403);
+      }
+      for (const invalid of [
+        signHostelPairingGrant('server-only-secret', Date.now() - 1_000),
+        signHostelPairingGrant('server-only-secret', Date.now() + hostelPairingGrantLifetimeMs + 60_000),
+        signHostelPairingGrant('other-secret', expiresAt),
+        qrGrant,
+      ]) {
+        expect((await app.inject({ method: 'GET', url: path, headers: { ...studentHeaders, [grantHeader]: invalid } })).statusCode).toBe(403);
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const image = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64');
+      fetchMock.mockResolvedValueOnce(Response.json({ state: 'qr', image }));
+      const directQr = await app.inject({
+        method: 'GET', url: qrPath, headers: { authorization: 'Bearer ' + qrGrant },
+      });
+      expect(directQr.statusCode).toBe(200);
+      expect(directQr.headers['cache-control']).toBe('private, no-store');
+      expect(directQr.json()).toEqual({ state: 'qr', image });
+      const pairingHeaders = { ...studentHeaders, [grantHeader]: grant };
+      fetchMock.mockResolvedValueOnce(Response.json({ state: 'qr', image }));
+      const qr = await app.inject({ method: 'GET', url: path, headers: pairingHeaders });
+      expect(qr.statusCode).toBe(200);
+      expect(qr.headers['cache-control']).toBe('private, no-store');
+      expect(qr.json()).toEqual({ state: 'qr', image });
+
+      const codeRequest = { method: 'POST' as const, url: path, headers: pairingHeaders, payload: { phone: '+91 90000 00001' } };
+      fetchMock.mockResolvedValueOnce(Response.json({ state: 'code', code: 'ABCD1234' }));
+      const code = await app.inject(codeRequest);
+      expect(code.statusCode).toBe(200);
+      expect(code.headers['cache-control']).toBe('private, no-store');
+      expect(code.json()).toEqual({ state: 'code', code: 'ABCD1234' });
+      expect(fetchMock).toHaveBeenLastCalledWith('https://sender.example/device-pairing', expect.objectContaining({
+        method: 'POST', headers: { 'x-secret': 'server-only-secret', 'content-type': 'application/json' },
+        redirect: 'error', body: JSON.stringify({ phone: '+919000000001' }),
+      }));
+
+      fetchMock.mockResolvedValueOnce(Response.json({ error: 'private detail' }, { status: 429 }));
+      const throttled = await app.inject(codeRequest);
+      expect(throttled.statusCode).toBe(429);
+      expect(throttled.body).not.toContain('private detail');
+      mockPrisma.userProfile.findUnique.mockResolvedValue({ id: 'device-test-admin', role: 'ADMIN' });
+      fetchMock.mockResolvedValueOnce(Response.json({ state: 'ready' }));
+      const ready = await app.inject({ method: 'GET', url: path, headers: adminHeaders });
+      expect(ready.json()).toEqual({ state: 'ready' });
+    } finally {
+      fetchMock.mockRestore();
+      env.WHATSAPP_SENDER_URL = previous.url;
+      env.WHATSAPP_SENDER_SECRET = previous.secret;
+    }
+  });
+
+  it('lets the designated VITSY account pair the hostel sender without an admin role or grant', async () => {
+    const { env } = await import('../../src/config/env.js');
+    const previous = {
+      operator: env.HOSTEL_WHATSAPP_OPERATOR_ID,
+      url: env.WHATSAPP_SENDER_URL,
+      secret: env.WHATSAPP_SENDER_SECRET,
+    };
+    env.HOSTEL_WHATSAPP_OPERATOR_ID = TEST_USER_ID;
+    env.WHATSAPP_SENDER_URL = 'https://sender.example';
+    env.WHATSAPP_SENDER_SECRET = 'server-only-secret';
+    const path = '/api/v1/hostel/admin/whatsapp-device';
+    const headers = { authorization: 'Bearer ' + studentToken };
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    try {
+      mockPrisma.userProfile.findUnique.mockResolvedValue({ id: 'another-student', role: 'STUDENT' });
+      const denied = await app.inject({ method: 'GET', url: path, headers });
+      expect(denied.statusCode).toBe(403);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      mockPrisma.userProfile.findUnique.mockResolvedValue({ id: TEST_USER_ID, role: 'STUDENT' });
+      const image = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64');
+      fetchMock.mockResolvedValueOnce(Response.json({ state: 'qr', image }));
+      const qr = await app.inject({ method: 'GET', url: path, headers });
+      expect(qr.statusCode).toBe(200);
+      expect(qr.json()).toEqual({ state: 'qr', image });
+
+      fetchMock.mockResolvedValueOnce(Response.json({ state: 'code', code: 'ABCD1234' }));
+      const code = await app.inject({
+        method: 'POST', url: path, headers, payload: { phone: '+919000000012' },
+      });
+      expect(code.statusCode).toBe(200);
+      expect(code.json()).toEqual({ state: 'code', code: 'ABCD1234' });
+    } finally {
+      fetchMock.mockRestore();
+      env.HOSTEL_WHATSAPP_OPERATOR_ID = previous.operator;
+      env.WHATSAPP_SENDER_URL = previous.url;
+      env.WHATSAPP_SENDER_SECRET = previous.secret;
+    }
+  });
+
+  it('returns an existing ticket when the student retries the same request ID', async () => {
+    const requestId = '4a6a3949-c04a-4dbc-bf5a-6bf7e63d8080';
+    mockPrisma.userProfile.findUnique.mockResolvedValue({
+      id: TEST_USER_ID,
+      supabaseUserId: 'supa-student-1',
+      vitEmail: 'aarav@vitstudent.ac.in',
+      role: 'STUDENT',
+    });
+    mockPrisma.hostelRequest.findFirst.mockResolvedValue({
+      id: requestId, type: 'CLEANING', userId: TEST_USER_ID, room: '312',
+      outbox: { status: 'SENT', whatsappMessageId: 'device-receipt' },
+    });
+    const response = await app.inject({
+      method: 'POST', url: '/api/v1/hostel/cleaning', payload: { requestId },
+      headers: { authorization: 'Bearer ' + studentToken },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ request: { id: requestId }, deliveryStatus: 'SENT' });
+    expect(mockPrisma.hostelRequest.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: requestId, userId: TEST_USER_ID, type: 'CLEANING' },
+    }));
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('allows repeated cleaning requests without a two-hour cooldown', async () => {
@@ -1240,6 +1463,119 @@ describe('Fastify App Integration & Contracts', () => {
     }));
   });
 
+  it('imports a private timetable snapshot without creating a VTOP session', async () => {
+    const user = {
+      id: TEST_USER_ID, vitEmail: 'aarav@vitstudent.ac.in', role: 'STUDENT',
+      vtopCookiesEncrypted: null, vtopPasswordEncrypted: null,
+    };
+    mockPrisma.userProfile.findUnique.mockResolvedValue(user);
+    const headers = { authorization: 'Bearer ' + studentToken };
+    const url = '/api/v1/integration/vtop/timetable/import';
+    const payload = {
+      semester: 'Winter', slots: [{
+        courseCode: 'BCSE302L', courseTitle: 'Database Systems', dayOfWeek: 1,
+        startTime: '08:00', endTime: '08:50', slotCode: 'A1', roomCode: 'SJT-301', classType: 'TH',
+      }],
+    };
+    const invalid = await app.inject({ method: 'POST', url, headers, payload: { ...payload, cookies: [] } });
+    expect(invalid.statusCode).toBe(400);
+    const imported = await app.inject({ method: 'POST', url, headers, payload });
+    expect(imported.statusCode).toBe(200);
+    expect(imported.json()).toEqual({ imported: true, slotsImported: 1 });
+    const write = mockPrisma.vtopTimetableImport.upsert.mock.calls[0]?.[0];
+    expect(write).toMatchObject({ where: { userId: TEST_USER_ID }, update: {
+      snapshot: { ...payload, source: 'VTOP', capturedAt: expect.any(String) },
+    } });
+    expect(mockPrisma.userProfile.update).not.toHaveBeenCalled();
+    mockPrisma.vtopTimetableImport.findUnique.mockResolvedValueOnce(write.update);
+    const feed = await app.inject({ url: '/api/v1/integration/vtop/feeds', headers });
+    expect(feed.json()).toMatchObject({
+      timetable: { imported: true, state: 'ready', snapshot: payload },
+      events: { state: 'not-connected' },
+    });
+    const status = await app.inject({ url: '/api/v1/integration/vtop/status', headers });
+    expect(status.json()).toMatchObject({ connected: false, hasActiveSession: false, savedCredentials: false });
+  });
+
+  it('reconnects to the same VTOP portal with its saved session and credentials', async () => {
+    const { setVtopLiveAdapterForTest } = await import('../../src/modules/integration/vtop-live.service.js');
+    const { encryptVtopSecret } = await import('../../src/modules/integration/vtop-crypto.js');
+    const { saveVtopConnection } = await import('../../src/modules/integration/vtop-student-sync.js');
+    const cookies = [{ name: 'JSESSIONID', value: 'fixture-session', domain: 'vtop.vit.ac.in', path: '/vtop' }];
+    const savedPassword = encryptVtopSecret('fixture-password');
+    mockPrisma.userProfile.findUnique.mockResolvedValue({
+      id: TEST_USER_ID, supabaseUserId: 'supa-student-1', role: 'STUDENT',
+      vitEmail: 'aarav@vitstudent.ac.in', regNo: '23BCE1042', vtopUsername: '23BCE1042',
+      vtopPortal: 'VTOP', vtopPasswordEncrypted: savedPassword,
+      vtopCookiesEncrypted: saveVtopConnection({ cookies, csrfToken: 'fixture-csrf', registration: '23BCE1042' }),
+    });
+    const authenticate = vi.fn().mockResolvedValue({ cookies, csrfToken: 'fixture-csrf', events: [] });
+    setVtopLiveAdapterForTest({
+      authenticateAndFetchEvents: authenticate,
+      submitEventRegistration: vi.fn(),
+    });
+    try {
+      const reconnect = { method: 'POST' as const, url: '/api/v1/integration/vtop/connect',
+        headers: { authorization: 'Bearer ' + studentToken } };
+      const differentAccount = await app.inject({ ...reconnect, payload: { username: '23BCE9999' } });
+      expect(differentAccount.statusCode).toBe(400);
+      expect(authenticate).not.toHaveBeenCalled();
+      const result = await app.inject({ ...reconnect, payload: { username: '23bce1042' } });
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toMatchObject({ status: 'CONNECTED', savedCredentials: true });
+      expect(authenticate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        username: '23bce1042', cookies, password: 'fixture-password', expectedRegistration: '23BCE1042',
+      }));
+      expect(mockPrisma.userProfile.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ vtopPasswordEncrypted: savedPassword }),
+      }));
+    } finally {
+      setVtopLiveAdapterForTest(null);
+    }
+  });
+
+  it('keeps a VTOP challenge bound to its owner and ends the attempt if VTOP returns another image', async () => {
+    const { setVtopLiveAdapterForTest } = await import('../../src/modules/integration/vtop-live.service.js');
+    const { encryptVtopSecret } = await import('../../src/modules/integration/vtop-crypto.js');
+    const student = {
+      id: TEST_USER_ID, supabaseUserId: 'supa-student-1', role: 'STUDENT',
+      vitEmail: 'aarav@vitstudent.ac.in', vtopUsername: '23BCE1042',
+      vtopPortal: 'VTOP', vtopPasswordEncrypted: encryptVtopSecret('stored-test-password'),
+    };
+    mockPrisma.userProfile.findUnique.mockResolvedValue(student);
+    const authenticate = vi.fn(async () => ({
+      cookies: [], csrfToken: 'fixture', events: [],
+      captchaRequired: { captchaDataUrl: 'data:image/png;base64,AAAA' },
+    }));
+    setVtopLiveAdapterForTest({ authenticateAndFetchEvents: authenticate, submitEventRegistration: vi.fn() });
+    const connect = { method: 'POST' as const, url: '/api/v1/integration/vtop/connect',
+      headers: { authorization: 'Bearer ' + studentToken } };
+    try {
+      const first = (await app.inject({ ...connect, payload: { username: student.vtopUsername } })).json();
+      expect(first.status).toBe('CAPTCHA_REQUIRED');
+      const background = await app.inject({ ...connect, url: '/api/v1/integration/vtop/sync-events' });
+      expect(background.statusCode).toBe(409);
+      expect(background.json().error.code).toBe('VTOP_CHALLENGE_PENDING');
+
+      mockPrisma.userProfile.findUnique.mockResolvedValue({ ...student, id: 'different-vitsy-account' });
+      const wrongAccount = await app.inject({ ...connect, payload: { challengeId: first.challengeId, captcha: 'AbC1' } });
+      expect(wrongAccount.statusCode).toBe(409);
+      expect(authenticate).toHaveBeenCalledTimes(1);
+      mockPrisma.userProfile.findUnique.mockResolvedValue(student);
+      const final = await app.inject({ ...connect, payload: { challengeId: first.challengeId, captcha: 'AbC1' } });
+      expect(final.statusCode).toBe(409);
+      expect(final.json().error.code).toBe('VTOP_PORTAL_CONTINUATION');
+      expect(final.json()).not.toHaveProperty('challengeId');
+      expect(authenticate).toHaveBeenLastCalledWith(expect.objectContaining({ captcha: 'AbC1', password: 'stored-test-password' }));
+      const replay = await app.inject({ ...connect, payload: { challengeId: first.challengeId, captcha: 'AbC1' } });
+      expect(replay.json().error.code).toBe('VTOP_CHALLENGE_EXPIRED');
+      expect(authenticate).toHaveBeenCalledTimes(2);
+      expect(mockPrisma.userProfile.update).not.toHaveBeenCalled();
+    } finally {
+      setVtopLiveAdapterForTest(null);
+    }
+  });
+
   it('syncs both VTOP feeds for one account and keeps registration on VTOP', async () => {
     const { setVtopLiveAdapterForTest } = await import('../../src/modules/integration/vtop-live.service.js');
     const token = await createTestJwt('supa-student-1', 'aarav@vitstudent.ac.in');
@@ -1256,7 +1592,7 @@ describe('Fastify App Integration & Contracts', () => {
       eventDate: '10-Dec-2026', eventTime: null, registrationDate: null,
     };
     const timetable = {
-      source: 'VTOP', version: 1, semester: 'Winter Semester', capturedAt,
+      source: 'VTOP' as const, version: 1, semester: 'Winter Semester', capturedAt,
       slots: [{
         courseCode: 'BCSE302L', courseTitle: 'Database Systems', slotCode: 'A1', classType: 'TH',
         dayOfWeek: 3, startTime: '08:00', endTime: '08:50', roomCode: 'PRP354',
@@ -1318,6 +1654,7 @@ describe('Fastify App Integration & Contracts', () => {
       const step1Body = step1.json();
       expect(step1Body.status).toBe('CAPTCHA_REQUIRED');
       expect(step1Body.challengeId).toBeTruthy();
+      expect(step1Body).toMatchObject({ username: 'student-login-alias', portal: 'VTOP' });
 
       const changedLogin = await app.inject({
         method: 'POST', url: '/api/v1/integration/vtop/connect', headers: { authorization: `Bearer ${token}` },
@@ -1326,17 +1663,13 @@ describe('Fastify App Integration & Contracts', () => {
       expect(changedLogin.statusCode).toBe(400);
       expect(changedLogin.json().error.message).toContain('previous login');
 
-      // Step 2: submit challengeId + captcha with empty password (should use pending password)
       const step2 = await app.inject({
         method: 'POST',
         url: '/api/v1/integration/vtop/connect',
         headers: { authorization: `Bearer ${token}` },
         payload: {
-          username: 'student-login-alias',
-          password: '',
           challengeId: step1Body.challengeId,
           captcha: 'AB12CD',
-          portal: 'VTOP',
         },
       });
       expect(step2.statusCode).toBe(200);
@@ -1346,6 +1679,9 @@ describe('Fastify App Integration & Contracts', () => {
         syncedEventsCount: 1,
         syncedTimetableSlots: 1,
       });
+      expect(authenticate).toHaveBeenLastCalledWith(expect.objectContaining({
+        password: 'vtop-secret-password', csrfToken: 'csrf-1',
+      }));
 
       mockPrisma.campusEvent.findMany.mockResolvedValueOnce([]);
       const publicFeed = await app.inject({ method: 'GET', url: '/api/v1/events' });

@@ -3,7 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { defaultNsVenueType, nsAcademicBlocks, nsVenueTypes, type NsVenueType } from '../../../shared/ns-options.js';
 import { getPrisma } from '../../lib/prisma.js';
-import { Errors } from '../../lib/errors.js';
+import { AppError, Errors } from '../../lib/errors.js';
 import { createRequireAuth } from '../../plugins/auth.js';
 import { buildPrivacyScopedAutofill, importVtopData } from './integration.service.js';
 import {
@@ -17,7 +17,7 @@ import {
   syncVtopEventsForUser,
   syncVtopAcademicCalendar,
 } from './vtop-live.service.js';
-import { getVtopFeeds, readVtopConnection } from './vtop-student-sync.js';
+import { getVtopFeeds, readVtopConnection, vtopTimetableImport } from './vtop-student-sync.js';
 import {
   fillNsFormWithPlaywright,
   legacyNsVenueTypes,
@@ -37,6 +37,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
 
   async function withVtopOperation<T>(userId: string, operation: () => Promise<T>): Promise<T> {
     if (vtopOperations.has(userId)) throw Errors.conflict('A VTOP request is already running. Try again when it finishes.');
+    if (vtopOperations.size >= 4) throw Errors.serviceUnavailable('VTOP is busy. Try again in a moment.');
     vtopOperations.add(userId);
     try {
       return await operation();
@@ -160,12 +161,14 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     preHandler: [requireAuth],
     schema: {
       tags: ['Integration'],
-      summary: 'List own autofilled form submissions (privacy-scoped to current student)',
+      summary: 'List recent autofilled form submissions for the signed-in student',
+      querystring: z.object({ templateCode: z.string().max(64).optional(), limit: z.coerce.number().int().min(1).max(100).default(30) }),
     },
     handler: async (request) => {
       const prisma = getPrisma();
       const submissions = await prisma.formAutofillSubmission.findMany({
-        where: { userId: request.currentUser!.id },
+        where: { userId: request.currentUser!.id, template: request.query.templateCode ? { code: request.query.templateCode } : undefined },
+        take: request.query.limit,
         include: { template: true },
         orderBy: { createdAt: 'desc' },
       });
@@ -184,7 +187,8 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     handler: async (request, reply) => {
       const user = request.currentUser!;
       reply.header('Cache-Control', 'private, no-store');
-      const hasActiveSession = Boolean(readVtopConnection(user.vtopCookiesEncrypted)?.cookies.length || getLiveVtopSession(user.id));
+      const hasActiveSession = Boolean(readVtopConnection(user.vtopCookiesEncrypted)?.cookies.length ||
+        getLiveVtopSession(user.id, { touch: false }));
       return {
         connected: hasActiveSession || Boolean(user.vtopPasswordEncrypted),
         hasActiveSession,
@@ -206,7 +210,36 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     },
     handler: async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
-      return getVtopFeeds(request.currentUser!);
+      const user = request.currentUser!;
+      const imported = await getPrisma().vtopTimetableImport.findUnique({
+        where: { userId: user.id },
+        select: { snapshot: true },
+      });
+      return getVtopFeeds(user, imported?.snapshot);
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/integration/vtop/timetable/import',
+    preHandler: [requireAuth],
+    bodyLimit: 96 * 1024,
+    schema: {
+      tags: ['Integration'],
+      summary: 'Save selected timetable data to the signed-in VITSY account',
+      body: vtopTimetableImport,
+    },
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const snapshot = { ...request.body, source: 'VTOP', version: 1, capturedAt: new Date().toISOString() };
+      const userId = request.currentUser!.id;
+      await getPrisma().vtopTimetableImport.upsert({
+        where: { userId },
+        create: { userId, snapshot },
+        update: { snapshot },
+        select: { userId: true },
+      });
+      return { imported: true, slotsImported: snapshot.slots.length };
     },
   });
 
@@ -245,22 +278,36 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
       summary: 'Connect VTOP and sync events and timetable, or connect VIT Events Portal for events only',
       body: z
         .object({
-          username: z.string().trim().min(2).max(120),
+          username: z.string().trim().min(2).max(120).optional(),
           password: z.string().max(200).optional().default(''),
           saveCredentials: z.boolean().default(false),
-          portal: z.enum(['VTOP', 'EVENTS_PORTAL']).default('VTOP'),
+          portal: z.enum(['VTOP', 'EVENTS_PORTAL']).optional(),
           challengeId: z.string().uuid().optional(),
           captcha: z.string().trim().min(1).max(20).optional(),
         })
-        .refine((val) => Boolean(val.challengeId) || val.password.length >= 1, {
-          message: 'Password is required when initiating a VTOP connection.',
-          path: ['password'],
+        .refine(value => Boolean(value.challengeId) === Boolean(value.captcha), {
+          message: 'Enter the verification code for the active VTOP challenge.',
+          path: ['captcha'],
+        })
+        .refine(value => Boolean(value.challengeId || value.username), {
+          message: 'Enter your VTOP username to start sign-in.',
+          path: ['username'],
         }),
     },
     handler: async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
       const user = request.currentUser!;
-      return await withVtopOperation(user.id, () => connectVtopAccount(user, request.body));
+      const step = request.body.challengeId ? 'verification' : 'connect';
+      try {
+        const result = await withVtopOperation(user.id, () => connectVtopAccount(user, request.body));
+        request.log.info({ step, outcome: result.status, portal: result.portal }, 'VTOP sign-in result');
+        return result;
+      } catch (error) {
+        if (error instanceof AppError && error.code.startsWith('VTOP_')) {
+          request.log.warn({ code: error.code, step }, 'VTOP sign-in needs attention');
+        }
+        throw error;
+      }
     },
   });
 

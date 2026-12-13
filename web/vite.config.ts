@@ -43,14 +43,16 @@ function localVtopFeed(): Plugin {
     res.setHeader('Cache-Control', 'no-store');
     const timetableLink = req.headers['x-vitsy-timetable-link'];
     const feed = timetable
-      ? handleTimetableRequest(req.method, req.headers.authorization, fetch, timetableLink)
+      ? handleTimetableRequest(req.method, req.headers.authorization, fetch, timetableLink, req.headers.prefer === 'wait')
       : verifyTimetableAccount(req.headers.authorization, fetch).then(async ({ account, status }) =>
         account ? { status: 200, body: await readVtopFeed() } :
           { status, body: { state: 'not-connected', snapshot: null } });
     void feed.then(({ status, body }) => {
+      if (res.destroyed) return;
       res.statusCode = status;
       res.end(JSON.stringify(body));
     }).catch(() => {
+      if (res.destroyed) return;
       res.statusCode = 503;
       res.end(JSON.stringify({ state: 'unavailable', snapshot: null }));
     });

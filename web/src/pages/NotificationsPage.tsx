@@ -1,3 +1,4 @@
+import { vtopUserMessage } from '../../../shared/vtop-feedback.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Bell, Flag, ShieldCheck } from 'lucide-react';
@@ -145,7 +146,7 @@ export function NotificationsPage() {
     let request: AbortController | undefined;
     function refresh() {
       if (document.visibilityState === 'hidden') return;
-      request?.abort();
+      if (request) return;
       request = new AbortController();
       const { signal } = request;
       void apiRequest<{ notifications: NotificationRecord[] }>('/api/v1/notifications', { signal })
@@ -154,14 +155,12 @@ export function NotificationsPage() {
         })
         .catch(() => {
           if (!signal.aborted) log({ text: 'Unable to load notifications.', error: true, key: 'notification-load-failed' });
-        });
+        }).finally(() => { request = undefined; });
     }
     refresh();
-    const timer = window.setInterval(refresh, 30_000);
     window.addEventListener('focus', refresh);
     return () => {
       request?.abort();
-      window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
     };
   }, [session, log]);
@@ -169,7 +168,7 @@ export function NotificationsPage() {
   useEffect(() => {
     for (const alert of notifications.filter(isPortalLog).slice(0, 20).reverse()) {
       log({
-        text: alert.title + (alert.body ? ' · ' + alert.body : ''),
+        text: alert.title + (alert.body ? ' · ' + vtopUserMessage(alert.body) : ''),
         error: alert.eventType === 'NS_AUTOFILL_FAILED' || alert.eventType === 'NS_AUTOFILL_UNCONFIRMED',
         timestamp: alert.createdAt,
         key: 'portal-notification:' + alert.id,
@@ -244,7 +243,7 @@ export function NotificationsPage() {
                       : <span className="dash-meta capitalize">{alert.module.toLowerCase()}</span>}
                   </div>
                   <h2>{alert.title}</h2>
-                  <p className="dash-notification-body">{alert.body}</p>
+                  <p className="dash-notification-body">{vtopUserMessage(alert.body ?? '')}</p>
                   {(reportLink || (!alert.isRead && session)) && <div className="dash-row">
                     {reportLink && <Link to={reportLink} className="dash-button">Review match</Link>}
                     {!alert.isRead && session && (

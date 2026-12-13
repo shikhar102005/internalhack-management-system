@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { DoorOpen } from 'lucide-react';
+import { hostelWhatsAppPhonePattern, normalizeHostelWhatsAppPhone } from '../../../shared/hostel-whatsapp-phone.ts';
 import { usePageLog } from './PageLog.tsx';
 import {
   apiRequest,
@@ -13,12 +14,12 @@ interface HostelRoomSetupCardProps {
   onSaved: (nextSession: StoredSession) => void;
 }
 
+export function hasSavedHostelRoom(session: StoredSession | null): boolean {
+  return Boolean(session?.user.hostelBlock?.trim() && session?.user.roomNumber?.trim());
+}
+
 export function hasSavedHostelLocation(session: StoredSession | null): boolean {
-  return Boolean(
-    session?.user.hostelBlock?.trim() &&
-      session?.user.roomNumber?.trim() &&
-      session?.user.phone?.trim()
-  );
+  return hasSavedHostelRoom(session) && Boolean(session?.user.phone?.trim());
 }
 
 export function useSyncedHostelSession(): [
@@ -36,28 +37,31 @@ export function useSyncedHostelSession(): [
   useEffect(() => {
     const current = getStoredSession();
     if (!current) return;
-    let active = true;
+    const controller = new AbortController();
     apiRequest<{
       user?: {
         hostelBlock?: string | null;
         roomNumber?: string | null;
         phone?: string | null;
       };
-    }>('/api/v1/auth/me')
+    }>('/api/v1/auth/me', { signal: controller.signal })
       .then((res) => {
-        if (!active || !res.user) return;
-        const nextBlock = res.user.hostelBlock ?? current.user.hostelBlock ?? null;
-        const nextRoom = res.user.roomNumber ?? current.user.roomNumber ?? null;
-        const nextPhone = res.user.phone ?? current.user.phone ?? null;
+        const stored = getStoredSession();
+        if (controller.signal.aborted || !res.user || stored?.user.id !== current.user.id ||
+            stored.user.hostelBlock !== current.user.hostelBlock || stored.user.roomNumber !== current.user.roomNumber ||
+            stored.user.phone !== current.user.phone) return;
+        const nextBlock = res.user.hostelBlock === undefined ? current.user.hostelBlock ?? null : res.user.hostelBlock;
+        const nextRoom = res.user.roomNumber === undefined ? current.user.roomNumber ?? null : res.user.roomNumber;
+        const nextPhone = res.user.phone === undefined ? current.user.phone ?? null : res.user.phone;
         if (
           nextBlock !== (current.user.hostelBlock ?? null) ||
           nextRoom !== (current.user.roomNumber ?? null) ||
           nextPhone !== (current.user.phone ?? null)
         ) {
           const updated: StoredSession = {
-            ...current,
+            ...stored,
             user: {
-              ...current.user,
+              ...stored.user,
               hostelBlock: nextBlock,
               roomNumber: nextRoom,
               phone: nextPhone,
@@ -70,10 +74,8 @@ export function useSyncedHostelSession(): [
       .catch(() => {
         // Non-critical if backend offline or mocked without /auth/me
       });
-    return () => {
-      active = false;
-    };
-  }, []);
+    return () => controller.abort();
+  }, [session?.user.id]);
 
   return [session, setSession];
 }
@@ -86,7 +88,7 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
   const [error, setError] = useState('');
   const log = usePageLog();
 
-  if (!session || hasSavedHostelLocation(session)) {
+  if (!session || hasSavedHostelRoom(session)) {
     return null;
   }
 
@@ -95,8 +97,8 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
     if (!session || saving) return;
     const trimmedBlock = hostelBlock.trim();
     const trimmedRoom = roomNumber.trim();
-    const trimmedPhone = phone.trim();
-    if (!trimmedBlock || !trimmedRoom || trimmedPhone.length < 7) {
+    const trimmedPhone = normalizeHostelWhatsAppPhone(phone);
+    if (!trimmedBlock || !trimmedRoom || !hostelWhatsAppPhonePattern.test(trimmedPhone)) {
       setError('Please enter your hostel block, room number, and a valid WhatsApp phone number.');
       return;
     }
@@ -183,6 +185,7 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
           <span>WhatsApp phone number</span>
           <input
             type="tel"
+            autoComplete="tel"
             required
             minLength={7}
             maxLength={20}
@@ -196,7 +199,7 @@ export function HostelRoomSetupCard({ session, onSaved }: HostelRoomSetupCardPro
 
       <button
         type="submit"
-        disabled={saving || !hostelBlock.trim() || !roomNumber.trim() || phone.trim().length < 7}
+        disabled={saving || !hostelBlock.trim() || !roomNumber.trim() || !hostelWhatsAppPhonePattern.test(normalizeHostelWhatsAppPhone(phone))}
         className="dash-button dash-primary justify-self-start"
       >
         {saving ? 'Saving...' : 'Save Block & Room'}

@@ -1,36 +1,39 @@
-import { createRequire } from 'node:module';
-import { readFile } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { hostelWhatsAppPhonePattern, normalizeHostelWhatsAppPhone } from '../../../shared/hostel-whatsapp-phone.js';
 import { env } from '../../config/env.js';
-import { Errors } from '../../lib/errors.js';
+import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAdmin } from '../../lib/supabase.js';
-import { createRequireAuth, requireRole } from '../../plugins/auth.js';
-import { buildHostelNotification, createHostelRequest } from './hostel.service.js';
+import { createRequireAuth } from '../../plugins/auth.js';
+import { buildHostelNotification, createHostelRequest, findHostelRequest, hostelDeliverySelection, hostelDeliveryStatus } from './hostel.service.js';
 import {
-  checkWhatsAppGroupMember,
-  configureWhatsAppGroup,
-  createNotificationChannel,
-  DELIVERY_UNCONFIRMED,
-  WhatsAppMembershipUnavailable,
+  getHostelMembership,
+  getWhatsAppGroupInvite,
 } from './notification-channel.js';
-import { hostelTestPage } from './hostel-test-page.js';
+import { registerHostelAdminRoutes } from './hostel-admin.routes.js';
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-const require = createRequire(import.meta.url);
-const qrDecoderScript = readFile(require.resolve('jsqr'), 'utf8');
 const PHOTO_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const cleaningBodySchema = z.preprocess(
   (value) => value === null || value === undefined ? {} : value,
-  z.object({}).strict()
+  z.object({ requestId: z.string().uuid().optional() }).strict()
 );
 const maintenanceBodySchema = z.object({
+  requestId: z.string().uuid().optional(),
   category: z.enum(['ELECTRICAL', 'PLUMBING', 'CARPENTRY', 'INTERNET', 'OTHER']),
   description: z.string().trim().min(1).max(140),
   photoPath: z.string().min(1).max(500).optional(),
 }).strict();
+const verificationBodySchema = z.preprocess(
+  value => value ?? {},
+  z.object({
+    phone: z.string().trim().max(24).transform(normalizeHostelWhatsAppPhone)
+      .pipe(z.string().regex(hostelWhatsAppPhonePattern, 'Enter a valid WhatsApp number with its country code.'))
+      .optional(),
+  }).strict()
+);
 
 async function verifyPhotoUpload(userId: string, photoPath: string): Promise<void> {
   const expectedPrefix = `hostel/${userId}/`;
@@ -70,6 +73,15 @@ function hostelRequestResponse<T extends { room: string }>(request: T) {
   return { ...request, roomNumber: request.room };
 }
 
+function hostelWriteResponse(
+  request: { room: string; outbox?: Parameters<typeof hostelDeliveryStatus>[0] },
+  awaitingMembership = false,
+) {
+  const { outbox, ...ticket } = request;
+  const deliveryStatus = hostelDeliveryStatus(outbox);
+  return { request: hostelRequestResponse({ ...ticket, deliveryStatus }), deliveryStatus, awaitingMembership };
+}
+
 async function requireHostelMemberLocation(
   user: { hostelBlock?: string | null; roomNumber?: string | null; phone?: string | null },
   target: 'cleaning' | 'maintenance'
@@ -83,35 +95,79 @@ async function requireHostelMemberLocation(
     );
   }
 
-  if (env.WHATSAPP_SENDER_URL && env.WHATSAPP_SENDER_SECRET) {
-    let membership: { inGroup: boolean };
-    try {
-      membership = await checkWhatsAppGroupMember({ target, phone });
-    } catch (err) {
-      if (err instanceof WhatsAppMembershipUnavailable) return { hostelBlock, roomNumber, awaitingMembership: true };
-      throw Errors.serviceUnavailable(
-        err instanceof Error ? err.message : 'Unable to verify WhatsApp group membership.'
-      );
-    }
-    if (!membership.inGroup) {
-      throw Errors.forbidden(
-        'Your phone number is not in the hostel WhatsApp group. Please join the group first.'
-      );
-    }
+  const membership = await getHostelMembership({ target, phone });
+  if (membership === 'not_member') {
+    throw Errors.forbidden('Join the hostel WhatsApp group with your saved number, then try again.');
   }
-
-  return { hostelBlock, roomNumber, awaitingMembership: false };
+  return { hostelBlock, roomNumber, awaitingMembership: membership === 'unavailable' };
 }
 
 export async function registerHostelRoutes(app: FastifyInstance): Promise<void> {
   const requireAuth = createRequireAuth();
   const typed = app.withTypeProvider<ZodTypeProvider>();
-  const enableHostelTestPage =
-    env.NODE_ENV !== 'production' || env.HOSTEL_TEST_UI_ENABLED;
-  const testSendPreHandlers =
-    env.NODE_ENV === 'production'
-      ? [requireAuth, requireRole('ADMIN')]
-      : [requireAuth];
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/hostel/verify-whatsapp',
+    preHandler: [requireAuth],
+    config: { rateLimit: { ...hostelRequestRateLimit(), groupId: 'hostel-verification' } },
+    schema: {
+      tags: ['Hostel'],
+      summary: 'Save or verify the student’s phone number against both hostel WhatsApp groups',
+      body: verificationBodySchema,
+    },
+    handler: async (request, reply) => {
+      const user = request.currentUser!;
+      const phone = request.body.phone ?? normalizeHostelWhatsAppPhone(user.phone ?? '');
+      if (!hostelWhatsAppPhonePattern.test(phone)) {
+        throw Errors.badRequest('Save a valid WhatsApp phone number before verifying membership.');
+      }
+      reply.header('Cache-Control', 'private, no-store');
+      if (request.body.phone && request.body.phone !== user.phone) {
+        await getPrisma().userProfile.update({
+          where: { id: user.id },
+          data: { phone },
+          select: { id: true },
+        });
+      }
+      const [cleaning, maintenance] = await Promise.all([
+        getHostelMembership({ target: 'cleaning', phone, refresh: true }),
+        getHostelMembership({ target: 'maintenance', phone, refresh: true }),
+      ]);
+      return {
+        phone,
+        cleaning: { status: cleaning, inviteUrl: env.HOSTEL_CLEANING_INVITE_URL ?? null },
+        maintenance: { status: maintenance, inviteUrl: env.HOSTEL_MAINTENANCE_INVITE_URL ?? null },
+      };
+    },
+  });
+
+  typed.route({
+    method: 'POST',
+    url: '/api/v1/hostel/groups/:target/join-link',
+    preHandler: [requireAuth],
+    config: { rateLimit: { ...hostelRequestRateLimit(), groupId: 'hostel-join-link' } },
+    schema: {
+      tags: ['Hostel'],
+      summary: 'Get an invitation for one of the configured hostel WhatsApp groups',
+      params: z.object({ target: z.enum(['cleaning', 'maintenance']) }),
+    },
+    handler: async (request, reply) => {
+      const student = request.currentUser!;
+      if (!student.hostelBlock?.trim() || !student.roomNumber?.trim() ||
+          !hostelWhatsAppPhonePattern.test(normalizeHostelWhatsAppPhone(student.phone ?? ''))) {
+        throw Errors.conflict('Save your hostel room and WhatsApp number before requesting a group invite.');
+      }
+      reply.header('Cache-Control', 'private, no-store');
+      const result = await getWhatsAppGroupInvite(request.params.target);
+      switch (result.status) {
+        case 'ready': return { inviteUrl: result.inviteUrl };
+        case 'permission':
+          throw new AppError(409, 'HOSTEL_INVITE_PERMISSION', 'Ask a hostel group admin for an invite. The linked WhatsApp account could not get one.');
+        case 'unavailable':
+          throw Errors.serviceUnavailable('WhatsApp invites are unavailable right now. Try again when the sender reconnects.');
+      }
+    },
+  });
 
   typed.route({
     method: 'POST',
@@ -125,6 +181,8 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
     },
     handler: async (request, reply) => {
       const user = request.currentUser!;
+      const prior = await findHostelRequest(user.id, request.body.requestId, 'CLEANING');
+      if (prior) return hostelWriteResponse(prior);
       const { hostelBlock, roomNumber, awaitingMembership } = await requireHostelMemberLocation(user, 'cleaning');
 
       const notification = buildHostelNotification({
@@ -134,13 +192,14 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
       });
       const created = await createHostelRequest({
         type: 'CLEANING',
+        id: request.body.requestId,
         userId: user.id,
         roomNumber,
         notification,
         awaitingMembership,
       });
       reply.code(201);
-      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const, awaitingMembership };
+      return hostelWriteResponse(created, awaitingMembership);
     },
   });
 
@@ -156,6 +215,8 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
     },
     handler: async (request, reply) => {
       const user = request.currentUser!;
+      const prior = await findHostelRequest(user.id, request.body.requestId, 'MAINTENANCE');
+      if (prior) return hostelWriteResponse(prior);
       const { hostelBlock, roomNumber, awaitingMembership } = await requireHostelMemberLocation(user, 'maintenance');
 
       if (request.body.photoPath) await verifyPhotoUpload(user.id, request.body.photoPath);
@@ -168,6 +229,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
       });
       const created = await createHostelRequest({
         type: 'MAINTENANCE',
+        id: request.body.requestId,
         userId: user.id,
         roomNumber,
         category: request.body.category,
@@ -177,7 +239,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
         awaitingMembership,
       });
       reply.code(201);
-      return { request: hostelRequestResponse(created), deliveryStatus: 'PENDING' as const, awaitingMembership };
+      return hostelWriteResponse(created, awaitingMembership);
     },
   });
 
@@ -187,120 +249,25 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
     preHandler: [requireAuth],
     schema: {
       tags: ['Hostel'],
+      querystring: z.object({ limit: z.coerce.number().int().min(1).max(50).default(20) }),
       summary: 'List the authenticated student’s hostel requests and delivery status',
     },
-    handler: async (request) => {
+    handler: async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
       const requests = await getPrisma().hostelRequest.findMany({
         where: { userId: request.currentUser!.id },
-        include: { outbox: { select: { status: true, whatsappMessageId: true, lastError: true } } },
-        orderBy: { createdAt: 'desc' },
+        include: { outbox: { select: hostelDeliverySelection } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: request.query.limit,
       });
       return {
         requests: requests.map(({ outbox, ...hostelRequest }) => ({
           ...hostelRequestResponse(hostelRequest),
-          deliveryStatus: outbox?.status === 'SENT' && !outbox.whatsappMessageId || outbox?.lastError === DELIVERY_UNCONFIRMED
-            ? 'UNCONFIRMED'
-            : outbox?.status === 'PENDING' && outbox.whatsappMessageId
-              ? 'AWAITING_CONFIRMATION'
-              : outbox?.status ?? 'PENDING',
+          deliveryStatus: hostelDeliveryStatus(outbox),
         })),
       };
     },
   });
 
-  if (enableHostelTestPage) {
-    app.route({
-      method: 'GET',
-      url: '/hostel-test',
-      schema: {
-        tags: ['Hostel'],
-        summary: 'Open the development WhatsApp test page',
-        security: [],
-      },
-      handler: async (_request, reply) =>
-        reply.type('text/html; charset=utf-8').send(hostelTestPage),
-    });
-
-    app.route({
-      method: 'GET',
-      url: '/hostel-test/qr-decoder.js',
-      schema: {
-        tags: ['Hostel'],
-        summary: 'Serve the locally bundled QR image decoder',
-        security: [],
-      },
-      handler: async (_request, reply) =>
-        reply
-          .type('application/javascript; charset=utf-8')
-          .header('cache-control', 'public, max-age=3600')
-          .send(await qrDecoderScript),
-    });
-
-    typed.route({
-      method: 'POST',
-      url: '/api/v1/hostel/groups/:target/invite',
-      preHandler: [requireAuth, requireRole('ADMIN')],
-      schema: {
-        tags: ['Hostel'],
-        summary: 'Configure a WhatsApp group from its invite QR (admin only)',
-        params: z.object({ target: z.enum(['cleaning', 'maintenance']) }),
-        body: z.object({
-          inviteUrl: z.string().url().refine((value) => {
-            try {
-              const url = new URL(value);
-              return (
-                url.protocol === 'https:' &&
-                url.hostname === 'chat.whatsapp.com' &&
-                url.pathname.split('/').filter(Boolean).length === 1
-              );
-            } catch {
-              return false;
-            }
-          }, 'Must be a WhatsApp group invite URL'),
-        }).strict(),
-      },
-      handler: async (request) => {
-        try {
-          await configureWhatsAppGroup({
-            target: request.params.target,
-            inviteUrl: request.body.inviteUrl,
-          });
-        } catch {
-          throw Errors.serviceUnavailable('Unable to configure the WhatsApp group. Check sender readiness.');
-        }
-        return { status: 'configured' as const, target: request.params.target };
-      },
-    });
-
-    typed.route({
-      method: 'POST',
-      url: '/api/v1/hostel/test-delivery',
-      preHandler: testSendPreHandlers,
-      config: {
-        rateLimit: {
-          max: 1,
-          timeWindow: '1 hour',
-          groupId: 'hostel-test-delivery',
-          hook: 'preHandler',
-          keyGenerator: (request) => request.currentUser?.id ?? request.ip,
-        },
-      },
-      schema: {
-        tags: ['Hostel'],
-        summary: 'Send a one-off WhatsApp test message (admin-only in enabled production)',
-        body: z.object({
-          target: z.enum(['cleaning', 'maintenance']),
-          text: z.string().trim().min(1).max(140),
-        }).strict(),
-      },
-      handler: async (request) => {
-        try {
-          const receipt = await createNotificationChannel().send(request.body);
-          return { status: receipt.status, target: request.body.target };
-        } catch {
-          throw Errors.serviceUnavailable('WhatsApp test delivery failed; check sender readiness.');
-        }
-      },
-    });
-  }
+  registerHostelAdminRoutes(app);
 }

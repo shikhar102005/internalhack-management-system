@@ -48,7 +48,7 @@ interface RequestState<T> {
   failed?: boolean;
 }
 
-export function useAcademicRequest<T>(path: string | null, token: string | undefined, revision: number) {
+export function useAcademicRequest<T>(path: string | null, token: string | undefined, revision = 0) {
   const key = JSON.stringify([path, token, revision]);
   const [result, setResult] = useState<RequestState<T>>();
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { vtopOfficialLoginUrl, vtopUserMessage } from '../../../shared/vtop-feedback.ts';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, FileSearch, Play, Upload } from 'lucide-react';
@@ -191,14 +192,14 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
         log({ text: 'Late-hour application sent to VTOP.' });
       } else if (res.status === 'UNCONFIRMED' || res.status === 'IN_PROGRESS') {
         setSubmitted(true);
-        log({ text: res.message, error: true });
+        log({ text: vtopUserMessage(res.message), error: true });
       } else {
-        log({ text: res.message, error: true });
+        log({ text: vtopUserMessage(res.message), error: true });
         if (res.sessionExpired) setVtopConnected(false);
         if (res.status === 'FAILED') submissionAttempt.current = null;
       }
       if (res.portalMessage && res.portalMessage !== res.message) {
-        log({ text: 'VTOP: ' + res.portalMessage });
+        log({ text: 'VTOP: ' + vtopUserMessage(res.portalMessage) });
       }
       applyVtopStatus(await fetchVtopStatus());
     } catch (err: unknown) {
@@ -407,6 +408,7 @@ function NsAutofillWorkspace({ session }: { session: StoredSession | null }) {
                 <Play aria-hidden="true" />
                 <span>{filling ? 'Applying on VTOP…' : 'Apply on VTOP'}</span>
               </button>
+              <a className="dash-button" href={vtopOfficialLoginUrl} target="_blank" rel="noreferrer">Open VTOP</a>
             </div>
           </form>
         </div>
@@ -424,7 +426,7 @@ export function NsSubmissionHistory() {
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
-    void apiRequest<{ submissions: SubmissionRecord[] }>('/api/v1/integration/forms/submissions', {
+    void apiRequest<{ submissions: SubmissionRecord[] }>('/api/v1/integration/forms/submissions?templateCode=NS_LATE_HOUR', {
       token, signal: controller.signal, cache: 'no-store',
     }).then(({ submissions }) => {
       if (!controller.signal.aborted) setRecords(submissions.filter((record) => record.template?.code === 'NS_LATE_HOUR'));

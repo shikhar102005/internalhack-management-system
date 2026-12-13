@@ -3,7 +3,7 @@
 **IEEE CS Internal Hackathon — Track 03: Campus Innovation & Student Solutions**
 **Team:** IEEE Huss Huss Huss
 
-A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** backend centralizing 7 everyday VIT campus services behind one unified authentication layer, VTOP importer, privacy-scoped form autofill, and a 2-tier requirement-first smart notification engine.
+A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** backend centralizing 8 everyday VIT campus services behind one unified authentication layer, VTOP importer, privacy-scoped form autofill, and a 2-tier requirement-first smart notification engine.
 
 ---
 
@@ -17,11 +17,12 @@ A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** bac
 | **4. Academics** | Multi-faculty Shared Notes repository, course Study Groups, Timetable Free-Slot Detector + productive recommendations | `GET /api/v1/academics/notes`, `GET /api/v1/academics/timetable/free-slots` |
 | **5. Transportation** | Google Maps place search and traffic-aware driving routes, separate auto and cab fares from published Vellore tariffs and provider links, static campus route schedules | `POST /api/v1/transport/places/search`, `GET /api/v1/transport/fares`, `POST /api/v1/transport/cabs/compare`, `GET /api/v1/transport/routes` |
 | **6. Events & Communities** | Clubs, Events with atomic capacity-checked registrations, student Meetups | `GET /api/v1/events`, `POST /api/v1/events/:id/register`, `POST /api/v1/events/meetups` |
+| **7. Hostel** | Room setup, student WhatsApp membership check, cleaning and maintenance with a durable delivery queue | `POST /api/v1/hostel/verify-whatsapp`, `POST /api/v1/hostel/cleaning`, `GET /api/v1/hostel/requests` |
 | **8. Campus Services** | Laundry machine status (automated webhook + manual staff/student updates) & Campus Directory | `GET /api/v1/services/laundry`, `POST /api/v1/services/laundry/:id/webhook`, `GET /api/v1/services/directory` |
 | **Cross-Platform Integration** | Supabase Auth (`jose` ES256 JWKS + HS256), VTOP JSON/HTML timetable importer, privacy-scoped Form Autofill | `POST /api/v1/auth/login`, `POST /api/v1/integration/vtop/import`, `POST /api/v1/integration/forms/autofill` |
 | **Cross-Platform Notifications** | **Tier 1** active user requirements ranked first; **Tier 2** user-set module priority tie-breaker; SSE + Supabase Realtime | `GET /api/v1/notifications`, `GET /api/v1/notifications/stream`, `PUT /api/v1/notifications/preferences` |
 
-> **Scope Notes:** Module 7 (Hostel & Accommodation) and live shuttle tracking are intentionally excluded per project review notes.
+Campus transport shows the published shuttle schedule. See the [repo map and production audit](docs/production-audit.md) for service ownership, troubleshooting, and verification.
 
 ---
 
@@ -35,6 +36,8 @@ A modular **TypeScript + Fastify v5 + Prisma 7 + Zod + Supabase PostgreSQL** bac
 ---
 
 ## Local Setup & Supabase Connection
+
+Use Node.js 24.15 or newer in the Node 24 line, or Node.js 26, for the frontend test dependencies.
 
 1. **Install dependencies & generate Prisma Client:**
    ```bash
@@ -74,7 +77,7 @@ Transport uses Google for place search, road distance and traffic-aware driving 
 
 Use the connection strings from your project’s **Connect** panel for the root `.env`. `DATABASE_URL` is what Fastify uses through Prisma at runtime. `DIRECT_URL` is used by the Prisma migration and seed commands when set. For a local PostgreSQL instance, both can point to the same development database. [Supabase Prisma connection guide](https://supabase.com/docs/guides/database/prisma)
 
-After starting the backend, open [database readiness](http://localhost:3000/health/db). `200` means Prisma reached PostgreSQL and the Academics and Utilities tables exist. `503` with `schema_missing` means PostgreSQL is reachable and the required tables are missing. `503` with `unavailable` means the database check failed. The regular `/health` checks the API process independently.
+After starting the backend, open [database readiness](http://localhost:3000/health/db). `200` means Prisma reached PostgreSQL and the Academics, Utilities, VTOP, and Hostel schema checks passed. `503` with `schema_missing` means PostgreSQL is reachable and the required schema is incomplete. `503` with `unavailable` means the database check failed. The regular `/health` checks the API process independently.
 
 Check the actual page endpoints with `GET /api/v1/academics/notes` and `GET /api/v1/utilities/lost-found`. These should return `200` with JSON, including when the database has no posts. Write operations require a bearer token. Configure Supabase Auth for sign-in and Supabase Storage for PDF uploads.
 

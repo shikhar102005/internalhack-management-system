@@ -1,6 +1,11 @@
-import { useEffect, useState } from 'react';
+import {
+  vtopCredentialsRejectedMessage, vtopImageRejectedMessage, vtopOfficialLoginUrl, vtopPasswordRequiredMessage,
+  vtopPortalContinuationMessage, vtopRetryMessage, vtopVerificationMessage,
+} from '../../../shared/vtop-feedback.ts';
+import { useEffect, useEffectEvent, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, CheckCircle2, KeyRound, Lock, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { CalendarDays, CheckCircle2, Eye, EyeOff, KeyRound, Lock, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { VtopTimetableImport } from './VtopTimetableImport.tsx';
 import {
   apiRequest,
   getStoredSession,
@@ -19,17 +24,20 @@ interface VtopConnectPanelProps {
   compact?: boolean;
 }
 
-function fetchVtopStatus() {
-  return apiRequest<VtopStatusResponse>('/api/v1/integration/vtop/status').catch(() => null);
+function fetchVtopStatus(signal: AbortSignal) {
+  return apiRequest<VtopStatusResponse>('/api/v1/integration/vtop/status', { signal }).catch(() => null);
 }
 
 export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanelProps) {
   const session = getStoredSession();
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
   const userId = session?.user.id;
   const [status, setStatus] = useState<VtopStatusResponse | null>(null);
-  const [portal, setPortal] = useState<'VTOP' | 'EVENTS_PORTAL'>('VTOP');
-  const [username, setUsername] = useState(session?.user.regNo ?? '');
+  const [draft, setDraft] = useState<{ portal: VtopStatusResponse['portal']; username: string }>();
+  const [statusRefresh, setStatusRefresh] = useState(0);
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const passwordId = useId();
   const [saveCredentials, setSaveCredentials] = useState(false);
   const [captchaText, setCaptchaText] = useState('');
   const [clearing, setClearing] = useState(false);
@@ -39,42 +47,51 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
 
   const syncState = useVtopSyncState();
   const busy = syncState.busy || clearing;
-  const challengeId = syncState.challengeId;
-  const captchaDataUrl = syncState.captchaDataUrl;
+  const challenge = syncState.challenge?.ownerId === userId ? syncState.challenge : null;
+  const challengeId = challenge?.id;
+  const captchaDataUrl = challenge?.image;
+  const portal = challenge?.portal ?? draft?.portal ?? status?.portal ?? 'VTOP';
+  const username = challenge?.username ?? draft?.username ?? status?.vtopUsername ?? session?.user.regNo ?? '';
   const error = localError || syncState.error;
+  const needsPortalSignIn = error === vtopVerificationMessage || error === vtopPortalContinuationMessage;
+  const needsPassword = error === vtopPasswordRequiredMessage || error === vtopCredentialsRejectedMessage;
+  const showRecovery = needsPortalSignIn || (portal === 'VTOP' &&
+    (error === vtopRetryMessage || error === vtopImageRejectedMessage || error === vtopCredentialsRejectedMessage));
+  const hasStoredConnection = Boolean(!needsPassword && status?.portal === portal &&
+    status.vtopUsername?.toUpperCase() === username.trim().toUpperCase() &&
+    (status.hasActiveSession || status.savedCredentials));
   const notice = localNotice || syncState.notice;
-
-  async function loadStatus() {
-    const nextStatus = await fetchVtopStatus();
-    if (nextStatus) setStatus(nextStatus);
-  }
 
   function startNewLogin() {
     resetVtopSyncChallenge();
     setCaptchaText('');
     setPassword('');
+    setPasswordVisible(false);
     setLocalError('');
     setLocalNotice('');
     clearVtopSyncFeedback();
   }
 
-  useEffect(() => {
-    if (!userId) return;
-    let active = true;
-    void fetchVtopStatus().then((nextStatus) => {
-      if (!active || !nextStatus) return;
-      setStatus(nextStatus);
-      if (nextStatus.vtopUsername) setUsername(nextStatus.vtopUsername);
-      if (nextStatus.portal) setPortal(nextStatus.portal);
-    });
-    return () => {
-      active = false;
-    };
-  }, [userId, syncState.statusVersion]);
+  function selectPortal(nextPortal: VtopStatusResponse['portal']) {
+    startNewLogin();
+    const signedInUsername = nextPortal === 'EVENTS_PORTAL' ? session?.user.vitEmail : session?.user.regNo;
+    const nextUsername = status?.portal === nextPortal ? status.vtopUsername ?? signedInUsername : signedInUsername;
+    setDraft({ username: nextUsername ?? '', portal: nextPortal });
+  }
 
   useEffect(() => {
+    if (!userId) return;
+    const controller = new AbortController();
+    void fetchVtopStatus(controller.signal).then(nextStatus => {
+      if (!controller.signal.aborted && nextStatus) setStatus(nextStatus);
+    });
+    return () => controller.abort();
+  }, [userId, statusRefresh, syncState.statusVersion]);
+
+  const notifySynced = useEffectEvent(() => onSynced?.());
+  useEffect(() => {
     if (syncState.statusVersion > 0) {
-      onSynced?.();
+      notifySynced();
     }
   }, [syncState.statusVersion]);
 
@@ -84,20 +101,13 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
     setLocalError('');
     setLocalNotice('');
     clearVtopSyncFeedback();
+    setDraft({ username, portal });
+    setPasswordVisible(false);
 
-    const res = await runVtopConnect({
-      username,
-      password,
-      saveCredentials,
-      portal,
-      challengeId,
-      captcha: captchaText,
-    });
+    const res = await runVtopConnect(challengeId ? { challengeId, captcha: captchaText } :
+      { username, password, saveCredentials, portal });
 
-    if (res.captchaRequired) {
-      setCaptchaText('');
-      setPassword('');
-    } else if (res.ok) {
+    if (res.captchaRequired || res.ok || res.needsPortalSignIn) {
       setCaptchaText('');
       setPassword('');
     }
@@ -126,11 +136,13 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
     try {
       await apiRequest('/api/v1/integration/vtop/credentials', { method: 'DELETE' });
       setStatus(null);
+      setDraft(undefined);
       resetVtopSyncChallenge();
       setCaptchaText('');
       setPassword('');
+      setPasswordVisible(false);
       setLocalNotice('VTOP disconnected. Saved credentials and synced data were removed.');
-      await loadStatus();
+      setStatusRefresh(value => value + 1);
     } catch (err: unknown) {
       setLocalError(err instanceof Error ? err.message : 'Could not clear VTOP credentials');
     } finally {
@@ -161,10 +173,10 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
           <h2>VTOP Live Portal Connector</h2>
           {status?.connected ? (
             <span className="dash-chip dash-chip-good">
-              {status.savedCredentials ? 'Saved & Connected' : 'Session Connected'}
+              {status.hasActiveSession ? 'Session saved' : 'Credentials saved'}
             </span>
           ) : (
-            <span className="dash-chip dash-chip-warn">Credentials Needed</span>
+            <span className="dash-chip dash-chip-warn">Live connection inactive</span>
           )}
         </div>
 
@@ -234,7 +246,18 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
         </div>
       )}
 
-      {error && (
+      {showRecovery && (
+        <div className="dash-feedback" role="status">
+          <p>{error}</p>
+          <div className="dash-row">
+            <a className="dash-button" href={vtopOfficialLoginUrl} target="_blank" rel="noreferrer">Open VTOP Student Portal</a>
+            {local && <Link className="dash-button" to="/dashboard/academics?view=timetable">Sync timetable in Chrome</Link>}
+          </div>
+        </div>
+      )}
+      <VtopTimetableImport showPortalLink={!showRecovery} />
+
+      {error && !showRecovery && (
         <div role="alert" className="dash-feedback dash-error dash-row">
           <ShieldAlert aria-hidden="true" />
           <span>{error}</span>
@@ -242,12 +265,12 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
       )}
 
       {notice && (
-        <div className="dash-feedback dash-row">
+        <div className="dash-feedback dash-row" role="status">
           <CheckCircle2 aria-hidden="true" />
           <span>{notice}</span>
         </div>
       )}
-      {(!status?.connected || !compact || Boolean(captchaDataUrl)) && (
+      {(!status?.connected || !compact || showRecovery || needsPassword || Boolean(challenge)) && (
         <form onSubmit={(e) => void handleConnect(e)} className="dash-form">
           <div className="dash-form-fields">
             <label>
@@ -255,7 +278,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
               <select
                 value={portal}
                 disabled={busy || Boolean(challengeId)}
-                onChange={(e) => setPortal(e.target.value as 'VTOP' | 'EVENTS_PORTAL')}
+                onChange={(e) => selectPortal(e.target.value as VtopStatusResponse['portal'])}
               >
                 <option value="VTOP">VTOP Student Portal</option>
                 <option value="EVENTS_PORTAL">VIT Events Portal (events.vit.ac.in)</option>
@@ -271,24 +294,36 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
                 required
                 readOnly={busy || Boolean(challengeId)}
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => setDraft({ username: e.target.value, portal })}
                 placeholder={portal === 'VTOP' ? '23BCE1042' : 'name@vitstudent.ac.in'}
               />
             </label>
 
-            {!challengeId && <label>
-              <span>VTOP Password</span>
-              <input
-                type="password"
-                name="password"
-                autoComplete="current-password"
-                required
-                readOnly={busy}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter VTOP password"
-              />
-            </label>}
+            {!challengeId && <div className="dash-form">
+              <label htmlFor={passwordId}>VTOP Password</label>
+              <div className="dash-password-control">
+                <input
+                  id={passwordId}
+                  className="dash-input"
+                  type={passwordVisible ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="current-password"
+                  required={!hasStoredConnection}
+                  readOnly={busy}
+                  value={password}
+                  onChange={(e) => {
+                    if (!draft) setDraft({ username, portal });
+                    setPassword(e.target.value);
+                  }}
+                  placeholder={hasStoredConnection ? 'Optional for a saved connection' : 'Enter VTOP password'}
+                />
+                <button type="button" className="dash-button" aria-controls={passwordId} disabled={busy}
+                  onClick={() => setPasswordVisible(visible => !visible)}>
+                  {passwordVisible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                  {passwordVisible ? 'Hide password' : 'Show password'}
+                </button>
+              </div>
+            </div>}
           </div>
 
           {(challengeId || captchaDataUrl) && (
@@ -297,7 +332,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
                 <img
                   src={captchaDataUrl}
                   alt="VTOP CAPTCHA"
-                  className="h-12 border-2 border-[#111] bg-white px-2"
+                  className="h-auto max-w-full border-2 border-[#111] bg-white"
                 />
               )}
               <div className="min-w-[180px] flex-1">
@@ -307,7 +342,10 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
                     type="text"
                     required
                     value={captchaText}
-                    onChange={(e) => setCaptchaText(e.target.value.toUpperCase())}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    onChange={(e) => setCaptchaText(e.target.value)}
                     placeholder="Type characters shown"
                     className="dash-input font-mono-tabular"
                   />
@@ -325,8 +363,8 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
               <input
                 id="vtop-save-creds"
                 type="checkbox"
-                checked={saveCredentials}
-                disabled={busy || Boolean(challengeId)}
+                checked={password || challengeId ? saveCredentials : hasStoredConnection && Boolean(status?.savedCredentials)}
+                disabled={busy || Boolean(challengeId) || !password}
                 onChange={(e) => setSaveCredentials(e.target.checked)}
                 className="h-4 w-4 accent-[#111]"
               />
@@ -338,7 +376,7 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
 
             <button
               type="submit"
-              disabled={busy || !username.trim()}
+              disabled={busy || (challengeId ? !captchaText.trim() : !username.trim() || (!password && !hasStoredConnection))}
               className="dash-button dash-primary"
             >
               {busy

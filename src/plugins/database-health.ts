@@ -43,7 +43,7 @@ export function registerDatabaseHealth(app: FastifyInstance) {
               AND to_regclass('public.marketplace_items') IS NOT NULL
               AND to_regclass('public.collaborator_posts') IS NOT NULL
               AND to_regclass('public.collaborator_interests') IS NOT NULL AS utilities,
-            (
+            to_regclass('public.vtop_timetable_imports') IS NOT NULL AND (
               SELECT COUNT(*) = 7
               FROM information_schema.columns
               WHERE table_schema = 'public' AND (
@@ -54,9 +54,9 @@ export function registerDatabaseHealth(app: FastifyInstance) {
                 ))
               )
             ) AS vtop,
-            to_regclass('public.hostel_requests') IS NOT NULL AND EXISTS (
-              SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
-                AND table_name = 'notification_outbox' AND column_name = 'next_attempt_at'
+            to_regclass('public.hostel_requests') IS NOT NULL AND (
+              SELECT COUNT(*) = 2 FROM information_schema.columns WHERE table_schema = 'public'
+                AND table_name = 'notification_outbox' AND column_name IN ('next_attempt_at', 'receipt_expires_at')
             ) AS hostel
         `;
         if (!modules) {

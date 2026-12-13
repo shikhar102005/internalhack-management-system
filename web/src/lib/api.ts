@@ -1,6 +1,6 @@
 import { dashboardPreviewResponse } from './dashboard-preview.ts';
 import type { RequestPriority } from '../../../shared/notification-events.ts';
-import { vtopRetryMessage } from '../../../shared/vtop-feedback.ts';
+import { vtopInteractiveSignInCode, vtopRetryMessage, vtopUserMessage, vtopVerificationMessage } from '../../../shared/vtop-feedback.ts';
 
 const AUTH_STORAGE_KEY = 'vit_campus_session';
 export const TIMETABLE_REAUTH_KEY = 'vitsy-return-to-timetable';
@@ -113,7 +113,7 @@ export function isAllowedCampusEmail(email: string, allowedDomains: readonly str
 }
 
 export class ApiRequestError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly code?: string) {
     super(message);
     this.name = 'ApiRequestError';
   }
@@ -216,15 +216,14 @@ export async function apiRequest<T>(
   }
 
   if (!res.ok) {
-    const errObj = parsed.error as { message?: string } | undefined;
+    const errObj = parsed.error as { message?: string; code?: string } | undefined;
     const rawMessage = errObj?.message ?? `Request failed (${res.status})`;
-    const message = isVtopRequest && (res.status >= 500 || /recaptcha|captcha\s*type/i.test(rawMessage))
-      ? vtopRetryMessage
-      : rawMessage;
+    const portalMessage = errObj?.code === vtopInteractiveSignInCode ? vtopVerificationMessage : vtopUserMessage(rawMessage);
+    const message = isVtopRequest && res.status >= 500 && portalMessage === rawMessage ? vtopRetryMessage : portalMessage;
     if (res.status === 401 && token && !suppliedToken && !customAuthorization && !path.includes('/integration/vtop') && !path.startsWith('/__vitsy/')) {
       saveStoredSession(null);
     }
-    throw new ApiRequestError(res.status, message);
+    throw new ApiRequestError(res.status, message, errObj?.code);
   }
 
   return parsed as T;
@@ -582,6 +581,7 @@ export interface VtopConnectResponse {
   status: 'CONNECTED' | 'CAPTCHA_REQUIRED';
   portal: 'VTOP' | 'EVENTS_PORTAL';
   challengeId?: string;
+  username?: string;
   captchaDataUrl?: string;
   savedCredentials: boolean;
   syncedEventsCount: number;

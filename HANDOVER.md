@@ -26,3 +26,13 @@ The Timetable tab renews an expired VITSY session when the saved refresh token i
 The earlier `npm run vtop:timetable` command and private link still work for a standalone local preview. If a verified VIT email contains the exact registration number for an earlier account-bound capture, VITSY can display that existing capture while the in-app connection is pending.
 
 The timetable connector is local to the machine running VITSY's development or preview server. Each connection uses its own Chrome profile, protected session cookies, and private timetable file. The event sync profile, guest feed, and saved VITSY timetable API are separate. The local timetable stores class details and a one-way account fingerprint for reconnecting to the correct student.
+
+### Import from an existing VTOP tab
+
+Sign in to VITSY with your campus Google account. In your existing VTOP tab, open **Academics → Time Table**, select your semester, and use your browser’s **Save page as** command to save an HTML file. In VITSY, open **Alerts & Account → Import from a signed-in VTOP tab**, choose the file, and select **Save timetable**.
+
+VITSY reads the file in a detached template and sends the class schedule and semester to the signed-in account. The timetable appears in **Academics → Timetable** with an **Imported** label. Live VTOP events and NS applications require an authorized portal session.
+
+On a local VITSY installation, **Academics → Timetable → Connect in Chrome** opens the existing connector. Complete any verification in the official portal window. The timetable view waits for one completed capture request and displays the result.
+
+**Alerts & Account → Reconnect & Sync** also supports the credential flow. For the same saved portal and username, leave the password blank to reuse the existing VTOP session or saved password. Enter a password to start a fresh login through VTOP's visible Submit button. If VTOP asks for a portal image code, enter it in VITSY. When VTOP asks for an interactive security check, VITSY displays the portal link and timetable import.

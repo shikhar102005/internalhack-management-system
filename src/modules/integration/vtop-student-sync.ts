@@ -1,4 +1,5 @@
 import type { Page } from 'playwright-core';
+import { z } from 'zod';
 import type { UserProfile } from '../../generated/prisma/client.js';
 import { Errors } from '../../lib/errors.js';
 import { decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
@@ -20,9 +21,33 @@ export interface VtopStudentCapture {
 
 type PortalFeed<T> = { state: 'ready' | 'not-connected' | 'needs-sign-in' | 'unavailable'; snapshot: T | null };
 
+const timetableTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const timetableSlot = z.object({
+  courseCode: z.string().trim().min(1).max(16),
+  courseTitle: z.string().trim().min(1).max(220),
+  dayOfWeek: z.number().int().min(1).max(7),
+  startTime: z.string().regex(timetableTime),
+  endTime: z.string().regex(timetableTime),
+  slotCode: z.string().trim().max(32),
+  roomCode: z.string().trim().max(80),
+  classType: z.string().trim().max(32),
+}).strict().refine(slot => slot.startTime < slot.endTime, 'The class must end after it starts.');
+
+export const vtopTimetableImport = z.object({
+  semester: z.string().trim().min(1).max(160),
+  semesterId: z.string().trim().max(64).optional(),
+  slots: z.array(timetableSlot).min(1).max(200),
+}).strict();
+
+const importedTimetable = vtopTimetableImport.extend({
+  source: z.literal('VTOP'),
+  version: z.literal(1),
+  capturedAt: z.iso.datetime(),
+});
+
 interface VtopFeeds {
   events: PortalFeed<EventsSnapshot>;
-  timetable: PortalFeed<TimetableSnapshot>;
+  timetable: PortalFeed<TimetableSnapshot> & { imported?: true };
 }
 
 interface VtopConnection {
@@ -45,7 +70,8 @@ export function expectedVtopRegistration(user: UserProfile, username: string, pr
 export function readVtopConnection(encrypted: string | null): VtopConnection | null {
   if (!encrypted) return null;
   try {
-    return JSON.parse(decryptVtopSecret(encrypted)) as VtopConnection;
+    const connection = JSON.parse(decryptVtopSecret(encrypted)) as VtopConnection | null;
+    return connection && Array.isArray(connection.cookies) ? connection : null;
   } catch {
     return null;
   }
@@ -55,15 +81,19 @@ export function saveVtopConnection(connection: VtopConnection): string {
   return encryptVtopSecret(JSON.stringify(connection));
 }
 
-export function getVtopFeeds(user: UserProfile): VtopFeeds {
+export function getVtopFeeds(user: UserProfile, timetableImport?: unknown): VtopFeeds {
   const connection = user.vtopPortal === 'EVENTS_PORTAL' ? null : readVtopConnection(user.vtopCookiesEncrypted);
-  if (connection?.feeds?.events && connection.feeds.timetable && connection.cookies?.length) return connection.feeds;
   const needsSignIn = Boolean(connection?.feeds || (!connection && user.vtopCookiesEncrypted && user.vtopPortal !== 'EVENTS_PORTAL'));
   const state = needsSignIn ? 'needs-sign-in' : 'not-connected';
-  return {
+  const feeds = connection?.feeds?.events && connection.feeds.timetable && connection.cookies?.length ? connection.feeds : {
     events: { state, snapshot: connection?.feeds?.events?.snapshot ?? null },
     timetable: { state, snapshot: connection?.feeds?.timetable?.snapshot ?? null },
-  };
+  } as const;
+  const savedImport = importedTimetable.safeParse(timetableImport);
+  if (savedImport.success && (!feeds.timetable.snapshot || savedImport.data.capturedAt >= feeds.timetable.snapshot.capturedAt)) {
+    return { ...feeds, timetable: { state: 'ready', snapshot: savedImport.data, imported: true } };
+  }
+  return feeds;
 }
 
 function refreshFeed<T>(snapshot: T | null | undefined, previous: PortalFeed<T> | undefined): PortalFeed<T> {

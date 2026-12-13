@@ -1,18 +1,19 @@
 import { tmpdir } from 'node:os';
-import { setTimeout as delay } from 'node:timers/promises';
-import { load } from 'cheerio';
-import type { BrowserContext, Dialog, Locator, Page, Request } from 'playwright-core';
+import type { BrowserContext, Page } from 'playwright-core';
 import type { Scheduler } from 'tesseract.js';
 import {
-  defaultNsVenueType, findNsAcademicBlock, findNsWorkCategory, nsAcademicBlockNames, nsOptionKey, nsVenueTypes,
+  defaultNsVenueType, findNsAcademicBlock, findNsWorkCategory, nsOptionKey, nsVenueTypes,
   type NsAcademicBlock, type NsVenueType, type NsWorkCategory,
 } from '../../../shared/ns-options.js';
 import type { UserProfile } from '../../generated/prisma/client.js';
 import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
-import { expectedVtopRegistration, expiredVtopConnection, readVtopConnection, vtopStudentDashboard } from './vtop-student-sync.js';
+import { expiredVtopConnection, readVtopConnection, vtopStudentDashboard } from './vtop-student-sync.js';
 import { clearLiveVtopSession, getLiveVtopSession, getWarmBrowser, type VtopCookie } from './vtop-live.service.js';
+
+import { fillNsPortalApplication, openNsForm } from './ns-portal.js';
+export { fillNsPortalApplication, nsPortalSubmissionProblem, submitNsPortalForm } from './ns-portal.js';
 
 export const legacyNsVenueTypes = ['AUDITORIUM', 'LIBRARY', 'OTHER'] as const;
 
@@ -288,381 +289,6 @@ export async function scanNsNoticeImage(imageDataUrl: string): Promise<NsScanned
   }
 }
 
-async function openNsForm(page: Page, user: UserProfile): Promise<Locator> {
-  await page.goto(vtopStudentDashboard, { waitUntil: 'domcontentloaded', timeout: 20_000 });
-  if (new URL(page.url()).origin !== vtopOrigin || /\/vtop\/(?:login|open\/page|prelogin)\/?$/i.test(new URL(page.url()).pathname)) {
-    throw Errors.unauthorized('VTOP session expired. Reconnect VTOP in Alerts & Account.');
-  }
-  const identity = await page.locator('#navbarDropdown').textContent({ timeout: 8000 }).catch(() => null);
-  const regNo = identity?.match(/\b([A-Z0-9]+)\s*\(STUDENT\)/i)?.[1];
-  if (!regNo) throw Errors.unauthorized('VTOP student session could not be verified. Reconnect VTOP in Alerts & Account.');
-  const expected = expectedVtopRegistration(user, user.vtopUsername ?? '', readVtopConnection(user.vtopCookiesEncrypted) ?? undefined);
-  if (expected && expected.toUpperCase() !== regNo.toUpperCase()) {
-    throw Errors.forbidden('VTOP signed in as a different student. Connect your student portal in Alerts & Account.');
-  }
-
-  const lateHourLink = page.locator('a,button').filter({ hasText: /^\s*Late\s+Hour\s+Request\s*$/i }).first();
-  await lateHourLink.waitFor({ state: 'attached' });
-  if (!await lateHourLink.isVisible()) {
-    const services = page.locator('.hmenuItem').filter({ hasText: /(?:online\s+)?services/i }).first();
-    if (await services.count() && await services.getAttribute('aria-expanded') !== 'true') await services.click();
-  }
-  await lateHourLink.press('Enter');
-
-  const request = page.locator('a,button').filter({ hasText: /^\s*Request\s+Permission\s*$/i })
-    .or(page.locator('input[value="Request Permission" i]')).filter({ visible: true }).first();
-  await request.press('Enter');
-
-  const brief = page.locator('textarea').filter({ visible: true }).first();
-  const blocked = page.getByText(/already\s+(?:an?\s+)?approved request|one request at a time|(?:not eligible|not allowed) to (?:apply|request)/i)
-    .filter({ visible: true }).first();
-  await brief.or(blocked).first().waitFor({ state: 'visible' });
-  if (await blocked.isVisible()) throw Errors.conflict(`VTOP: ${(await blocked.innerText()).trim()}`);
-  const form = brief.locator('xpath=ancestor::form[1]');
-  if (await form.count() !== 1) throw Errors.serviceUnavailable('VTOP loaded the page but the late-hour application form could not be identified.');
-  return form;
-}
-
-export function nsPortalSubmissionProblem(body: string) {
-  if (!body.trim()) return undefined;
-  const $ = load(body);
-  if ($('#vtopLoginForm, #gateProceed').length) return { sessionExpired: true };
-
-  $('script, style, template, [hidden], [aria-hidden="true"]').remove();
-  const text = (value: string) => value.replace(/\s+/g, ' ').trim();
-  const notice = $(
-    '.alert-danger, .alert-warning, .invalid-feedback, .text-danger, #errorMessage, h3, h4, h5, h6, [role="alert"]',
-  ).map((_, element) => text($(element).text())).get();
-  const shortReply = text($('body').text());
-  if (shortReply.length <= 350 && !$('form, table').length) notice.push(shortReply);
-  const expired = /\b(?:session\s+(?:has\s+)?expired|login required|please (?:log|sign) in again)\b/i;
-  if (notice.some((message) => expired.test(message))) return { sessionExpired: true };
-
-  const rejection = /\b(?:already[^.]*\b(?:request|applied|submitted|exists)\b|one request at a time|not\s+(?:(?:been|successfully)\s+)*(?:allowed|eligible|accepted|submitted|saved|applied|available|valid|enabled|permitted)|must be|denied|failed|unsuccessful|invalid|rejected|required|unable to|cannot|could not|please\s+(?:select|enter|choose)|(?:server|application|validation|unexpected|internal) error)\b/i;
-  const message = notice.find((value) => value && value.length <= 500 && rejection.test(value));
-  return message ? { sessionExpired: false, message } : undefined;
-}
-
-export async function submitNsPortalForm(page: Page, form: Locator) {
-  const lateHourSubmitPath = '/vtop/hostels/late/hour/student/request/8';
-  const portalSubmit = form.locator('button#submitButton1[data-urltext$="hostels/late/hour/student/request/8"]');
-  const submit = await portalSubmit.count() === 1 ? portalSubmit : form.locator('button,input[type="submit"],input[type="button"]').filter({
-    hasText: /^\s*(?:Submit(?:\s+Request)?|Apply(?:\s+Now)?)\s*$/i,
-  }).or(form.locator('input[value="Submit" i],input[value="Submit Request" i],input[value="Apply" i]')).filter({ visible: true });
-  if (await submit.count() !== 1 || !await submit.isVisible() || !await submit.isEnabled()) {
-    return { sent: false, message: 'VTOP did not expose an enabled Submit Request button.' };
-  }
-
-  function isSubmission(request: Request) {
-    const url = new URL(request.url());
-    return request.method() === 'POST' && url.origin === vtopOrigin && url.pathname === lateHourSubmitPath;
-  }
-  let started = false;
-  const onRequest = (request: Request) => { if (isSubmission(request)) started = true; };
-  const onDialog = async (dialog: Dialog) => {
-    if (dialog.type() === 'confirm' && /\b(?:apply|submit)\b/i.test(dialog.message())) await dialog.accept();
-    else await dialog.dismiss();
-  };
-  page.on('request', onRequest);
-  page.on('dialog', onDialog);
-  try {
-    const reply = page.waitForResponse((response) => isSubmission(response.request()), { timeout: 15000 }).catch(() => null);
-    // Enter activates the actual button even when VTOP's sticky navigation covers it.
-    await submit.press('Enter', { timeout: 5000 });
-    const response = await reply;
-    if (response?.status() === 401) throw Errors.unauthorized('VTOP session expired. Reconnect VTOP in Alerts & Account.');
-    if (response?.ok()) {
-      const body = await Promise.race([response.text().catch(() => ''), delay(5000, '', { ref: false })]);
-      const problem = nsPortalSubmissionProblem(body);
-      if (problem?.sessionExpired) throw Errors.unauthorized('VTOP session expired. Reconnect VTOP in Alerts & Account.');
-      if (problem?.message) return { sent: false, portalMessage: problem.message, message: 'VTOP rejected the late-hour application.' };
-      return { sent: true, message: 'Late-hour application sent to VTOP.' };
-    }
-    if (response && response.status() >= 400 && response.status() < 500) {
-      return { sent: false, message: `VTOP refused the application request (HTTP ${response.status()}).` };
-    }
-    if (response) return { sent: false, unconfirmed: true, message: `VTOP returned HTTP ${response.status()} while handling the application.` };
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-  } finally {
-    page.off('request', onRequest);
-    page.off('dialog', onDialog);
-  }
-  return started
-    ? { sent: false, unconfirmed: true, message: 'The connection to VTOP timed out during submission.' }
-    : { sent: false, message: 'The VTOP form could not send the application.' };
-}
-
-export async function fillNsPortalApplication(page: Page, form: Locator, fields: NsFillInput) {
-  function to12HourVariants(hhmm: string): string[] {
-    const [hStr, mStr] = hhmm.split(':');
-    const h = Number(hStr ?? 0);
-    const m = mStr ?? '00';
-    const period = h >= 12 ? 'PM' : 'AM';
-    const h12 = h % 12 === 0 ? 12 : h % 12;
-    return [
-      hhmm,
-      `${String(h12).padStart(2, '0')}:${m} ${period}`,
-      `${h12}:${m} ${period}`,
-    ];
-  }
-
-  function toDmyDate(iso: string): string {
-    const [y, m, d] = iso.split('-');
-    return y && m && d ? `${d}-${m}-${y}` : iso;
-  }
-
-  interface NsControl {
-    key: string;
-    labelPatterns: string[];
-    fallbackSelectors: string[];
-    preferredValues: string[];
-    date?: boolean;
-    code?: boolean;
-    waitForOptions?: boolean;
-  }
-
-  function formControls(opts: NsControl) {
-    const labels = new RegExp(opts.labelPatterns.join('|'), 'i');
-    return form.getByLabel(labels).or(form.locator(opts.fallbackSelectors.join(', '))).filter({ visible: true });
-  }
-
-  async function selectPortalOption(control: Locator, value: string) {
-    if (await control.inputValue() === value) return true;
-    const { action, section } = await control.evaluate((element) => ({
-      action: element.getAttribute('data-urltext'),
-      section: element.getAttribute('data-effectdivision'),
-    }));
-    const endpoint = action ? new URL(action, vtopStudentDashboard) : null;
-    const target = section ? page.locator(`[id=${JSON.stringify(section)}]`) : null;
-    if (!endpoint || endpoint.origin !== vtopOrigin || !target || await target.count() !== 1) {
-      await control.selectOption(value);
-      return await control.inputValue() === value;
-    }
-
-    const original = await target.evaluateHandle((element) => element.firstElementChild);
-    try {
-      const response = page.waitForResponse((reply) => {
-        const url = new URL(reply.url());
-        return url.origin === endpoint.origin && url.pathname === endpoint.pathname;
-      }, { timeout: 7500 }).catch(() => null);
-      await control.selectOption(value);
-      const reply = await response;
-      if (!reply?.ok()) return false;
-      await page.waitForFunction(({ id, original }) => {
-        const section = document.getElementById(id);
-        return section && (original ? !original.isConnected : Boolean(section.firstElementChild));
-      }, { id: section!, original }, { timeout: 5000 });
-      return await control.inputValue() === value;
-    } finally {
-      await original.dispose();
-    }
-  }
-
-  async function fillLabeledControl(opts: NsControl): Promise<boolean> {
-    if (!opts.preferredValues.some((value) => value.trim())) return false;
-    const controls = formControls(opts);
-    const timeout = opts.waitForOptions ? 4000 : 0;
-    try {
-      if (timeout) await controls.first().waitFor({ state: 'visible', timeout });
-      if (await controls.count() !== 1) return false;
-      const loc = controls.first();
-      const meta = await loc.evaluate((el) => ({
-        tag: el.tagName.toLowerCase(), type: (el as HTMLInputElement).type,
-        readOnly: (el as HTMLInputElement).readOnly,
-        format: el.getAttribute('placeholder') ?? el.getAttribute('data-date-format') ?? '',
-      }));
-      if (meta.tag === 'select') {
-        const normalize = opts.key === 'faculty'
-          ? (value: string) => nsOptionKey(value.trim().replace(/^\d+[.\s:-]+/, '').replace(/^(?:dr|prof|mr|mrs|ms)\.?\s+/i, ''))
-          : nsOptionKey;
-        const until = Date.now() + timeout;
-        do {
-          const options = await loc.locator('option').evaluateAll((elements) => elements.map((element) => ({
-            value: (element as HTMLOptionElement).value,
-            text: (element as HTMLOptionElement).text,
-            disabled: (element as HTMLOptionElement).disabled,
-          })));
-          const valid = options.filter((option) => option.value && option.value !== '0' && !option.disabled &&
-            !/^[\s-]*(?:select|choose)\b/i.test(option.text));
-          for (const preferred of opts.preferredValues) {
-            const key = normalize(preferred);
-            if (!key || await loc.isDisabled()) continue;
-            const matches = valid.filter((option) => normalize(option.text) === key ||
-              option.value.trim().toLowerCase() === preferred.trim().toLowerCase() ||
-              (opts.code && new RegExp(`^${key}\\b`, 'i').test(option.text.trim())));
-            const value = matches.length === 1 ? matches[0]?.value : undefined;
-            if (!value) continue;
-            return await selectPortalOption(loc, value);
-          }
-          if (Date.now() >= until) break;
-          await delay(120);
-        } while (Date.now() < until);
-        return false;
-      }
-
-      if (await loc.isDisabled()) return false;
-      const requested = opts.preferredValues[0];
-      if (!requested) return false;
-      if (opts.date && meta.readOnly && meta.type !== 'date') {
-        return await loc.evaluate((el, iso) => {
-          type DatePicker = { hasClass(name: string): boolean; data(name: string): unknown; datepicker(method: string, value?: Date): Date | DatePicker; trigger(name: string): void };
-          const jquery = (window as Window & { jQuery?: (element: Element) => DatePicker }).jQuery;
-          const picker = jquery?.(el);
-          if (!picker?.datepicker) return false;
-          const parts = iso.split('-').map(Number);
-          const requested = new Date(parts[0]!, parts[1]! - 1, parts[2]!);
-          if (picker.hasClass('hasDatepicker')) picker.datepicker('setDate', requested);
-          else if (picker.data('datepicker')) picker.datepicker('update', requested);
-          else return false;
-          const selected = picker.datepicker('getDate');
-          if (!(selected instanceof Date) || selected.getTime() !== requested.getTime()) return false;
-          picker.trigger('change');
-          return true;
-        }, requested);
-      }
-
-      const val = opts.date && meta.type !== 'date' && !/^y/i.test(meta.format) ? toDmyDate(requested) : requested;
-      await loc.fill(val);
-      await loc.blur();
-      return await loc.inputValue() === val;
-    } catch {
-      return false;
-    }
-  }
-
-  const filledFields: string[] = [];
-  const room = fields.venue ?? '';
-  const academicBlock = fields.academicBlock ?? findNsAcademicBlock(room);
-  const venueLabel = nsVenueTypes[fields.venueType as NsVenueType] ?? fields.venueType;
-  const venueDetail = nsOptionKey(room) === nsOptionKey(venueLabel) ? '' : room;
-  const workCategory = findNsWorkCategory(fields.workRelatedTo);
-  const blockNames = academicBlock ? nsAcademicBlockNames(academicBlock) : [];
-  const blockControl: NsControl = {
-    key: 'academicBlock',
-    labelPatterns: ['^(?:Select )?Academic Block$'],
-    fallbackSelectors: ['select[name*="block" i]', 'select[id*="block" i]'],
-    preferredValues: [...blockNames, ...blockNames.slice(1).map((alias) => `${alias} - ${academicBlock}`)],
-    waitForOptions: true,
-  };
-  const venueControl: NsControl = {
-    key: 'venue',
-    labelPatterns: ['^(?:Select )?Venue$', '^(?:Select )?Room(?: Number)?$'],
-    fallbackSelectors: [
-      'select[name*="venue" i]:not([name*="type" i]):not([name*="block" i])',
-      'select[id*="venue" i]:not([id*="type" i]):not([id*="block" i])',
-      'input[name*="venue" i]:not([name*="type" i]):not([name*="block" i])', '#venue',
-    ],
-    preferredValues: [venueDetail],
-    waitForOptions: true,
-  };
-  // VTOP can replace the date and details inputs after a dropdown change.
-  const steps: NsControl[] = [
-      {
-        key: 'schools',
-        labelPatterns: ['^Select Schools$'],
-        fallbackSelectors: ['select[name*="school" i]', '#school'],
-        preferredValues: [fields.school ?? ''],
-        code: true,
-      },
-      {
-        key: 'faculty',
-        labelPatterns: ['^Select Faculty$', 'Faculty'],
-        fallbackSelectors: ['select[name*="faculty" i]', 'input[name*="faculty" i]', '#faculty'],
-        preferredValues: [fields.faculty],
-        waitForOptions: true,
-      },
-      {
-        key: 'venueType',
-        labelPatterns: ['^Venue Type$'],
-        fallbackSelectors: ['select[name*="venueType" i]', '#venueType', 'input[name*="venueType" i]'],
-        preferredValues: [venueLabel],
-      },
-      blockControl,
-      venueControl,
-      {
-        key: 'workRelatedTo',
-        labelPatterns: ['^Work Related To$'],
-        fallbackSelectors: ['select[name*="work" i]', 'input[name*="work" i]', '#workRelatedTo'],
-        preferredValues: [workCategory ?? '', fields.workRelatedTo, ...(workCategory === 'Clubs and Chapters' ? ['Clubs/Chapters Work'] : [])],
-      },
-      {
-        key: 'fromTime',
-        labelPatterns: ['^Time From$', '^From Time$'],
-        fallbackSelectors: ['select[name*="fromTime" i]', 'input[name*="fromTime" i]', '#fromTime'],
-        preferredValues: to12HourVariants(fields.fromTime),
-        waitForOptions: true,
-      },
-      {
-        key: 'toTime',
-        labelPatterns: ['^Time To$', '^To Time$'],
-        fallbackSelectors: ['select[name*="toTime" i]', 'input[name*="toTime" i]', '#toTime'],
-        preferredValues: to12HourVariants(fields.toTime),
-        waitForOptions: true,
-      },
-      {
-        key: 'fromDate',
-        labelPatterns: ['^From Date$'],
-        fallbackSelectors: ['input[name*="fromDate" i]', '#fromDate'],
-        preferredValues: [fields.fromDate],
-        date: true,
-      },
-      {
-        key: 'toDate',
-        labelPatterns: ['^To Date$'],
-        fallbackSelectors: ['input[name*="toDate" i]', '#toDate'],
-        preferredValues: [fields.toDate],
-        date: true,
-      },
-      {
-        key: 'briefDetail',
-        labelPatterns: ['^Brief Details On Work$', 'Brief Detail'],
-        fallbackSelectors: ['textarea[name*="detail" i]', 'input[name*="detail" i]', '#briefDetail', 'textarea'],
-        preferredValues: [fields.briefDetail],
-      },
-    ];
-
-  for (const step of steps) {
-    if (step === venueControl && academicBlock && filledFields.includes('academicBlock') && findNsAcademicBlock(room) === academicBlock) {
-      const number = room.match(/\d+[a-z]?$/i)?.[0];
-      if (number) venueControl.preferredValues.push(number);
-    }
-    if (await fillLabeledControl(step)) filledFields.push(step.key);
-  }
-
-  const requiredFields = ['faculty', 'venueType', 'workRelatedTo', 'briefDetail', 'fromDate', 'toDate', 'fromTime', 'toTime'];
-  if (fields.venueType === 'ACADEMIC' || fields.venueType === 'LAB' || venueDetail || await formControls(venueControl).count()) {
-    requiredFields.push('venue');
-  }
-  if (await form.locator('select[name*="school" i]:visible, #school:visible').count()) requiredFields.push('schools');
-  if (await formControls(blockControl).count()) requiredFields.push('academicBlock');
-  const missing = requiredFields.filter((key) => !filledFields.includes(key));
-  if (missing.length) {
-    const names: Record<string, string> = { schools: 'school', academicBlock: 'academic block', venueType: 'venue type',
-      workRelatedTo: 'work category', briefDetail: 'brief detail', fromDate: 'start date', toDate: 'end date',
-      fromTime: 'start time', toTime: 'end time' };
-    return { sent: false, filledFields, message: `Check these fields against VTOP: ${missing.map((key) => names[key] ?? key).join(', ')}.` };
-  }
-  if (await form.getAttribute('id') === 'LateHourRequestForm') {
-    const expected = {
-      lateHourFromDate: [fields.fromDate], lateHourToDate: [fields.toDate],
-      fromTime: to12HourVariants(fields.fromTime), toTime: to12HourVariants(fields.toTime),
-      details: [fields.briefDetail],
-    };
-    const retained = await form.evaluate((element, expected) => {
-      const data = new FormData(element as HTMLFormElement);
-      return Object.entries(expected).every(([name, values]) =>
-        data.getAll(name).length === 1 && values.includes(String(data.get(name)).trim()));
-    }, expected);
-    if (!retained) return { sent: false, filledFields, message: 'VTOP changed the dates, times, or details while filling the form. The application was not sent.' };
-  }
-  if (fields.submit === false) return { sent: false, filledFields, message: 'The late-hour application fields matched VTOP.' };
-  if (!await form.evaluate((element) => element instanceof HTMLFormElement && element.checkValidity())) {
-    return { sent: false, filledFields, message: 'VTOP still requires a correction in the late-hour application.' };
-  }
-  return { ...(await submitNsPortalForm(page, form)), filledFields };
-}
-
 export const defaultNsAdapter: NsAutofillAdapter = {
   async executeBrowserFill({ targetUrl, cookies, fields, user }) {
     assertSafeTargetUrl(targetUrl);
@@ -709,15 +335,17 @@ export async function fillNsFormWithPlaywright(
 
   const targetUrl = input.targetUrl ?? vtopStudentDashboard;
   assertSafeTargetUrl(targetUrl);
+  function existingResult(prior: { id: string; filledData: unknown }): NsFillResult {
+    const data = prior.filledData as { result?: NsFillResult } | null;
+    return data?.result ?? {
+      ok: false, status: 'IN_PROGRESS', filledFields: [], durationMs: 0, submissionId: prior.id,
+      message: 'This application already started. Check VTOP or your submission history before applying again.',
+    };
+  }
+  const findPrior = () => prisma.formAutofillSubmission.findFirst({ where: { id: input.requestId, userId: user.id } });
   if (input.requestId) {
-    const prior = await prisma.formAutofillSubmission.findFirst({ where: { id: input.requestId, userId: user.id } });
-    if (prior) {
-      const data = prior.filledData as { result?: NsFillResult } | null;
-      return data?.result ?? {
-        ok: false, status: 'IN_PROGRESS', filledFields: [], durationMs: 0, submissionId: prior.id,
-        message: 'This application already started. Check VTOP or your submission history before applying again.',
-      };
-    }
+    const prior = await findPrior();
+    if (prior) return existingResult(prior);
   }
 
   const template = await prisma.formTemplate.upsert({
@@ -746,15 +374,23 @@ export async function fillNsFormWithPlaywright(
 
   const cookies = readVtopConnection(user.vtopCookiesEncrypted)?.cookies ?? [];
   const filledData = { ...input, regNo: user.regNo, fullName: user.fullName, targetUrl };
-  const submission = await prisma.formAutofillSubmission.create({
-    data: {
-      id: input.requestId,
-      templateId: template.id,
-      userId: user.id,
-      filledData,
-      status: 'IN_PROGRESS',
-    },
-  });
+  let submission;
+  try {
+    submission = await prisma.formAutofillSubmission.create({
+      data: {
+        id: input.requestId,
+        templateId: template.id,
+        userId: user.id,
+        filledData,
+        status: 'IN_PROGRESS',
+      },
+    });
+  } catch (error) {
+    if (!input.requestId || (error as { code?: string }).code !== 'P2002') throw error;
+    const prior = await findPrior();
+    if (!prior) throw Errors.conflict('This application ID is already in use.');
+    return existingResult(prior);
+  }
 
   let status: NsFillResult['status'] = 'FAILED';
   let filledFields: string[] = [];
@@ -779,9 +415,11 @@ export async function fillNsFormWithPlaywright(
       input.submit === false && filledFields.length > 0 ? 'DRAFT' : 'FAILED';
     message = result.message;
   } catch (err: unknown) {
-    message = err instanceof Error ? stripAnsi(err.message) : 'Playwright form autofill failed.';
-    if ((err instanceof AppError && err.statusCode === 401) || /Access Denied|expired|login required/i.test(message)) {
+    const diagnostic = err instanceof Error ? stripAnsi(err.message) : '';
+    message = err instanceof AppError ? err.message : 'VTOP autofill could not finish. Try again or open the Late Hour Request form in VTOP.';
+    if ((err instanceof AppError && err.statusCode === 401) || /Access Denied|session expired|login required/i.test(diagnostic)) {
       sessionExpired = true;
+      if (!(err instanceof AppError)) message = 'VTOP session expired. Reconnect VTOP in Alerts & Account.';
       clearLiveVtopSession(user.id);
       await prisma.userProfile
         ?.update?.({ where: { id: user.id, vtopCookiesEncrypted: user.vtopCookiesEncrypted },

@@ -153,10 +153,10 @@ export function ReportCard({ item, session, busy, revision, run, focusMatch }: C
   const own = item.reporter.id === session?.user.id;
   const path = `/lost-found/${item.id}`;
   const matches = useUtilityRequest<{ matches: Match[] }>(own && showMatches ? utilityApi + path + '/matches' : null,
-    session?.accessToken, revision + reload, 4000);
+    session?.accessToken, revision + reload);
   const contacts = useUtilityRequest<{ conversations: { claimantId: string; name: string; messages: MatchMessage[] }[] }>(
     session && (own ? showMatches : contacting) ? utilityApi + path + '/contact' : null,
-    session?.accessToken, revision + reload, 4000,
+    session?.accessToken, revision + reload,
   );
   const conversations = contacts.data?.conversations ?? [];
   const visibleMatches = focusMatch ? matches.data?.matches.filter(({ id }) => id === focusMatch) : matches.data?.matches;
@@ -211,6 +211,9 @@ export function ReportCard({ item, session, busy, revision, run, focusMatch }: C
           </button>
         ) : <Link className="utility-button" to="/login">Sign in to contact</Link>)}
       </footer>
+      {(own ? showMatches : contacting) && <button type="button" className="utility-link-button" onClick={() => setReload((value) => value + 1)}>
+        Refresh conversation
+      </button>}
       {!own && session && item.hasContactPhone && item.status !== 'RESOLVED' && <CopyReportPhone key={session.user.id} id={item.id} />}
       {own && editingPhone && item.status !== 'RESOLVED' && (
         <form className="utility-message" aria-label="Update contact phone" onSubmit={(event) => {

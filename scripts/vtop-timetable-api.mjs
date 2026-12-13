@@ -26,7 +26,7 @@ export async function verifyTimetableAccount(authorization, verify = fetch) {
   return { status: 200, account: user };
 }
 
-export async function handleTimetableRequest(method, authorization, verify = fetch, attachment) {
+export async function handleTimetableRequest(method, authorization, verify = fetch, attachment, waitForCapture = false) {
   const { account, status } = await verifyTimetableAccount(authorization, verify);
   if (!account) return { status, body: { error: { message: status === 403 ?
     'This VITSY account cannot access the VTOP timetable.' : 'Your VITSY session expired. Sign in again to continue.' } } };
@@ -45,8 +45,9 @@ export async function handleTimetableRequest(method, authorization, verify = fet
     if (jobs.size && !jobs.has(directory)) {
       return { status: 409, body: { error: { message: 'Another VTOP sign-in is open on this computer. Finish it before connecting.' } } };
     }
-    if (!jobs.has(directory)) startConnection(directory, account);
-    return { status: 202, body: { state: 'connecting' } };
+    const done = jobs.get(directory) ?? startConnection(directory, account);
+    if (!waitForCapture) return { status: 202, body: { state: 'connecting' } };
+    await done;
   }
 
   const record = await readTimetableState(directory);
@@ -96,18 +97,22 @@ function startConnection(directory, account) {
     stdio: 'ignore',
     env: { ...process.env, VITSY_TIMETABLE_EXPECTED_OWNER: registration ? timetableOwner(directory, registration) : '' },
   });
-  jobs.set(directory, child);
-  child.once('error', () => {});
-  child.once('close', (code) => {
-    void (async () => {
-      try {
-        if (code !== 0) {
-          const record = await readTimetableState(directory);
-          if (record?.state !== 'needs-sign-in') await writeTimetableState(directory, { ...record, state: 'unavailable' });
+  const done = new Promise((resolve) => {
+    child.once('error', () => {});
+    child.once('close', (code) => {
+      void (async () => {
+        try {
+          if (code !== 0) {
+            const record = await readTimetableState(directory);
+            if (record?.state !== 'needs-sign-in') await writeTimetableState(directory, { ...record, state: 'unavailable' });
+          }
+        } finally {
+          jobs.delete(directory);
+          resolve();
         }
-      } finally {
-        jobs.delete(directory);
-      }
-    })().catch(() => {});
+      })().catch(() => {});
+    });
   });
+  jobs.set(directory, done);
+  return done;
 }

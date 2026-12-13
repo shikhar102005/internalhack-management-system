@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { LogController, type FastifyInstance } from 'fastify';
 import fastifyCors from '@fastify/cors';
 import fastifyHelmet from '@fastify/helmet';
 import fastifyRateLimit from '@fastify/rate-limit';
@@ -27,6 +27,35 @@ import { registerServicesRoutes } from './modules/services/services.routes.js';
 import { registerHostelRoutes } from './modules/hostel/hostel.routes.js';
 import { registerHostelOutboxWorker } from './modules/hostel/outbox.worker.js';
 
+function registerRequestCapacity(app: FastifyInstance): void {
+  let inFlight = 0;
+  let imageScans = 0;
+  app.addHook('onRequest', (request, reply, done) => {
+    if (request.routeOptions.url?.startsWith('/health') || request.routeOptions.url === '/api/v1/notifications/stream') {
+      return done();
+    }
+    const scan = request.routeOptions.url === '/api/v1/integration/ns/scan' ||
+      request.routeOptions.url === '/api/v1/dining/mess-credits/usage/scan-bill';
+    if (inFlight >= env.HTTP_MAX_IN_FLIGHT || (scan && imageScans >= 4)) {
+      void reply.header('Retry-After', '1').code(503).send({
+        error: { code: 'SERVER_BUSY', message: 'The server is busy. Try again in a moment.' },
+      });
+      return;
+    }
+    inFlight += 1;
+    if (scan) imageScans += 1;
+    const release = () => {
+      reply.raw.off('finish', release);
+      reply.raw.off('close', release);
+      inFlight -= 1;
+      if (scan) imageScans -= 1;
+    };
+    reply.raw.once('finish', release);
+    reply.raw.once('close', release);
+    done();
+  });
+}
+
 export interface BuildAppOptions {
   logger?: boolean;
   startHostelWorker?: boolean;
@@ -40,6 +69,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const app = Fastify({
     logger: options.logger ?? env.NODE_ENV !== 'test',
     requestTimeout: 30_000,
+    logController: new LogController({ disableRequestLogging: env.NODE_ENV === 'production' }),
   });
 
   app.setValidatorCompiler(validatorCompiler);
@@ -47,6 +77,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   registerAuthDecoration(app);
   registerErrorHandler(app);
+  registerRequestCapacity(app);
 
   await app.register(fastifyHelmet, {
     contentSecurityPolicy: false, // Allows Swagger UI inline scripts in /docs
@@ -57,6 +88,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(fastifyCors, {
     origin: publicCors ? '*' : allowedOrigins,
     credentials: !publicCors,
+    maxAge: 600,
   });
 
   await app.register(fastifyRateLimit, {

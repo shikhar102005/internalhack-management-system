@@ -14,7 +14,7 @@
 | TypeScript + Fastify v5 + Prisma 7 + Zod | Init | User | Type-safe validation + auto-generated OpenAPI |
 | Supabase Auth (`jose` ES256 JWKS + HS256) | Init | User | Managed auth verified cleanly in Fastify |
 | Notification + Chat Mess Credit flow | Init | User | College does not permit direct credit transfer |
-| Remove Hostel module & Shuttle Tracking | Init | User | Explicitly removed per proposal review notes |
+| Hostel requests and scheduled campus transport | Follow-up | Product requirements | Hostel uses a durable outbox and transport shows the published shuttle schedule |
 | 2-Tier Requirement-First Notifications | Init | User | Active user requirements rank before module priority |
 
 ### Blockers/Concerns
@@ -52,5 +52,39 @@
 - Retried only the approved maintenance photo ticket. The production outbox recorded `SENT`, and WhatsApp reported one matching image with delivery acknowledgement.
 - Scoped dining bill OCR to priced receipt rows and separated printed totals, balances, and dates. The dashboard clears unread fields on each scan and asks for review before a deduction. Verified scan, deduction, meal history, and Page Log together using a test receipt and account fixture.
 
+## Phase 5 production hardening
+
+Railway's access logs near the reported incident included 218 Hostel history reads and 194 preflights out of 469 total requests. Hostel now reads history on entry or manual refresh. Provider calls use bounded concurrency and backoff. The [production audit](../docs/production-audit.md) records the repo map, load results, and remaining production checks.
+
+Railway deployed the migration and passed database readiness. Vercel promoted the updated frontend. An isolated Chromium run against the production frontend verified first-use room setup, membership and delivery controls, and zero Hostel requests during two simulated idle minutes with a pending ticket. Live authenticated portal and sender activity still require account-owner verification.
+
+## Phase 6 VTOP connection recovery
+
+VITSY keeps campus Google sign-in and VTOP portal authorization separate. The hosted timetable import parses the selected HTML on-device and saves the normalized schedule in an account-scoped PostgreSQL table. The local connector opens the official VTOP browser window and returns the capture on the original connection request.
+
+Railway applied all 14 migrations and passed readiness. Vercel published the updated import. The hosted browser workflow passed with test data, and the built API passed real PostgreSQL checks for ownership and independent portal status. The local connector response flow passed with a simulated capture.
+
+The credential reconnect follow-up traced a premature fallback to VTOP's Google-backed Submit control. VITSY now clicks the visible portal form once, distinguishes a visible interactive challenge from a normal submit, and allows a blank password to reuse the same student's saved connection. Railway and Vercel deployed the fix. Browser fixtures passed for standard login, saved reconnect, image verification, and interactive verification.
+
+The next reconnect failure produced 503 responses after about 15 seconds. The public VTOP login form exposed the verification image while its submit script was still loading. The connector now waits for the portal script, keeps replacement verification images in the same account-bound flow, and shares clear recovery actions for timeouts or portal-required sign-in. Portal rejections use a separate status from VITSY's own authentication so they cannot trigger a VITSY token refresh and replay a verification submission.
+
+The next follow-up fixed an account mismatch when status loaded during verification. The pending attempt owns the portal and username. The browser submits only its challenge reference and the student's answer. VITSY keeps the original portal image where available and checks that it is current before submitting.
+
+After Railway showed further rejected verifications, the student portal connector returned to the older one-submit behavior. The service fills the username and password once, keeps the original portal form, and ends verification if VTOP rejects the answer or returns to login. It provides an official portal link for recovery and logs the outcome without credentials or codes. Regression checks cover a late status response, cross-account rejection, first-answer success with a fixture, and no automatic replacement after a failed answer.
+
+The next incident separated VITSY sign-in and VTOP verification clearly in the UI. Hosted users can paste a copied VTOP timetable table for preview and account import. Local Chrome capture sends the normalized timetable to the configured VITSY account. Railway per-deployment metrics attributed the reported 481 MiB to overlapping API deployments. The shared API browser now exits after inactivity once all contexts close, and status reads stop extending browser sessions.
+
+The credential connector returned to the original VTOP form sequence from `6e0abb5` and restored the CAPTCHA type 2 notice when VTOP requires Google verification. The password field now has a Show password control and re-masks the value on submit. The account-bound verification, separate timetable import, and browser cleanup continue through their existing paths.
+
+## Hostel WhatsApp device linking
+
+VITSY admins can link the dedicated hostel WhatsApp sender with a QR or phone code from the Hostel page. The API checks the admin role before fetching pairing credentials from the private sender. Device status refreshes on demand. Railway and Vercel deployed the flow, and the hosted browser passed both pairing paths with test data. The production sender has both groups configured and is waiting for the account owner to complete pairing.
+
+The reconnect action now appears inside **Verify WhatsApp**. Project maintainers can give a signed-in operator a time-limited link scoped to QR and phone-code pairing. Hosted checks exercised both methods, keyboard access, the restricted state, and idle behavior. The API tests cover missing sign-in, missing grants, and expired or invalid grants.
+
+A separate, expiring QR-only link opens the live pairing screen directly. The production Railway QR decoded successfully and rendered in an isolated mobile browser on Vercel. Manual refresh reached the sender. Two simulated idle minutes made no QR requests. Linking completes when the operator scans and approves the QR in WhatsApp.
+
+The designated operator can now reconnect the sender directly from the Hostel panel using their normal VITSY sign-in. Railway configuration identifies their verified profile by UUID. The permission covers sender pairing without changing the account's student role. Other student accounts remain blocked.
+
 ---
-*Last updated: 2026-12-11*
+*Last updated: 2026-12-13*

@@ -67,25 +67,23 @@ export function AcademicsPage() {
       setRecentCutoff(Date.now() - 10 * 60 * 1000);
       setRevision((value) => value + 1);
     };
-    const timer = window.setInterval(refreshNotes, 15_000);
     window.addEventListener('focus', refreshNotes);
     document.addEventListener('visibilitychange', refreshNotes);
     return () => {
-      window.clearInterval(timer);
       window.removeEventListener('focus', refreshNotes);
       document.removeEventListener('visibilitychange', refreshNotes);
     };
   }, [view, openForm]);
 
   const notesFeed = useAcademicRequest<{ notes: Note[] }>(view === 'notes' ? academicsApi + '/notes' : null, token, revision);
-  const coursesFeed = useAcademicRequest<{ courses: Course[] }>(view !== 'calendar' ? academicsApi + '/courses' : null, token, revision);
+  const coursesFeed = useAcademicRequest<{ courses: Course[] }>(view !== 'calendar' ? academicsApi + '/courses' : null, token);
   const vtopFeed = useAcademicRequest<{
     timetable?: {
       snapshot?: {
         slots?: Array<{ courseCode?: string; courseTitle?: string }>;
       } | null;
     };
-  }>(token && view === 'notes' ? vtopFeedsEndpoint : null, token, revision);
+  }>(token && view === 'notes' ? vtopFeedsEndpoint : null, token);
 
   function changeView(next: AcademicView) {
     setParams(next === 'notes' ? {} : { view: next });

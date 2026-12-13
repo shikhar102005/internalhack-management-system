@@ -179,7 +179,7 @@ describe('NS Autofill Image Parser & Playwright Flow', () => {
     }
   });
 
-  it('strips ANSI escape codes from Playwright errors and handles 10x concurrent autofill stress calls', async () => {
+  it('keeps browser diagnostics private and handles concurrent independent autofill calls', async () => {
     setNsAutofillAdapterForTest({
       executeBrowserFill: async ({ fields }) => {
         if (fields.faculty === 'FAIL_ANSI') {
@@ -213,7 +213,8 @@ describe('NS Autofill Image Parser & Playwright Flow', () => {
     });
     expect(ansiRes.ok).toBe(false);
     expect(ansiRes.message).not.toContain('\u001b');
-    expect(ansiRes.message).toContain('navigating to');
+    expect(ansiRes.message).toContain('VTOP autofill could not finish');
+    expect(ansiRes.message).not.toContain('navigating to');
 
     const batch = await Promise.all(
       Array.from({ length: 10 }, (_, i) =>

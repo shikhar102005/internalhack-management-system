@@ -53,11 +53,9 @@ export function VtopEvents({ active, demo, accessToken }: { active: boolean; dem
     }
 
     void readFeed();
-    const interval = window.setInterval(() => void readFeed(), 60_000);
     window.addEventListener('focus', readFeed);
     return () => {
       controller.abort();
-      window.clearInterval(interval);
       window.removeEventListener('focus', readFeed);
     };
   }, [accessToken, active, revision]);

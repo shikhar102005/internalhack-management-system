@@ -6,16 +6,19 @@ import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAdmin } from '../../lib/supabase.js';
 import {
   createNotificationChannel,
-  checkWhatsAppGroupMember,
+  getHostelMembership,
   DELIVERY_UNCONFIRMED,
   getWhatsAppGroupStatus,
   NOTIFICATION_CHANNEL_NAME,
+  resumeHostelMembershipChecks,
   UnconfirmedWhatsAppDelivery,
   type NotificationChannel,
 } from './notification-channel.js';
 
 const MAX_ATTEMPTS = 3;
-const POLL_INTERVAL_MS = 1_000;
+const IDLE_DELAY_MS = 30_000;
+const MEMBERSHIP_RECHECK_DELAY_MS = 15_000;
+const RECEIPT_WINDOW_MS = 10 * 60_000;
 
 interface OutboxRecord {
   id: string;
@@ -25,6 +28,7 @@ interface OutboxRecord {
   photoPath?: string | null;
   whatsappMessageId?: string | null;
   dispatchStartedAt?: Date | null;
+  receiptExpiresAt?: Date | null;
   phone?: string | null;
 }
 
@@ -51,10 +55,11 @@ export async function deliverOutboxRecord(
       sentAt?: Date;
       nextAttemptAt?: Date;
       whatsappMessageId?: string;
+      receiptExpiresAt?: Date;
     }
   ) => Promise<void>,
   signPhoto = createPhotoUrl
-): Promise<void> {
+): Promise<'deferred' | void> {
   const parsed = messageSchema.safeParse(record.payload);
   const attempts = record.attempts + 1;
   if (record.whatsappMessageId && parsed.success) {
@@ -64,9 +69,12 @@ export async function deliverOutboxRecord(
       await updateOutbox(record.id, { status: 'SENT', lastError: null, sentAt: new Date() });
     } else if (status === 'failed') {
       await updateOutbox(record.id, { status: 'FAILED', lastError: 'WhatsApp reported a delivery failure.' });
+    } else if (record.receiptExpiresAt && record.receiptExpiresAt.getTime() <= Date.now()) {
+      await updateOutbox(record.id, { status: 'FAILED', lastError: DELIVERY_UNCONFIRMED });
     } else {
       await updateOutbox(record.id, {
-        status: 'PENDING', lastError: null, nextAttemptAt: new Date(Date.now() + 15_000),
+        status: 'PENDING', lastError: null, nextAttemptAt: new Date(Date.now() + 60_000),
+        receiptExpiresAt: record.receiptExpiresAt ?? new Date(Date.now() + RECEIPT_WINDOW_MS),
       });
     }
     return;
@@ -74,12 +82,12 @@ export async function deliverOutboxRecord(
 
   if (parsed.success && record.channel === NOTIFICATION_CHANNEL_NAME && parsed.data.verifyMembership) {
     const phone = record.phone;
-    const membership = phone ? await checkWhatsAppGroupMember({ target: parsed.data.target, phone }).catch(() => null) : { inGroup: false };
-    if (!membership) {
-      await updateOutbox(record.id, { status: 'PENDING', lastError: null, nextAttemptAt: new Date(Date.now() + 20_000) });
-      return;
+    const membership = phone ? await getHostelMembership({ target: parsed.data.target, phone, refresh: true }) : 'not_member';
+    if (membership === 'unavailable') {
+      await updateOutbox(record.id, { status: 'PENDING', lastError: null, nextAttemptAt: new Date(Date.now() + MEMBERSHIP_RECHECK_DELAY_MS) });
+      return 'deferred';
     }
-    if (!membership.inGroup) {
+    if (membership === 'not_member') {
       await updateOutbox(record.id, { status: 'FAILED', lastError: 'The saved phone number is not in the hostel WhatsApp group.' });
       return;
     }
@@ -106,7 +114,7 @@ export async function deliverOutboxRecord(
 
   const delivery = receipt.status === 'confirmed'
     ? { status: 'SENT' as const, sentAt: new Date() }
-    : { status: 'PENDING' as const, nextAttemptAt: new Date(Date.now() + 5_000) };
+    : { status: 'PENDING' as const, nextAttemptAt: new Date(Date.now() + 10_000), receiptExpiresAt: new Date(Date.now() + RECEIPT_WINDOW_MS) };
   await updateOutbox(record.id, { ...delivery, attempts, lastError: null, whatsappMessageId: receipt.messageId });
 }
 
@@ -121,11 +129,11 @@ async function createPhotoUrl(path: string): Promise<string> {
 export async function processPendingOutbox(
   prisma: PrismaClient = getPrisma(),
   channel: NotificationChannel = createNotificationChannel()
-): Promise<number> {
-  const record = await prisma.$transaction(async (transaction) => {
+): Promise<'idle' | 'processed' | 'deferred'> {
+  const claim = await prisma.$transaction(async (transaction) => {
     const [record] = await transaction.$queryRaw<OutboxRecord[]>`
       SELECT outbox.id, outbox.channel, outbox.payload, outbox.attempts, request.photo_path AS "photoPath",
-        outbox.whatsapp_message_id AS "whatsappMessageId", outbox.dispatch_started_at AS "dispatchStartedAt", student.phone
+        outbox.whatsapp_message_id AS "whatsappMessageId", outbox.dispatch_started_at AS "dispatchStartedAt", outbox.receipt_expires_at AS "receiptExpiresAt", student.phone
       FROM notification_outbox AS outbox
       LEFT JOIN hostel_requests AS request ON request.id = outbox.hostel_request_id
       LEFT JOIN user_profiles AS student ON student.id = request.user_id
@@ -144,13 +152,15 @@ export async function processPendingOutbox(
         ? { status: 'FAILED', lastError: DELIVERY_UNCONFIRMED, dispatchStartedAt: null }
         : { dispatchStartedAt: new Date() },
     });
-    return interrupted ? null : record;
+    return { record, interrupted: Boolean(interrupted) };
   });
-  if (!record) return 0;
-  await deliverOutboxRecord(record, channel, async (id, data) => {
+  if (!claim) return 'idle';
+  if (claim.interrupted) return 'processed';
+  const { record } = claim;
+  const result = await deliverOutboxRecord(record, channel, async (id, data) => {
     await prisma.notificationOutbox.update({ where: { id }, data: { ...data, dispatchStartedAt: null } });
   });
-  return 1;
+  return result ?? 'processed';
 }
 
 export function registerHostelOutboxWorker(app: FastifyInstance): void {
@@ -163,39 +173,79 @@ export function registerHostelOutboxWorker(app: FastifyInstance): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let wakeWait: (() => void) | undefined;
   let workerPromise: Promise<void> | undefined;
+  let nextSenderCheck = 0;
   let senderReady = false;
-  let senderCheckedAt = 0;
-
-  const run = async () => {
-    while (!stopping) {
-      try {
-        if (Date.now() - senderCheckedAt >= 5_000) {
-          senderCheckedAt = Date.now();
-          senderReady = await getWhatsAppGroupStatus().then(status => status.ready && status.deliveryReceipts === true).catch(() => false);
-        }
-        if (senderReady && !stopping && await processPendingOutbox()) continue;
-      } catch (error) {
-        app.log.error({ code: (error as { code?: string }).code }, 'Hostel notification outbox poll failed.');
-      }
-      if (stopping) return;
-      await new Promise<void>((resolve) => {
-        wakeWait = resolve;
-        timer = setTimeout(() => {
-          timer = undefined;
-          wakeWait = undefined;
-          resolve();
-        }, POLL_INTERVAL_MS);
-      });
-    }
-  };
-
+  let failureDelay = 5_000;
+  const channel = createNotificationChannel();
   app.addHook('onReady', async () => {
     workerPromise = run();
   });
+  app.addHook('onResponse', (request, reply, done) => {
+    const route = request.routeOptions.url;
+    if (reply.statusCode === 201 && (route === '/api/v1/hostel/cleaning' || route === '/api/v1/hostel/maintenance') &&
+        (senderReady || Date.now() >= nextSenderCheck)) {
+      wakeWait?.();
+    }
+    done();
+  });
   app.addHook('onClose', async () => {
     stopping = true;
-    if (timer) clearTimeout(timer);
     wakeWait?.();
     await workerPromise;
   });
+
+  async function run() {
+    while (!stopping) {
+      let delay = IDLE_DELAY_MS;
+      try {
+        const now = Date.now();
+        if (!senderReady && now < nextSenderCheck) {
+          delay = nextSenderCheck - now;
+        } else {
+          const due = await getPrisma().notificationOutbox.findFirst({
+            where: {
+              status: 'PENDING',
+              nextAttemptAt: { lte: new Date(now) },
+              OR: [{ dispatchStartedAt: null }, { dispatchStartedAt: { lte: new Date(now - 120_000) } }],
+            },
+            select: { id: true },
+          });
+          if (due && !stopping) {
+            if (now >= nextSenderCheck) {
+              const ready = await getWhatsAppGroupStatus()
+                .then(status => status.ready && status.deliveryReceipts === true &&
+                  (status.cleaningConfigured || status.maintenanceConfigured))
+                .catch(() => false);
+              if (ready && !senderReady) resumeHostelMembershipChecks();
+              senderReady = ready;
+              failureDelay = senderReady ? 5_000 : Math.min(failureDelay * 2, 30_000);
+              nextSenderCheck = Date.now() + (senderReady ? 30_000 : failureDelay);
+            }
+            if (senderReady && !stopping) {
+              const result = await processPendingOutbox(getPrisma(), channel);
+              if (result === 'processed') continue;
+              if (result === 'deferred') {
+                senderReady = false;
+                failureDelay = MEMBERSHIP_RECHECK_DELAY_MS;
+                nextSenderCheck = Date.now() + MEMBERSHIP_RECHECK_DELAY_MS;
+              }
+            }
+            if (!senderReady) delay = failureDelay;
+          }
+        }
+      } catch (error) {
+        app.log.error({ code: (error as { code?: string }).code }, 'Hostel notification outbox check failed.');
+      }
+      if (stopping) return;
+      await new Promise<void>((resolve) => {
+        wakeWait = () => {
+          clearTimeout(timer);
+          wakeWait = undefined;
+          resolve();
+        };
+        timer = setTimeout(wakeWait, delay);
+        timer.unref();
+      });
+    }
+  }
 }

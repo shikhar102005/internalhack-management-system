@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -118,7 +118,7 @@ export function ServicesPage() {
     };
   }, [session?.user.id]);
 
-  async function handleViewQr(wash: ChotaDhobiWashRecord) {
+  const handleViewQr = useCallback(async (wash: ChotaDhobiWashRecord) => {
     qrRequest.current?.abort();
     const controller = new AbortController();
     qrRequest.current = controller;
@@ -155,7 +155,7 @@ export function ServicesPage() {
       if (err instanceof ApiRequestError && err.status === 409) setReconnect(true);
       setFeedback({ text: dashboardError(err, 'Could not load QR code for this order.'), error: true });
     }
-  }
+  }, []);
 
   async function handleDhobiConnect(e: FormEvent) {
     e.preventDefault();

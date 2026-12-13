@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiRequestError, apiRequest, type CollaboratorRecord, type LostFoundRecord } from '../../lib/api.ts';
+import { apiRequest, type CollaboratorRecord, type LostFoundRecord } from '../../lib/api.ts';
 
 export const utilityApi = '/api/v1/utilities';
 export type RunUtilityAction = (action: () => Promise<string>, finish?: () => void, onError?: (message: string) => void) => void;
@@ -73,31 +73,22 @@ interface RequestState<T> {
   failed?: boolean;
 }
 
-export function useUtilityRequest<T>(path: string | null, token: string | undefined, revision: number, pollMs?: number) {
+export function useUtilityRequest<T>(path: string | null, token: string | undefined, revision: number) {
   const key = JSON.stringify([path, token]);
   const [state, setState] = useState<RequestState<T>>();
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
     const { signal } = controller;
-    let timer: number | undefined;
-    async function read(isRefresh = false) {
-      try {
-        const data = await apiRequest<T>(path!, { signal, token, renewSession: Boolean(pollMs) });
+    void apiRequest<T>(path, { signal, token, renewSession: true })
+      .then((data) => {
         if (!signal.aborted) setState({ key, data });
-      } catch (error) {
-        const accessDenied = error instanceof ApiRequestError && [401, 403, 404].includes(error.status);
-        if (!signal.aborted && (!isRefresh || accessDenied)) setState({ key, failed: true });
-        if (accessDenied) return;
-      }
-      if (pollMs && !signal.aborted) timer = window.setTimeout(() => void read(true), pollMs);
-    }
-    void read();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [path, token, revision, key, pollMs]);
+      })
+      .catch(() => {
+        if (!signal.aborted) setState({ key, failed: true });
+      });
+    return () => controller.abort();
+  }, [path, token, revision, key]);
   const current = state?.key === key ? state : undefined;
   return { ...current, loading: path !== null && !current };
 }

@@ -515,16 +515,14 @@ export function LateHourSection({
         window.clearTimeout(pendingRefresh);
         pendingRefresh = window.setTimeout(() => void fetchUpdates(), 200);
       }).catch(() => {
-        // Polling continues when the stream is unavailable.
+        // Returning to the window refreshes the latest activity if the stream is unavailable.
       });
     }
-    const timer = window.setInterval(() => void fetchUpdates(), 60_000);
     window.addEventListener('focus', fetchUpdates);
     return () => {
       request?.abort();
       stream.abort();
       window.clearTimeout(pendingRefresh);
-      window.clearInterval(timer);
       window.removeEventListener('focus', fetchUpdates);
     };
   }, [token, review, accountId, accessKey]);

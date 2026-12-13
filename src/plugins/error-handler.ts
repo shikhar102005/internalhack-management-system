@@ -48,7 +48,13 @@ export function registerErrorHandler(app: FastifyInstance): void {
     }
 
     const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
-    request.log.error(error);
+    if (statusCode >= 500) {
+      request.log.error({
+        route: request.routeOptions.url,
+        code: maybeCode,
+        name: error instanceof Error ? error.name : undefined,
+      }, 'Request failed');
+    }
 
     return reply.status(statusCode).send({
       error: {

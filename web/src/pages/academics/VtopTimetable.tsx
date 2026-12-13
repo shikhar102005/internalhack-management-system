@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarDays, MapPin } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiRequestError, apiRequest, vtopFeedsEndpoint } from '../../lib/api.ts';
@@ -12,10 +12,12 @@ const keyPattern = /^[a-f0-9]{64}$/;
 
 export interface LocalTimetableFeed {
   state: 'ready' | 'needs-sign-in' | 'unavailable' | 'not-connected' | 'connecting' | 'session-expired' | 'access-denied' | 'request-failed';
+  imported?: boolean;
   snapshot: {
     source: 'VTOP';
     capturedAt: string;
     semester: string;
+    semesterId?: string;
     slots: VtopDaySlot[];
   } | null;
 }
@@ -76,14 +78,98 @@ export function AttachVtopTimetable({ credential, privateKey, onFinish }: { cred
   </section>;
 }
 
-export function VtopTimetable({ credential, account = false, onClose }: { credential: string; account?: boolean; local?: boolean; onClose?: () => void }) {
+export function VtopTimetable({ credential, account = false, local = false, onClose }: { credential: string; account?: boolean; local?: boolean; onClose?: () => void }) {
   const log = usePageLog();
   const [selectedDay, setDay] = useState<number>();
   const [feedState, setFeedState] = useState<{ key: string; feed: LocalTimetableFeed }>();
+  const [localState, setLocalState] = useState<{ key: string; feed: LocalTimetableFeed }>();
+  const localCapture = useRef<AbortController | null>(null);
+  const [localWorking, setLocalWorking] = useState(false);
+  const [localError, setLocalError] = useState('');
+  const [localNotice, setLocalNotice] = useState('');
   const requestKey = `${account ? 'account' : 'local'}:${credential}`;
   const matched = credential && feedState?.key === requestKey ? feedState.feed : undefined;
-  const feed = matched;
-  const loading = Boolean(credential) && !matched;
+  const canConnectLocally = account && local;
+  const localFeed = canConnectLocally && localState?.key === requestKey ? localState.feed : undefined;
+  const useLocal = Boolean(localFeed?.snapshot &&
+    (!matched?.snapshot || localFeed.snapshot.capturedAt > matched.snapshot.capturedAt));
+  const feed = useLocal ? localFeed : matched;
+  const loading = Boolean(credential) && !feed;
+
+  useEffect(() => {
+    if (!canConnectLocally || !credential) return;
+    const controller = new AbortController();
+    let pending = false;
+    async function readLocal() {
+      if (pending || localCapture.current) return;
+      pending = true;
+      try {
+        const result = await apiRequest<LocalTimetableFeed>(window.location.origin + endpoint, {
+          token: credential, renewSession: true, signal: controller.signal,
+        });
+        if (!controller.signal.aborted) setLocalState({ key: requestKey, feed: result });
+      } catch {
+        // Hosted or proxied development pages can use the account feed on their own.
+      } finally {
+        pending = false;
+      }
+    }
+    void readLocal();
+    window.addEventListener('focus', readLocal);
+    return () => {
+      controller.abort();
+      localCapture.current?.abort();
+      window.removeEventListener('focus', readLocal);
+    };
+  }, [canConnectLocally, credential, requestKey]);
+
+  async function connectLocally() {
+    if (!canConnectLocally || localCapture.current) return;
+    const controller = new AbortController();
+    localCapture.current = controller;
+    setLocalWorking(true);
+    setLocalError('');
+    setLocalNotice('');
+    try {
+      const result = await apiRequest<LocalTimetableFeed>(window.location.origin + endpoint, {
+        token: credential,
+        renewSession: true,
+        method: 'POST',
+        headers: { Prefer: 'wait' },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(16 * 60_000)]),
+      });
+      if (controller.signal.aborted) return;
+      setLocalState({ key: requestKey, feed: result });
+      if (result.state !== 'ready' || !result.snapshot) {
+        setLocalError(emptyAccountMessage(result.state));
+        return;
+      }
+      const { semester, semesterId, slots } = result.snapshot;
+      try {
+        await apiRequest('/api/v1/integration/vtop/timetable/import', {
+          token: credential, renewSession: true, method: 'POST',
+          body: JSON.stringify({
+            semester, semesterId, slots: slots.map(slot => ({
+              courseCode: slot.courseCode, courseTitle: slot.courseTitle, dayOfWeek: slot.dayOfWeek,
+              startTime: slot.startTime, endTime: slot.endTime,
+              slotCode: slot.slotCode ?? '', roomCode: slot.roomCode ?? '', classType: slot.classType ?? '',
+            })),
+          }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+        });
+        if (!controller.signal.aborted) setLocalNotice('Timetable saved to your VITSY account.');
+      } catch {
+        if (!controller.signal.aborted) setLocalError('The timetable is available on this computer. VITSY could not save a copy to your account.');
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setLocalError(messageFrom(error, 'The local VTOP connector could not finish.'));
+    } finally {
+      if (localCapture.current === controller) {
+        localCapture.current = null;
+        setLocalWorking(false);
+      }
+    }
+  }
 
   useEffect(() => {
     if (!credential) return;
@@ -117,11 +203,9 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
       }
     }
     void check();
-    const timer = window.setInterval(() => void check(), 60_000);
     window.addEventListener('focus', check);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
       window.removeEventListener('focus', check);
     };
   }, [account, credential, requestKey]);
@@ -141,9 +225,14 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
   const day = selectedDay && selectedDay <= lastDay ? selectedDay : defaultTimetableDay(valid ? snapshot.slots : [], lastDay);
   const slots = valid ? vtopDaySessions(snapshot.slots, day) : [];
   const connectionButton = account && !loading && feed?.state !== 'session-expired' && feed?.state !== 'access-denied' && (
-    <Link className="academic-button" to="/dashboard/notifications">
-      {valid ? 'Sync in Alerts & Account' : 'Connect VTOP in Alerts & Account'}
-    </Link>
+    <div className="academic-row">
+      {canConnectLocally && <button type="button" className="academic-button" disabled={localWorking} onClick={() => void connectLocally()}>
+        {localWorking ? 'Waiting for VTOP…' : valid ? 'Refresh in Chrome' : 'Connect in Chrome'}
+      </button>}
+      <Link className="academic-button" to="/dashboard/notifications">
+        {valid ? 'Sync in Alerts & Account' : 'Connect VTOP in Alerts & Account'}
+      </Link>
+    </div>
   );
 
   return (
@@ -154,7 +243,9 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
         {account && feed?.state === 'session-expired' && <Link to="/login?reauth=timetable" className="academic-button">Sign in to VITSY again</Link>}
         {onClose && <button type="button" className="academic-button academic-secondary" onClick={onClose}>Close private view</button>}
       </div>
-      {feed?.state === 'connecting' && <p className="academic-feedback" role="status">Finish signing in to VTOP in the open Chrome window.</p>}
+      {(localWorking || localFeed?.state === 'connecting') && <p className="academic-feedback" role="status">Finish signing in to VTOP in the Chrome window opened by VITSY.</p>}
+      {localError && <p className="academic-feedback" role="alert">{localError}</p>}
+      {localNotice && <p className="academic-feedback" role="status">{localNotice}</p>}
       {loading ? <p className="academic-state" role="status">Checking your VTOP timetable…</p> : valid ? (
         <>
           <TimetableDayPicker selected={day} onSelect={setDay} lastDay={lastDay} />
@@ -172,7 +263,7 @@ export function VtopTimetable({ credential, account = false, onClose }: { creden
             )) : <p className="academic-state">No VTOP classes for this day.</p>}
           </section>
           <footer className="academic-vtop-sync">
-            <strong>{snapshot.semester}</strong>
+            <strong>{snapshot.semester}{feed?.imported ? ' · Imported' : ''}</strong>
             {connectionButton}
           </footer>
         </>

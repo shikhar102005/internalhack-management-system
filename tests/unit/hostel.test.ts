@@ -24,17 +24,16 @@ describe('Hostel requests and notification outbox', () => {
     expect(normalizeHostelWhatsAppPhone(input)).toBe(expected);
   });
 
-  it('retries a transient membership lookup with the formatted phone and never calls the send endpoint', async () => {
+  it('bounds a transient membership lookup to one formatted-phone request', async () => {
     const previousUrl = env.WHATSAPP_SENDER_URL;
     const previousSecret = env.WHATSAPP_SENDER_SECRET;
     env.WHATSAPP_SENDER_URL = 'http://sender.example/';
     env.WHATSAPP_SENDER_SECRET = 'test-secret';
     const check = vi.spyOn(globalThis, 'fetch')
-      .mockRejectedValueOnce(new TypeError('fetch failed'))
-      .mockResolvedValueOnce(Response.json({ inGroup: true }));
+      .mockRejectedValueOnce(new TypeError('fetch failed'));
     try {
-      await expect(checkWhatsAppGroupMember({ target: 'maintenance', phone: '09876543210' })).resolves.toEqual({ inGroup: true });
-      expect(check).toHaveBeenCalledTimes(2);
+      await expect(checkWhatsAppGroupMember({ target: 'maintenance', phone: '09876543210' })).rejects.toThrow();
+      expect(check).toHaveBeenCalledTimes(1);
       expect(check.mock.calls.every(([url, options]) =>
         url === 'http://sender.example/groups/maintenance/check-member' &&
         options?.body === JSON.stringify({ phone: '+919876543210' }))).toBe(true);
@@ -256,6 +255,20 @@ describe('Hostel requests and notification outbox', () => {
     expect(channel.checkDelivery).toHaveBeenCalledWith('cleaning', 'outbound-1');
   });
 
+  it('stops checking an expired receipt without sending again', async () => {
+    const channel: NotificationChannel = {
+      send: vi.fn(), checkDelivery: vi.fn().mockResolvedValue('awaiting_confirmation'),
+    };
+    const update = vi.fn();
+    await deliverOutboxRecord({
+      id: 'expired', channel: 'whatsappGroup', attempts: 1,
+      payload: { target: 'cleaning', text: 'Room cleaning required' },
+      whatsappMessageId: 'receipt', receiptExpiresAt: new Date(Date.now() - 1),
+    }, channel, update);
+    expect(update).toHaveBeenCalledWith('expired', { status: 'FAILED', lastError: 'WhatsApp delivery could not be verified.' });
+    expect(channel.send).not.toHaveBeenCalled();
+  });
+
   it('does not automatically retry a send whose result was lost', async () => {
     const channel: NotificationChannel = { send: vi.fn().mockRejectedValue(new UnconfirmedWhatsAppDelivery()), checkDelivery: vi.fn() };
     const update = vi.fn();
@@ -266,12 +279,12 @@ describe('Hostel requests and notification outbox', () => {
   });
 
   it('never dispatches a deferred request until the sender verifies group membership', async () => {
+    vi.useFakeTimers();
     const previousUrl = env.WHATSAPP_SENDER_URL;
     const previousSecret = env.WHATSAPP_SENDER_SECRET;
     env.WHATSAPP_SENDER_URL = 'https://sender.example';
     env.WHATSAPP_SENDER_SECRET = 'test-secret';
     const check = vi.spyOn(globalThis, 'fetch')
-      .mockRejectedValueOnce(new TypeError('disconnected'))
       .mockRejectedValueOnce(new TypeError('disconnected'))
       .mockResolvedValueOnce(Response.json({ inGroup: false }))
       .mockResolvedValueOnce(Response.json({ inGroup: true }));
@@ -287,12 +300,14 @@ describe('Hostel requests and notification outbox', () => {
     try {
       await deliverOutboxRecord(record, channel, update);
       expect(update).toHaveBeenLastCalledWith('deferred', expect.objectContaining({ status: 'PENDING' }));
+      vi.advanceTimersByTime(15_000);
       await deliverOutboxRecord(record, channel, update);
       expect(update).toHaveBeenLastCalledWith('deferred', expect.objectContaining({ status: 'FAILED' }));
       expect(channel.send).not.toHaveBeenCalled();
       await deliverOutboxRecord(record, channel, update);
       expect(channel.send).toHaveBeenCalledExactlyOnceWith({ target: 'cleaning', text: 'Room cleaning required', imageUrl: undefined });
     } finally {
+      vi.useRealTimers();
       check.mockRestore();
       env.WHATSAPP_SENDER_URL = previousUrl;
       env.WHATSAPP_SENDER_SECRET = previousSecret;

@@ -13,6 +13,7 @@ import {
   getWhatsAppGroupInvite,
 } from './notification-channel.js';
 import { registerHostelAdminRoutes } from './hostel-admin.routes.js';
+import { hostelSenderAvailability } from './outbox.worker.js';
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PHOTO_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -261,6 +262,7 @@ export async function registerHostelRoutes(app: FastifyInstance): Promise<void> 
         take: request.query.limit,
       });
       return {
+        senderAvailable: hostelSenderAvailability(app),
         requests: requests.map(({ outbox, ...hostelRequest }) => ({
           ...hostelRequestResponse(hostelRequest),
           deliveryStatus: hostelDeliveryStatus(outbox),

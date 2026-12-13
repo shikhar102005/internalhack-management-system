@@ -50,6 +50,7 @@ function HostelWorkspace({ session, onSessionSaved }: {
 
   const [refresh, setRefresh] = useState(0);
   const [historyError, setHistoryError] = useState(false);
+  const [senderUnavailable, setSenderUnavailable] = useState(false);
   const records = useRef<HostelRequestRecord[]>([]);
   const cleaningId = useRef<{ id: string; location: string } | undefined>(undefined);
   const maintenanceAttempt = useRef<{ id: string; body: string; photo: File | null; location: string; path?: string } | undefined>(undefined);
@@ -63,8 +64,8 @@ function HostelWorkspace({ session, onSessionSaved }: {
     function loadHistory(attempt = 0) {
       if (controller.signal.aborted) return;
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
-      void apiRequest<{ requests: HostelRequestRecord[] }>('/api/v1/hostel/requests', { signal })
-        .then(({ requests }) => {
+      void apiRequest<{ requests: HostelRequestRecord[]; senderAvailable?: boolean }>('/api/v1/hostel/requests', { signal })
+        .then(({ requests, senderAvailable }) => {
           if (controller.signal.aborted) return;
           const previous = new Map(records.current.map((request) => [request.id, request.deliveryStatus]));
           for (const request of requests) {
@@ -75,6 +76,7 @@ function HostelWorkspace({ session, onSessionSaved }: {
           }
           records.current = requests;
           setHostelRequests(requests);
+          setSenderUnavailable(senderAvailable === false);
           setHistoryError(false);
           const delay = statusRefreshDelays[attempt];
           if (delay !== undefined && requests.some(request => isHostelDeliveryPending(request.deliveryStatus))) {
@@ -315,6 +317,9 @@ function HostelWorkspace({ session, onSessionSaved }: {
         </div>
 
         {historyError && session && <p className="dash-feedback dash-error" role="alert">Unable to load requests. Use Refresh status to try again.</p>}
+        {senderUnavailable && hostelRequests.some(request => isHostelDeliveryPending(request.deliveryStatus)) && (
+          <p role="status" className="dash-feedback">The WhatsApp sender is offline. Saved requests will resume when it reconnects.</p>
+        )}
         {!session ? (
           <div className="dash-empty">
             Sign in to view your hostel cleaning and maintenance tickets.

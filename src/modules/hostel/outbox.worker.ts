@@ -22,6 +22,11 @@ const MEMBERSHIP_RECHECK_DELAY_MS = 15_000;
 const RECEIPT_WINDOW_MS = 10 * 60_000;
 const FIRST_RECEIPT_CHECK_MS = 5_000;
 const EARLY_RECEIPT_RETRY_MS = 12_000;
+const senderAvailability = new WeakMap<FastifyInstance, boolean>();
+
+export function hostelSenderAvailability(app: FastifyInstance): boolean | undefined {
+  return senderAvailability.get(app);
+}
 
 interface OutboxRecord {
   id: string;
@@ -234,6 +239,7 @@ export function registerHostelOutboxWorker(app: FastifyInstance): void {
                 .then(status => status.ready && status.deliveryReceipts === true &&
                   (status.cleaningConfigured || status.maintenanceConfigured))
                 .catch(() => false);
+              senderAvailability.set(app, ready);
               if (ready && !senderReady) resumeHostelMembershipChecks();
               senderReady = ready;
               failureDelay = senderReady ? 5_000 : Math.min(failureDelay * 2, 30_000);

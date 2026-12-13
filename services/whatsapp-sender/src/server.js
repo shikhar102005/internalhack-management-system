@@ -111,6 +111,9 @@ let lastMemoryCheck = 0;
 let lastMemoryReport = 0;
 let activeBrowserRequests = 0;
 let browserUnderPressure = false;
+let highMemorySince = 0;
+let lastPressureNotification = 0;
+const recoveryMarker = join(dirname(authDataPath), '.sender-memory-recovery');
 const cachedInvites = new Map();
 const pendingInvites = new Map();
 const pairingNonce = randomBytes(32).toString('hex');
@@ -300,7 +303,7 @@ const mib = 1024 * 1024;
 async function releaseBrowserMemory({ beforeSend = false } = {}) {
   if (!client.browserDiagnostics || memoryCheckRunning) return;
   const now = Date.now();
-  if (!beforeSend && now - lastMemoryCheck < 60_000) return;
+  if (!beforeSend && now - lastMemoryCheck < 15_000) return;
   if (!beforeSend) lastMemoryCheck = now;
   memoryCheckRunning = true;
   try {
@@ -319,10 +322,15 @@ async function checkBrowserMemory(now, beforeSend) {
   const current = Number(used);
   const ceiling = Number.isFinite(Number(limit)) ? Number(limit) : 1024 * mib;
   browserUnderPressure = current >= ceiling * 0.78;
-  if (current >= ceiling * 0.72) {
-    await client.browserDiagnostics.send('Memory.simulatePressureNotification', { level: 'critical' });
-  } else if (!beforeSend && current >= ceiling * 0.48) {
-    await client.browserDiagnostics.send('Memory.simulatePressureNotification', { level: 'moderate' });
+  if (!beforeSend) {
+    highMemorySince = current < ceiling * 0.88 ? 0 : highMemorySince || now;
+    if (highMemorySince && now - highMemorySince >= 15_000 && await recoverFromMemoryPressure(now)) return;
+  }
+  if (current >= ceiling * 0.48 && now - lastPressureNotification >= 60_000) {
+    lastPressureNotification = now;
+    await client.browserDiagnostics.send('Memory.simulatePressureNotification', {
+      level: current >= ceiling * 0.72 ? 'critical' : 'moderate',
+    });
   }
 
   if (!beforeSend && now - lastMemoryReport >= 5 * 60_000) {
@@ -340,6 +348,23 @@ async function checkBrowserMemory(now, beforeSend) {
       pageHeapMiB: Math.round(heap.usedSize / mib),
     }));
   }
+}
+
+async function recoverFromMemoryPressure(now) {
+  if (!ready || !authenticated || stopping || activeBrowserRequests || sendInProgress) return false;
+  const lastRecovery = Number(await readFile(recoveryMarker, 'utf8').catch(() => '0'));
+  if (now - lastRecovery < 10 * 60_000 ||
+      !ready || !authenticated || stopping || activeBrowserRequests || sendInProgress) return false;
+  // Stop accepting browser work before closing the profile so Chromium can flush its session.
+  ready = false;
+  try {
+    await writeFile(recoveryMarker, String(now), { mode: 0o600 });
+  } catch {
+    if (authenticated && !stopping) ready = true;
+    return false;
+  }
+  await restartBrowser('Sustained Chromium memory pressure');
+  return true;
 }
 
 const app = express();
@@ -692,7 +717,7 @@ async function shutdown(exitCode) {
   stopping = true;
   ready = false;
   server.close();
-  const deadline = setTimeout(() => process.exit(exitCode), 5_000);
+  const deadline = setTimeout(() => process.exit(exitCode), 15_000);
   try {
     await client.destroy();
   } finally {

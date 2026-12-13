@@ -51,7 +51,8 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
   const challengeId = challenge?.id;
   const captchaDataUrl = challenge?.image;
   const portal = challenge?.portal ?? draft?.portal ?? status?.portal ?? 'VTOP';
-  const username = challenge?.username ?? draft?.username ?? status?.vtopUsername ?? session?.user.regNo ?? '';
+  const enteredUsername = challenge?.username ?? draft?.username ?? status?.vtopUsername ?? session?.user.regNo ?? '';
+  const username = portal === 'VTOP' ? enteredUsername.toUpperCase() : enteredUsername;
   const error = localError || syncState.error;
   const needsPortalSignIn = error === vtopVerificationMessage || error === vtopPortalContinuationMessage;
   const needsPassword = error === vtopPasswordRequiredMessage || error === vtopCredentialsRejectedMessage;
@@ -291,10 +292,15 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
                 type="text"
                 name="username"
                 autoComplete="username"
+                autoCapitalize={portal === 'VTOP' ? 'characters' : 'none'}
+                spellCheck={false}
                 required
                 readOnly={busy || Boolean(challengeId)}
                 value={username}
-                onChange={(e) => setDraft({ username: e.target.value, portal })}
+                onChange={(e) => setDraft({
+                  username: portal === 'VTOP' ? e.target.value.toUpperCase() : e.target.value,
+                  portal,
+                })}
                 placeholder={portal === 'VTOP' ? '23BCE1042' : 'name@vitstudent.ac.in'}
               />
             </label>
@@ -343,9 +349,10 @@ export function VtopConnectPanel({ onSynced, compact = false }: VtopConnectPanel
                     required
                     value={captchaText}
                     autoComplete="off"
+                    autoCapitalize="characters"
                     autoCorrect="off"
                     spellCheck={false}
-                    onChange={(e) => setCaptchaText(e.target.value)}
+                    onChange={(e) => setCaptchaText(e.target.value.toUpperCase())}
                     placeholder="Type characters shown"
                     className="dash-input font-mono-tabular"
                   />

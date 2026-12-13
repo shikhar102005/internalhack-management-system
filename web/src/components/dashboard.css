@@ -212,7 +212,7 @@
   font-size: .88rem;
 }
 
-.dash-home { font: 400 1.15rem/1 'Delicious Handrawn', cursive; }
+.dash-home, .dash-current { font: 400 1.15rem/1 'Delicious Handrawn', cursive; }
 .dash-home:hover { text-decoration: underline; }
 .dash-divider { color: #b4b4b4; }
 

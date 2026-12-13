@@ -1658,7 +1658,7 @@ describe('Fastify App Integration & Contracts', () => {
       expect(result.statusCode).toBe(200);
       expect(result.json()).toMatchObject({ status: 'CONNECTED', savedCredentials: true });
       expect(authenticate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        username: '23bce1042', cookies, password: 'fixture-password', expectedRegistration: '23BCE1042',
+        username: '23BCE1042', cookies, password: 'fixture-password', expectedRegistration: '23BCE1042',
       }));
       expect(mockPrisma.userProfile.update).toHaveBeenCalledWith(expect.objectContaining({
         data: expect.objectContaining({ vtopPasswordEncrypted: savedPassword }),
@@ -1700,7 +1700,7 @@ describe('Fastify App Integration & Contracts', () => {
       expect(final.statusCode).toBe(409);
       expect(final.json().error.code).toBe('VTOP_PORTAL_CONTINUATION');
       expect(final.json()).not.toHaveProperty('challengeId');
-      expect(authenticate).toHaveBeenLastCalledWith(expect.objectContaining({ captcha: 'AbC1', password: 'stored-test-password' }));
+      expect(authenticate).toHaveBeenLastCalledWith(expect.objectContaining({ captcha: 'ABC1', password: 'stored-test-password' }));
       const replay = await app.inject({ ...connect, payload: { challengeId: first.challengeId, captcha: 'AbC1' } });
       expect(replay.json().error.code).toBe('VTOP_CHALLENGE_EXPIRED');
       expect(authenticate).toHaveBeenCalledTimes(2);
@@ -1788,7 +1788,7 @@ describe('Fastify App Integration & Contracts', () => {
       const step1Body = step1.json();
       expect(step1Body.status).toBe('CAPTCHA_REQUIRED');
       expect(step1Body.challengeId).toBeTruthy();
-      expect(step1Body).toMatchObject({ username: 'student-login-alias', portal: 'VTOP' });
+      expect(step1Body).toMatchObject({ username: 'STUDENT-LOGIN-ALIAS', portal: 'VTOP' });
 
       const changedLogin = await app.inject({
         method: 'POST', url: '/api/v1/integration/vtop/connect', headers: { authorization: `Bearer ${token}` },

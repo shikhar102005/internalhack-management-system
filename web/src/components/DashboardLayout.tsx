@@ -158,7 +158,7 @@ export function DashboardLayout({ children, fullBleed = false, logHistory }: Das
               {!open && menuToggle}
               <Link className="dash-home" to="/">Home</Link>
               <span aria-hidden="true" className="dash-divider">/</span>
-              <span className="dash-current">{title}</span>
+              <span className="dash-current" aria-current="page">{title}</span>
             </div>
             <div className="dash-topbar-action">
               {preview && <span className="dash-preview-label">Preview data</span>}

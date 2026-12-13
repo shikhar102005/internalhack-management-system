@@ -433,8 +433,7 @@ async function submitVtopCaptchaInPlaywright(sessionKey: string, captcha: string
       throw new AppError(409, 'VTOP_CHALLENGE_EXPIRED', 'The VTOP image changed. Start a new VTOP sign-in.');
     }
     const input = visibleLoginControl(session.page, vtopCaptchaSelector);
-    const normalizeCase = /toUpperCase\s*\(/i.test(await input.getAttribute('onkeyup') ?? '');
-    await input.fill(normalizeCase ? captcha.trim().toUpperCase() : captcha.trim());
+    await input.fill(captcha.trim().toUpperCase());
     requireVtopLoginSuccess(await submitVtopStudentLogin(session.page, false));
     const result = await retainVtopLoginPage(session);
     keepAlive = true;
@@ -957,7 +956,8 @@ export async function connectVtopAccount(
   }
 
   const activePortal = pending?.portal ?? portal;
-  const username = (pending?.username ?? input.username ?? '').trim();
+  const enteredUsername = (pending?.username ?? input.username ?? '').trim();
+  const username = activePortal === 'VTOP' ? enteredUsername.toUpperCase() : enteredUsername;
   if (!username) throw Errors.badRequest('Enter your VTOP username to start sign-in.');
   const sameAccount = (user.vtopPortal ?? 'VTOP') === activePortal &&
     user.vtopUsername?.toUpperCase() === username.toUpperCase();
@@ -977,7 +977,7 @@ export async function connectVtopAccount(
     password,
     cookies: pending?.cookies ?? (resume ? prior?.cookies : undefined),
     csrfToken: pending?.csrfToken ?? (resume ? prior?.csrfToken : undefined),
-    captcha: input.captcha,
+    captcha: input.captcha?.trim().toUpperCase(),
     playwrightSessionKey: pending?.playwrightSessionKey,
     liveContext,
     expectedRegistration: activePortal === 'VTOP' ? expectedVtopRegistration(user, username, prior ?? undefined) : undefined,

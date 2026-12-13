@@ -7,6 +7,7 @@ import {
 import {
   checkWhatsAppGroupMember,
   createNotificationChannel,
+  DeferredWhatsAppDelivery,
   normalizeHostelWhatsAppPhone,
   UnconfirmedWhatsAppDelivery,
   type NotificationChannel,
@@ -278,6 +279,21 @@ describe('Hostel requests and notification outbox', () => {
       id: 'job', channel: 'whatsappGroup', payload: { target: 'cleaning', text: 'Room cleaning required' }, attempts: 0,
     }, channel, update);
     expect(update).toHaveBeenCalledWith('job', { status: 'FAILED', attempts: 1, lastError: 'WhatsApp delivery could not be verified.' });
+  });
+
+  it('keeps a deferred send queued without consuming a delivery attempt', async () => {
+    const channel: NotificationChannel = {
+      send: vi.fn().mockRejectedValue(new DeferredWhatsAppDelivery()),
+      checkDelivery: vi.fn(),
+    };
+    const update = vi.fn();
+    await expect(deliverOutboxRecord({
+      id: 'busy', channel: 'whatsappGroup', attempts: 2,
+      payload: { target: 'cleaning', text: 'Room cleaning required' },
+    }, channel, update)).resolves.toBe('deferred');
+    expect(update).toHaveBeenCalledWith('busy', {
+      status: 'PENDING', lastError: null, nextAttemptAt: expect.any(Date),
+    });
   });
 
   it('never dispatches a deferred request until the sender verifies group membership', async () => {

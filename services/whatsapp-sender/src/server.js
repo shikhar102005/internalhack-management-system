@@ -109,6 +109,8 @@ let readinessProbeRunning = false;
 let memoryCheckRunning = false;
 let lastMemoryCheck = 0;
 let lastMemoryReport = 0;
+let activeBrowserRequests = 0;
+let browserUnderPressure = false;
 const cachedInvites = new Map();
 const pendingInvites = new Map();
 const pairingNonce = randomBytes(32).toString('hex');
@@ -138,9 +140,9 @@ const defaultInviteUrl = process.env.WHATSAPP_GROUP_INVITE_URL ?? '';
 function extractInviteCode(inviteUrl) {
   const parsedInvite = new URL(inviteUrl);
   if (
-    parsedInvite.protocol !== 'https:' ||
-    parsedInvite.hostname !== 'chat.whatsapp.com' ||
-    parsedInvite.pathname.split('/').filter(Boolean).length !== 1
+    parsedInvite.origin !== 'https://chat.whatsapp.com' ||
+    parsedInvite.username || parsedInvite.password ||
+    !/^\/[A-Za-z0-9]+\/?$/.test(parsedInvite.pathname)
   ) {
     throw new Error('Invalid WhatsApp group invite URL');
   }
@@ -193,7 +195,21 @@ function markSenderReady() {
   ready = true;
   latestQr = '';
   console.info('WhatsApp sender is ready.');
+  void disableIncomingMediaDownloads();
   return true;
+}
+
+async function disableIncomingMediaDownloads() {
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => client.setAutoDownloadAudio(false)),
+    Promise.resolve().then(() => client.setAutoDownloadDocuments(false)),
+    Promise.resolve().then(() => client.setAutoDownloadPhotos(false)),
+    Promise.resolve().then(() => client.setAutoDownloadVideos(false)),
+  ]);
+  console.info(JSON.stringify({
+    message: 'WhatsApp incoming media settings applied',
+    succeeded: results.filter(result => result.status === 'fulfilled').length,
+  }));
 }
 
 client.on('ready', async () => {
@@ -302,9 +318,10 @@ async function checkBrowserMemory(now, beforeSend) {
   if (used === undefined) return;
   const current = Number(used);
   const ceiling = Number.isFinite(Number(limit)) ? Number(limit) : 1024 * mib;
-  if (current >= ceiling * 0.8) {
+  browserUnderPressure = current >= ceiling * 0.78;
+  if (current >= ceiling * 0.72) {
     await client.browserDiagnostics.send('Memory.simulatePressureNotification', { level: 'critical' });
-  } else if (!beforeSend && current >= ceiling * 0.55) {
+  } else if (!beforeSend && current >= ceiling * 0.48) {
     await client.browserDiagnostics.send('Memory.simulatePressureNotification', { level: 'moderate' });
   }
 
@@ -329,6 +346,23 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
 app.get('/health', (_request, response) => response.json({ status: 'ok' }));
+
+function withBrowserCapacity(handler) {
+  return async (request, response, next) => {
+    if (!isAuthorized(request.get('x-secret'))) return response.status(401).json({ error: 'Unauthorized' });
+    if (activeBrowserRequests >= (browserUnderPressure ? 1 : 2)) {
+      return response.set('Retry-After', '5').status(503).json({ status: 'deferred', error: 'WhatsApp sender is busy' });
+    }
+    activeBrowserRequests++;
+    try {
+      return await handler(request, response);
+    } catch (error) {
+      next(error);
+    } finally {
+      activeBrowserRequests--;
+    }
+  };
+}
 
 function requirePairingAuthorization(request, response, next) {
   response.setHeader('cache-control', 'no-store');
@@ -469,8 +503,7 @@ app.get('/groups/status', (request, response) => {
   });
 });
 
-app.get('/groups/:target/invite', async (request, response) => {
-  if (!isAuthorized(request.get('x-secret'))) return response.status(401).json({ error: 'Unauthorized' });
+app.get('/groups/:target/invite', withBrowserCapacity(async (request, response) => {
   const { target } = request.params;
   if (target !== 'cleaning' && target !== 'maintenance') {
     return response.status(400).json({ error: 'Invalid group target' });
@@ -503,12 +536,9 @@ app.get('/groups/:target/invite', async (request, response) => {
     const permissionDenied = /(?:403|forbidden|permission|admin)/i.test(error?.message ?? '');
     return response.status(permissionDenied ? 403 : 503).json({ error: 'Unable to retrieve a group invite' });
   }
-});
+}));
 
-app.post('/groups/:target/invite', async (request, response) => {
-  if (!isAuthorized(request.get('x-secret'))) {
-    return response.status(401).json({ error: 'Unauthorized' });
-  }
+app.post('/groups/:target/invite', withBrowserCapacity(async (request, response) => {
 
   const { target } = request.params;
   const { inviteUrl } = request.body ?? {};
@@ -536,12 +566,9 @@ app.post('/groups/:target/invite', async (request, response) => {
   } catch {
     return response.status(502).json({ error: 'Unable to join and configure that WhatsApp group' });
   }
-});
+}));
 
-app.post('/groups/:target/check-member', async (request, response) => {
-  if (!isAuthorized(request.get('x-secret'))) {
-    return response.status(401).json({ error: 'Unauthorized' });
-  }
+app.post('/groups/:target/check-member', withBrowserCapacity(async (request, response) => {
 
   const { target } = request.params;
   const { phone } = request.body ?? {};
@@ -575,12 +602,9 @@ app.post('/groups/:target/check-member', async (request, response) => {
   } catch {
     return response.status(502).json({ error: 'Unable to verify WhatsApp group membership' });
   }
-});
+}));
 
-app.post('/send', async (request, response) => {
-  if (!isAuthorized(request.get('x-secret'))) {
-    return response.status(401).json({ error: 'Unauthorized' });
-  }
+app.post('/send', withBrowserCapacity(async (request, response) => {
 
   const { target, text, imageUrl } = request.body ?? {};
   if (target !== 'cleaning' && target !== 'maintenance') {
@@ -597,11 +621,11 @@ app.post('/send', async (request, response) => {
     return response.status(400).json({ error: 'Image URL must be a signed Supabase Storage URL' });
   }
   if (!ready) {
-    return response.status(503).json({ error: 'WhatsApp sender is not ready' });
+    return response.status(503).json({ status: 'deferred', error: 'WhatsApp sender is not ready' });
   }
 
   if (sendInProgress) {
-    return response.status(503).json({ error: 'WhatsApp sender is processing another notification' });
+    return response.status(503).json({ status: 'deferred', error: 'WhatsApp sender is processing another notification' });
   }
   sendInProgress = true;
   let stage = 'whatsapp';
@@ -632,10 +656,9 @@ app.post('/send', async (request, response) => {
   } finally {
     sendInProgress = false;
   }
-});
+}));
 
-app.post('/delivery-status', async (request, response) => {
-  if (!isAuthorized(request.get('x-secret'))) return response.status(401).json({ error: 'Unauthorized' });
+app.post('/delivery-status', withBrowserCapacity(async (request, response) => {
   const { target, messageId } = request.body ?? {};
   if ((target !== 'cleaning' && target !== 'maintenance') || typeof messageId !== 'string' ||
       !/^[a-zA-Z0-9_.:@-]{1,240}$/.test(messageId)) {
@@ -653,7 +676,7 @@ app.post('/delivery-status', async (request, response) => {
   } catch {
     return response.status(503).json({ error: 'WhatsApp confirmation unavailable' });
   }
-});
+}));
 
 const server = app.listen(port, () => {
   console.info(`WhatsApp sender listening on port ${port}.`);

@@ -19,6 +19,7 @@ import {
   useSyncedHostelSession,
 } from '../components/HostelRoomSetupCard.tsx';
 import { HostelWhatsAppVerification } from '../components/HostelWhatsAppVerification.tsx';
+import { HostelWhatsAppGroups } from '../components/HostelWhatsAppGroups.tsx';
 import { HostelWhatsAppDevice } from '../components/HostelWhatsAppDevice.tsx';
 import { MaintenancePhotoPicker } from '../components/MaintenancePhotoPicker.tsx';
 import { DashboardPage, DashboardPages, dashboardError } from '../components/DashboardPage.tsx';
@@ -205,6 +206,7 @@ function HostelWorkspace({ session, onSessionSaved }: {
       />
 
       {hasHostelRoom && session && <HostelWhatsAppVerification session={session} />}
+      {session?.user.role === 'ADMIN' && <HostelWhatsAppGroups />}
       {session && !hasHostelRoom && <HostelWhatsAppDevice />}
 
       {submissionNotice && <p role="status" className="dash-card dash-meta">{submissionNotice}</p>}

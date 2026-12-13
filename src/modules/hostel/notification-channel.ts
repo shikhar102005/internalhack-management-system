@@ -29,6 +29,8 @@ export class UnconfirmedWhatsAppDelivery extends Error {
   }
 }
 
+export class DeferredWhatsAppDelivery extends Error {}
+
 export class WhatsAppMembershipUnavailable extends Error {
   constructor() { super('WhatsApp membership verification is temporarily unavailable.'); }
 }
@@ -57,6 +59,9 @@ export function createNotificationChannel(
       ).catch(() => { throw new UnconfirmedWhatsAppDelivery(); });
       const receipt = await response.json().catch(() => null) as { messageId?: unknown; status?: unknown } | null;
       if (!response.ok) {
+        if (response.status === 503 && receipt?.status === 'deferred') {
+          throw new DeferredWhatsAppDelivery('The WhatsApp sender is temporarily busy.');
+        }
         if (receipt?.status === 'unconfirmed' || ([500, 502, 504].includes(response.status) && receipt?.status !== 'retryable')) {
           throw new UnconfirmedWhatsAppDelivery();
         }
@@ -98,7 +103,7 @@ export async function configureWhatsAppGroup(params: {
     {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(SENDER_TIMEOUT_MS),
+      signal: AbortSignal.timeout(32_000),
       headers: {
         'content-type': 'application/json',
         'x-secret': env.WHATSAPP_SENDER_SECRET,
@@ -110,6 +115,7 @@ export async function configureWhatsAppGroup(params: {
     throw new Error(`WhatsApp sender returned HTTP ${response.status}.`);
   }
   membershipCache.clear();
+  membershipRetryAfter.delete(params.target);
 }
 
 export async function getWhatsAppGroupStatus(): Promise<{ ready: boolean; deliveryReceipts?: boolean; cleaningConfigured: boolean; maintenanceConfigured: boolean }> {

@@ -6,6 +6,7 @@ import { getPrisma } from '../../lib/prisma.js';
 import { getSupabaseAdmin } from '../../lib/supabase.js';
 import {
   createNotificationChannel,
+  DeferredWhatsAppDelivery,
   getHostelMembership,
   DELIVERY_UNCONFIRMED,
   getWhatsAppGroupStatus,
@@ -108,6 +109,12 @@ export async function deliverOutboxRecord(
     const imageUrl = record.photoPath ? await signPhoto(record.photoPath) : parsed.data.imageUrl;
     receipt = await channel.send({ target, text, imageUrl });
   } catch (error) {
+    if (error instanceof DeferredWhatsAppDelivery) {
+      await updateOutbox(record.id, {
+        status: 'PENDING', lastError: null, nextAttemptAt: new Date(Date.now() + MEMBERSHIP_RECHECK_DELAY_MS),
+      });
+      return 'deferred';
+    }
     const retry = !(error instanceof UnconfirmedWhatsAppDelivery) && attempts < MAX_ATTEMPTS;
     await updateOutbox(record.id, {
       attempts,

@@ -40,7 +40,7 @@ async function migrationHistoryMatches() {
 }
 
 if (await migrationHistoryMatches().catch(() => false)) {
-  console.log('All bundled Prisma migrations are already applied.');
+  console.info('All bundled Prisma migrations are already applied.');
 } else {
   const result = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], {
     stdio: 'inherit',

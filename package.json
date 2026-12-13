@@ -16,7 +16,7 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate:dev": "prisma migrate dev",
-    "prisma:migrate:deploy": "prisma migrate deploy",
+    "prisma:migrate:deploy": "node scripts/migrate-on-deploy.mjs",
     "prisma:seed": "tsx prisma/seed.ts",
     "dev:web": "npm --prefix web run dev",
     "vtop:connect": "node scripts/vtop-events.mjs --connect",

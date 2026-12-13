@@ -38,16 +38,28 @@ class SenderClient extends Client {
     page.waitForFunction = (predicate, options, ...args) =>
       waitForFunction(predicate, { polling: 250, ...options }, ...args);
     const expose = page.exposeFunction.bind(page);
-    page.exposeFunction = async (name, handler) => {
+    const bindings = new Map();
+    async function exposeBinding(name, handler) {
       for (let attempt = 0; ; attempt += 1) {
         try {
           return await expose(name, handler);
         } catch (error) {
+          // The same page may reinject WhatsApp after it navigates during pairing.
+          if (error.message === `Failed to add page binding with name ${name}: window['${name}'] already exists!`) return;
           if (attempt >= 2 || !/target closed|session closed/i.test(error.message ?? '')) throw error;
           await new Promise(resolve => setTimeout(resolve, 250));
           if (await page.evaluate(key => typeof globalThis[key] === 'function', name).catch(() => false)) return;
         }
       }
+    }
+    page.exposeFunction = (name, handler) => {
+      if (!bindings.has(name)) {
+        bindings.set(name, exposeBinding(name, handler).catch(error => {
+          bindings.delete(name);
+          throw error;
+        }));
+      }
+      return bindings.get(name);
     };
     const network = await page.createCDPSession();
     await network.send('Network.enable');

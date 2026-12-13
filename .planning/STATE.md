@@ -86,5 +86,9 @@ A separate, expiring QR-only link opens the live pairing screen directly. The pr
 
 The designated operator can now reconnect the sender directly from the Hostel panel using their normal VITSY sign-in. Railway configuration identifies their verified profile by UUID. The permission covers sender pairing without changing the account's student role. Other student accounts remain blocked.
 
+## API memory and concurrency
+
+Railway's 15:58 IST memory sample combined about 196 MiB from the outgoing API and 466 MiB from the replacement during migration checks and startup. The replacement dropped to about 186 MiB the following minute. OCR now shares one execution slot across Dining and NS and releases its worker after each scan. Portal, laundry, and fare lookups share one Chromium process with a limit of three contexts. The deployment invokes Prisma directly while keeping the migration and readiness gates.
+
 ---
 *Last updated: 2026-12-13*

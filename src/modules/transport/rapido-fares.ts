@@ -1,4 +1,5 @@
-import { chromium, type Browser } from 'playwright-core';
+import type { BrowserContext } from 'playwright-core';
+import { openPortalContext } from '../integration/portal-browser.js';
 import type { TransportFare } from '../../../shared/transport.js';
 
 export const RAPIDO_URL = 'https://www.rapido.bike/';
@@ -23,27 +24,16 @@ export function parseRapidoService(tier: string, fareText: string, redirectUrl: 
   return { provider: 'Rapido', rideTier: tier, vehicle, price: { kind: 'LIVE_RANGE', minInr, maxInr }, redirectUrl };
 }
 
-async function openBrowser(): Promise<Browser> {
-  for (const channel of [undefined, 'chrome', 'msedge']) {
-    try {
-      return await chromium.launch({ channel, headless: true, timeout: 2500 });
-    } catch {
-      // Try installed Chrome or Edge if Playwright's Chromium isn't installed.
-    }
-  }
-  throw new Error('No Chromium browser is available.');
-}
-
 export async function fetchRapidoFares(pickup: string, drop: string) {
   const redirectUrl = rapidoTripUrl(pickup, drop);
   const quotes: TransportFare[] = [];
   if (redirectUrl === RAPIDO_URL || activeReadCount >= 2) return { redirectUrl, quotes };
 
   activeReadCount++;
-  let browser: Browser | undefined;
+  let context: BrowserContext | undefined;
   try {
-    browser = await openBrowser();
-    const page = await browser.newPage();
+    context = await openPortalContext();
+    const page = await context.newPage();
     await page.route('**/*', (route) => {
       const request = route.request();
       if ((request.isNavigationRequest() && new URL(request.url()).origin !== bookingOrigin) ||
@@ -66,7 +56,7 @@ export async function fetchRapidoFares(pickup: string, drop: string) {
   } catch {
     // A missing quote still leaves the provider's trip page available.
   } finally {
-    await browser?.close().catch(() => undefined);
+    await context?.close().catch(() => undefined);
     activeReadCount--;
   }
   return { redirectUrl, quotes };

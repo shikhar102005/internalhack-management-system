@@ -1,9 +1,10 @@
-import type { Browser } from 'playwright-core';
+import type { Browser, BrowserContextOptions } from 'playwright-core';
 import { Errors } from '../../lib/errors.js';
 
 const idleTimeoutMs = 45_000;
 let sharedBrowser: Promise<Browser> | undefined;
 let lastAccessAt = 0;
+let openContexts = 0;
 
 async function launchBrowser(): Promise<Browser> {
   const { chromium } = await import('playwright-core');
@@ -19,7 +20,7 @@ async function launchBrowser(): Promise<Browser> {
   throw Errors.serviceUnavailable('The campus portal browser is temporarily unavailable.');
 }
 
-export async function getWarmBrowser(): Promise<Browser> {
+async function getWarmBrowser(): Promise<Browser> {
   lastAccessAt = Date.now();
   if (!sharedBrowser) {
     const launch = launchBrowser();
@@ -30,11 +31,26 @@ export async function getWarmBrowser(): Promise<Browser> {
   return sharedBrowser;
 }
 
+export async function openPortalContext(options?: BrowserContextOptions) {
+  if (openContexts >= 3) {
+    throw Errors.serviceUnavailable('Campus browser work is busy. Try again in a moment.');
+  }
+  openContexts++;
+  try {
+    const context = await (await getWarmBrowser()).newContext(options);
+    context.once('close', () => { openContexts--; });
+    return context;
+  } catch (error) {
+    openContexts--;
+    throw error;
+  }
+}
+
 export async function closeIdlePortalBrowser(): Promise<void> {
   const launch = sharedBrowser;
   if (!launch || Date.now() - lastAccessAt < idleTimeoutMs) return;
   const browser = await launch.catch(() => null);
-  if (!browser || sharedBrowser !== launch || Date.now() - lastAccessAt < idleTimeoutMs || browser.contexts().length) return;
+  if (!browser || sharedBrowser !== launch || Date.now() - lastAccessAt < idleTimeoutMs || openContexts) return;
   sharedBrowser = undefined;
   await browser.close().catch(() => undefined);
 }

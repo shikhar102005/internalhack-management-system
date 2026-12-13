@@ -1,6 +1,6 @@
-import { tmpdir } from 'node:os';
+import sharp from 'sharp';
 import type { BrowserContext, Page } from 'playwright-core';
-import type { Scheduler } from 'tesseract.js';
+import { runOcr } from '../../lib/ocr.js';
 import {
   defaultNsVenueType, findNsAcademicBlock, findNsWorkCategory, nsOptionKey, nsVenueTypes,
   type NsAcademicBlock, type NsVenueType, type NsWorkCategory,
@@ -10,8 +10,9 @@ import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { expiredVtopConnection, readVtopConnection, vtopStudentDashboard } from './vtop-student-sync.js';
-import { clearLiveVtopSession, getLiveVtopSession, getWarmBrowser, type VtopCookie } from './vtop-live.service.js';
+import { clearLiveVtopSession, getLiveVtopSession, type VtopCookie } from './vtop-live.service.js';
 
+import { openPortalContext } from './portal-browser.js';
 import { fillNsPortalApplication, openNsForm } from './ns-portal.js';
 export { fillNsPortalApplication, nsPortalSubmissionProblem, submitNsPortalForm } from './ns-portal.js';
 
@@ -252,24 +253,6 @@ export function parseNsNoticeText(rawText: string): NsScannedFields {
   };
 }
 
-let cachedTesseractScheduler: Promise<Scheduler> | null = null;
-
-async function getTesseractScheduler() {
-  if (!cachedTesseractScheduler) {
-    cachedTesseractScheduler = (async () => {
-      const { createScheduler, createWorker } = await import('tesseract.js');
-      const scheduler = createScheduler();
-      const worker = await createWorker('eng', undefined, { cachePath: tmpdir() });
-      scheduler.addWorker(worker);
-      return scheduler;
-    })().catch((err) => {
-      cachedTesseractScheduler = null;
-      throw err;
-    });
-  }
-  return cachedTesseractScheduler;
-}
-
 export const maxNsImageBytes = 8 * 1024 * 1024;
 
 export async function scanNsNoticeImage(imageDataUrl: string): Promise<NsScannedFields> {
@@ -281,10 +264,18 @@ export async function scanNsNoticeImage(imageDataUrl: string): Promise<NsScanned
   }
 
   try {
-    const scheduler = await getTesseractScheduler();
-    const result = await scheduler.addJob('recognize', buffer);
-    return parseNsNoticeText(result.data.text);
-  } catch {
+    return await runOcr(
+      () => sharp(buffer, { limitInputPixels: 20_000_000 })
+        .autoOrient().flatten({ background: '#fff' })
+        .resize({ width: 2200, height: 2800, fit: 'inside', withoutEnlargement: true })
+        .grayscale().png().toBuffer(),
+      async (worker, image) => {
+        const result = await worker.recognize(image);
+        return parseNsNoticeText(result.data.text);
+      },
+    );
+  } catch (error) {
+    if (error instanceof AppError) throw error;
     throw Errors.badRequest('Could not read this image. Try a clearer PNG, JPG, or WebP screenshot.');
   }
 }
@@ -296,7 +287,7 @@ export const defaultNsAdapter: NsAutofillAdapter = {
     let contextToClose: BrowserContext | undefined;
     let page: Page | undefined;
     try {
-      const context = live?.context ?? await (await getWarmBrowser()).newContext();
+      const context = live?.context ?? await openPortalContext();
       if (!live) {
         contextToClose = context;
         const allowed = cookies.filter((cookie) => !cookie.domain || /^\.?((?:vtop\.)?vit\.ac\.in)$/i.test(cookie.domain));

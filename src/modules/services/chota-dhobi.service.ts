@@ -7,7 +7,8 @@ import { AppError, Errors } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { decryptVtopSecret, encryptVtopSecret } from '../integration/vtop-crypto.js';
-import { getWarmBrowser, type VtopCookie } from '../integration/vtop-live.service.js';
+import type { VtopCookie } from '../integration/vtop-live.service.js';
+import { openPortalContext } from '../integration/portal-browser.js';
 
 const CHOTA_DHOBI_BASE = 'https://vitvellore.reussis.com';
 const CHOTA_DHOBI_LOGIN_URL = `${CHOTA_DHOBI_BASE}/student/login`;
@@ -746,8 +747,7 @@ const defaultChotaDhobiAdapter: ChotaDhobiAdapter = {
       activeQrCaptures += 1;
       let context: BrowserContext | undefined;
       try {
-        const browser = await getWarmBrowser();
-        context = await browser.newContext({ userAgent: BROWSER_UA, serviceWorkers: 'block' });
+        context = await openPortalContext({ userAgent: BROWSER_UA, serviceWorkers: 'block' });
         await context.route('**/*', (route) =>
           isChotaDhobiPortalUrl(route.request().url()) ? route.continue() : route.abort()
         );

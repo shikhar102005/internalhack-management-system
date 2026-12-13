@@ -3,6 +3,6 @@ builder = "DOCKERFILE"
 dockerfilePath = "Dockerfile"
 
 [deploy]
-preDeployCommand = ["npm run prisma:migrate:deploy"]
+preDeployCommand = ["node node_modules/prisma/build/index.js migrate deploy"]
 healthcheckPath = "/health/db"
 healthcheckTimeout = 120

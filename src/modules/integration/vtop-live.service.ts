@@ -7,7 +7,7 @@ import { getPrisma } from '../../lib/prisma.js';
 import { dispatchNotification } from '../notifications/notification.service.js';
 import { assertVtopEncryptionReady, decryptVtopSecret, encryptVtopSecret } from './vtop-crypto.js';
 import { parseVtopEventsHtml, type ParsedVtopEvent } from './vtop-events-parser.js';
-import { closeIdlePortalBrowser, closePortalBrowser, getWarmBrowser } from './portal-browser.js';
+import { closeIdlePortalBrowser, closePortalBrowser, openPortalContext } from './portal-browser.js';
 import { captureVtopAcademicCalendar } from './vtop-academic-calendar.js';
 import type { AcademicCalendarResult } from '../../../shared/academic-calendar.js';
 import {
@@ -22,7 +22,6 @@ import {
 } from './vtop-student-sync.js';
 
 export type VtopPortalKind = 'VTOP' | 'EVENTS_PORTAL';
-export { getWarmBrowser } from './portal-browser.js';
 
 export interface VtopCookie {
   name: string;
@@ -97,7 +96,8 @@ const liveVtopSessions = new Map<string, LiveVtopSession>();
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const LIVE_SESSION_TTL_MS = 5 * 60 * 1000;
 const MAX_PENDING_CHALLENGES = 32;
-const MAX_LIVE_SESSIONS = 8;
+// Leave a browser slot for new work when saved sessions are idle.
+const MAX_LIVE_SESSIONS = 2;
 
 function savePendingChallenge(id: string, challenge: PendingChallenge): void {
   if (pendingChallenges.size >= MAX_PENDING_CHALLENGES) {
@@ -385,10 +385,11 @@ async function retainVtopLoginPage(session: Omit<PlaywrightSession, 'createdAt'>
 
 async function authenticateWithPlaywright(username: string, password: string) {
   if (playwrightSessions.size >= 4) throw Errors.serviceUnavailable('VTOP sign-in is busy. Try again in a moment.');
-  const browser = await getWarmBrowser();
-  const context = await browser.newContext();
+  const context = await openPortalContext();
   let keepAlive = false;
   try {
+    const browser = context.browser();
+    if (!browser) throw Errors.serviceUnavailable('The campus portal browser is temporarily unavailable.');
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     await enableFastCaptureRouting(page);
@@ -450,7 +451,7 @@ async function captureStudentDataWithCookies(
   cachedTimetable: TimetableSnapshot | null = null,
   captureOptions: { syncTimetable?: boolean; syncEvents?: boolean } = {}
 ) {
-  const context = liveContext ?? await (await getWarmBrowser()).newContext();
+  const context = liveContext ?? await openPortalContext();
   let page: Page | undefined;
   let createdPage = false;
   try {
@@ -612,7 +613,7 @@ export interface VtopLiveAdapter {
 
 const defaultAdapter: VtopLiveAdapter = {
   async readAcademicCalendar({ cookies, liveContext, expectedRegistration, semesterId, groupId }) {
-    const context = liveContext ?? await (await getWarmBrowser()).newContext();
+    const context = liveContext ?? await openPortalContext();
     let page: Page | undefined;
     try {
       if (!liveContext) {
@@ -792,7 +793,7 @@ const defaultAdapter: VtopLiveAdapter = {
   },
 
   async registerDirectVtopEvent({ cookies, liveContext, expectedRegistration, eventId, title }) {
-    const context = liveContext ?? await (await getWarmBrowser()).newContext();
+    const context = liveContext ?? await openPortalContext();
     let page: Page | undefined;
     try {
       if (!liveContext) {

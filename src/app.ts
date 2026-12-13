@@ -36,8 +36,8 @@ function registerRequestCapacity(app: FastifyInstance): void {
     }
     const scan = request.routeOptions.url === '/api/v1/integration/ns/scan' ||
       request.routeOptions.url === '/api/v1/dining/mess-credits/usage/scan-bill';
-    if (inFlight >= env.HTTP_MAX_IN_FLIGHT || (scan && imageScans >= 4)) {
-      void reply.header('Retry-After', '1').code(503).send({
+    if (inFlight >= env.HTTP_MAX_IN_FLIGHT || (scan && imageScans >= 2)) {
+      void reply.header('Retry-After', scan ? '5' : '1').code(503).send({
         error: { code: 'SERVER_BUSY', message: 'The server is busy. Try again in a moment.' },
       });
       return;
@@ -77,7 +77,6 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   registerAuthDecoration(app);
   registerErrorHandler(app);
-  registerRequestCapacity(app);
 
   await app.register(fastifyHelmet, {
     contentSecurityPolicy: false, // Allows Swagger UI inline scripts in /docs
@@ -91,6 +90,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
     maxAge: 600,
   });
+
+  registerRequestCapacity(app);
 
   await app.register(fastifyRateLimit, {
     max: 200,

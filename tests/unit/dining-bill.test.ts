@@ -1,7 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { parseMessBillText, scanMessBillImage } from '../../src/modules/dining/dining.service.js';
+import { runOcr } from '../../src/lib/ocr.js';
 
 describe('Paid mess bill OCR parser', () => {
+  it('rejects excess OCR work before starting image preparation and releases the slot after failure', async () => {
+    const badImage = new Error('Invalid fixture');
+    let rejectPreparation!: (reason: Error) => void;
+    const preparation = new Promise<Buffer>((_resolve, reject) => { rejectPreparation = reject; });
+    const first = runOcr(() => preparation, async () => undefined);
+    const retry = () => runOcr(async () => { throw badImage; }, async () => undefined);
+    try {
+      const attempts = await Promise.allSettled(Array.from({ length: 32 }, retry));
+      expect(attempts).toEqual(Array.from({ length: 32 }, () =>
+        expect.objectContaining({ status: 'rejected', reason: expect.objectContaining({ statusCode: 429 }) })));
+    } finally {
+      rejectPreparation(badImage);
+      await expect(first).rejects.toBe(badImage);
+    }
+    await expect(retry()).rejects.toBe(badImage);
+  });
+
   it('extracts eaten items, credits used, credits left, and bill date', () => {
     const sample = `
       L-Block Paid Mess
